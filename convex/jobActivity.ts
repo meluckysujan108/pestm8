@@ -31,7 +31,8 @@ import type { JobActivityAction, JobChange } from './lib/jobActivity'
  *
  * Read into words here, not on the phone: names from the team as it is now
  * (a member since removed is still named), addresses from the site as it is
- * now, and only ids and figures stored.
+ * now, clients' names from the client as it is now, and only ids and
+ * figures stored.
  */
 
 /** How many of a job's latest changes the sheet is sent. A job changed more
@@ -43,6 +44,10 @@ export type ActivityPerson = {
   /** The person reading it, who reads "You". */
   you: boolean
 }
+
+/** A client a line names, as it reads now, with its number, so two called
+ * the same can be told apart (src/lib/clientMergeCopy.ts `mergeNames`). */
+export type ActivityClient = { name: string; clientNumber: number | null }
 
 export type ShownChange =
   | Extract<
@@ -81,6 +86,13 @@ export type ActivityEntry = {
   /** recurrence.convert: "Every 3 months". */
   interval: string | null
   binRoot: Doc<'jobActivity'>['binRoot'] | null
+  /** job.unmatch: the client the outbox's move had put it on, and the one
+   * made for it. Each null for a client that is gone, in the Recycle bin,
+   * or outside the reader's book, as an address is. */
+  unmatched: {
+    from: ActivityClient | null
+    to: ActivityClient | null
+  } | null
 }
 
 export const list = query({
@@ -297,6 +309,7 @@ function activityReader(
   }
   const person = personReader(ctx, businessId, env.actor.real._id)
   const address = addressReader(ctx, businessId, inBook)
+  const clientOf = clientReader(ctx, businessId, inBook)
   const jobs = new Map<Id<'jobs'>, Promise<FeedJob>>()
 
   return {
@@ -320,6 +333,12 @@ function activityReader(
         payment: await paymentOf(ctx, row, pricesHidden),
         interval: row.interval ? describeInterval(row.interval) : null,
         binRoot: row.binRoot ?? null,
+        unmatched: row.unmatched
+          ? {
+              from: await clientOf(row.unmatched.fromClientId),
+              to: await clientOf(row.unmatched.toClientId),
+            }
+          : null,
       }
     },
     job: (id: Id<'jobs'>): Promise<FeedJob> => {
@@ -392,6 +411,36 @@ function addressReader(
       addresses.set(id, address)
     }
     return address
+  }
+}
+
+type ClientReader = (id: Id<'clients'>) => Promise<ActivityClient | null>
+
+/** Each client's name as it reads now, once each — or null, as an address
+ * is, for a client that is gone, in the Recycle bin, or outside this
+ * reader's book: the sentences are shared with the owner's Settings →
+ * Activity, and never spell out what is in the bin. */
+function clientReader(
+  ctx: QueryCtx,
+  businessId: Id<'businesses'>,
+  inBook: BookCheck,
+): ClientReader {
+  const clients = new Map<Id<'clients'>, Promise<ActivityClient | null>>()
+  const read = async (id: Id<'clients'>): Promise<ActivityClient | null> => {
+    const client = unbinned(await ctx.db.get(id))
+    if (!client || client.businessId !== businessId) return null
+    if (!(await inBook(client._id))) return null
+    const name = client.name.trim()
+    if (name === '') return null
+    return { name, clientNumber: client.clientNumber ?? null }
+  }
+  return async (id) => {
+    let client = clients.get(id)
+    if (client === undefined) {
+      client = read(id)
+      clients.set(id, client)
+    }
+    return client
   }
 }
 

@@ -303,6 +303,11 @@ export const jobActivityAction = v.union(
   v.literal('job.invoice'),
   v.literal('job.photo.add'),
   v.literal('job.photo.remove'),
+  /** Put back onto a client made from what was typed: "Book as a new client
+   * instead", for a booking the outbox moved onto a client already in the
+   * book (jobs.ts `bookAsNewClient`). On the job tapped, and on each that
+   * went with it. */
+  v.literal('job.unmatch'),
   v.literal('payment.record'),
   v.literal('payment.remove'),
   v.literal('payment.handOver'),
@@ -1390,6 +1395,16 @@ export default defineSchema({
         v.literal('client'),
         v.literal('contact'),
       ),
+    ),
+    /** job.unmatch: the client the outbox's move had put it on, and the
+     * client made for it. Ids only, read into names as they are now
+     * (`jobActivity.list`). Not the audit row's `clientId`/`newClientId`,
+     * so the two records are never read for each other. */
+    unmatched: v.optional(
+      v.object({
+        fromClientId: v.id('clients'),
+        toClientId: v.id('clients'),
+      }),
     ),
     at: v.number(),
   })

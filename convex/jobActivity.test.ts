@@ -536,6 +536,96 @@ describe('what changes a job without opening it', () => {
   })
 })
 
+describe('put back from the client the outbox moved it onto', () => {
+  test('Book as a new client instead is one line, by whoever tapped, naming both clients as they are now, in Settings → Activity too', async () => {
+    const s = await setup()
+    const nguyen = await s.t.run(
+      async (ctx) => (await ctx.db.get(s.propertyId))!.clientId,
+    )
+    // Sent later by the outbox as a new client, and moved onto J. Nguyen at
+    // her site by the automatic rule.
+    const jobId = await s.terence.as.mutation(api.jobs.create, {
+      businessId: s.businessId,
+      propertyId: s.propertyId,
+      assignedMembershipId: s.ownerId,
+      jobType: 'General Pest Control',
+      price: 19500,
+      scheduledAt: Date.now() + 2 * DAY,
+      durationMinutes: 60,
+      matchCheck: {
+        by: 'outbox',
+        dismissed: [],
+        applied: { clientId: nguyen, evidence: ['name', 'site'] },
+      },
+    })
+    await s.terence.as.mutation(api.jobs.update, {
+      businessId: s.businessId,
+      jobId,
+      newClient: {
+        clientName: 'Tom Nguyen',
+        addressLine: '12 Wattle Street',
+        suburb: 'Bayswater',
+        state: 'WA',
+        postcode: '6053',
+      },
+    })
+
+    const read = await history(s, s.terence, jobId)
+    expect(read?.entries.map((entry) => entry.action)).toEqual([
+      'job.unmatch',
+      'job.create',
+    ])
+    // A new site of his at the same address: the address reads the same
+    // either side, which is why the line names the clients.
+    expect(read?.entries[0]).toMatchObject({
+      action: 'job.unmatch',
+      by: { name: 'Terence', you: true },
+      inAccountOf: null,
+      changes: [
+        {
+          field: 'property',
+          from: '12 Wattle Street, Bayswater',
+          to: '12 Wattle Street, Bayswater',
+        },
+      ],
+      unmatched: {
+        from: { name: 'J. Nguyen', clientNumber: null },
+        to: { name: 'Tom Nguyen' },
+      },
+    })
+
+    // The owner's Settings → Activity reads it the same way, under the job
+    // as it is now: his.
+    const feed = await s.terence.as.query(api.jobActivity.feed, {
+      businessId: s.businessId,
+      paginationOpts: { numItems: 10, cursor: null },
+    })
+    expect(feed.page[0]).toMatchObject({
+      action: 'job.unmatch',
+      jobId,
+      unmatched: {
+        from: { name: 'J. Nguyen' },
+        to: { name: 'Tom Nguyen' },
+      },
+      job: { state: 'open', client: 'Tom Nguyen', suburb: 'Bayswater' },
+    })
+
+    // A client in the Recycle bin isn't named, as a site there isn't.
+    const tom = await s.t.run(async (ctx) => {
+      const job = (await ctx.db.get(jobId))!
+      return (await ctx.db.get(job.propertyId))!.clientId
+    })
+    await s.t.run((ctx) => ctx.db.patch(tom, { deletedAt: Date.now() }))
+    expect((await latest(s, s.terence, jobId)).unmatched).toEqual({
+      from: { name: 'J. Nguyen', clientNumber: null },
+      to: null,
+    })
+
+    // Nobody the job is hidden from reads it.
+    expect(await history(s, s.kevin, jobId)).toBeNull()
+  })
+})
+
 describe('where a history begins', () => {
   test('a job from before the history began says so, and starts with its booking', async () => {
     const s = await setup()

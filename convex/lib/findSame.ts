@@ -260,6 +260,12 @@ export type SiteCheck = NonNullable<Infer<typeof siteCheckArg>>
 export type MatchedCandidate = {
   clientId: Id<'clients'>
   name: string
+  /** A person, or a business, as the client is stored: a booking moved onto
+   * a business keeps whoever was typed as its site contact, without the
+   * phone reading the directory for it (J3's rewrite). Optional, as
+   * `status` is: the phone reads a refusal unchecked
+   * (src/lib/sheetChecks.ts), so nothing there may count on it. */
+  kind?: Doc<'clients'>['kind']
   /** Of the site at the typed address, else of their first site. */
   suburb?: string
   status?: Doc<'clients'>['status']
@@ -915,6 +921,7 @@ async function matchedCandidate(
   return {
     clientId: candidate.clientId,
     name: client?.name ?? '',
+    ...(client ? { kind: client.kind } : {}),
     ...(suburb ? { suburb } : {}),
     ...(client?.status ? { status: client.status } : {}),
     ...(client?.archivedAt !== undefined ? { archived: true as const } : {}),

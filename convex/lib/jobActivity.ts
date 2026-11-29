@@ -31,6 +31,8 @@ export type JobActivityExtra = {
   paymentId?: Id<'payments'>
   interval?: { count: number; unit: Infer<typeof intervalUnit> }
   binRoot?: 'job' | 'recurrence' | 'property' | 'client' | 'contact'
+  /** job.unmatch: whom it was put back from, and the client made for it. */
+  unmatched?: { fromClientId: Id<'clients'>; toClientId: Id<'clients'> }
   /** Only when the row must share a timestamp with the write it describes. */
   at?: number
 }
@@ -133,6 +135,7 @@ export async function recordJobActivity(
     ...(extra.paymentId !== undefined && { paymentId: extra.paymentId }),
     ...(extra.interval !== undefined && { interval: extra.interval }),
     ...(extra.binRoot !== undefined && { binRoot: extra.binRoot }),
+    ...(extra.unmatched !== undefined && { unmatched: extra.unmatched }),
     at: extra.at ?? Date.now(),
   })
 }

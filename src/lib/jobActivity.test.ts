@@ -36,6 +36,7 @@ function entry(over: Partial<ActivityEntry>): ActivityEntry {
     payment: null,
     interval: null,
     binRoot: null,
+    unmatched: null,
     ...over,
   }
 }
@@ -195,6 +196,55 @@ describe('an action, said once', () => {
     expect(
       words({ action: 'recurrence.convert', interval: 'Every 3 months' }).lines,
     ).toEqual(['Made it repeat every 3 months'])
+  })
+
+  test('booked on a new client instead: both clients named, told apart by their numbers when called the same, and an address that reads the same not said again', () => {
+    const jane = { name: 'Jane Nguyen', clientNumber: 12 }
+    const tom = { name: 'Tom Nguyen', clientNumber: 31 }
+    const atWattle = {
+      field: 'property' as const,
+      from: '12 Wattle St, Bayswater',
+      to: '12 Wattle St, Bayswater',
+    }
+    expect(
+      words({
+        action: 'job.unmatch',
+        unmatched: { from: jane, to: tom },
+        changes: [atWattle],
+      }).lines,
+    ).toEqual([
+      'Booked it on Tom Nguyen, a new client, instead of Jane Nguyen',
+    ])
+    // Typed as her name, as the automatic rule needs: their numbers.
+    expect(
+      words({
+        action: 'job.unmatch',
+        unmatched: { from: jane, to: { ...jane, clientNumber: 31 } },
+      }).lines,
+    ).toEqual([
+      'Booked it on Jane Nguyen #31, a new client, instead of Jane Nguyen #12',
+    ])
+    // Either one gone, in the Recycle bin, or out of the reader's book.
+    for (const unmatched of [
+      { from: null, to: tom },
+      { from: jane, to: null },
+      null,
+    ]) {
+      expect(words({ action: 'job.unmatch', unmatched }).lines).toEqual([
+        'Booked it on a new client instead',
+      ])
+    }
+    // An address that reads differently is still said.
+    expect(
+      words({
+        action: 'job.unmatch',
+        unmatched: { from: jane, to: tom },
+        changes: [{ ...atWattle, to: '12 Wattle Street, Bayswater' }],
+      }).lines,
+    ).toEqual([
+      'Booked it on Tom Nguyen, a new client, instead of Jane Nguyen',
+      'Changed the address from 12 Wattle St, Bayswater to 12 Wattle Street, Bayswater',
+    ])
   })
 })
 

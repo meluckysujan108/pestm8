@@ -44,6 +44,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         },
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act5',
@@ -55,6 +56,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act4',
@@ -77,6 +79,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act3',
@@ -95,6 +98,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act2',
@@ -112,6 +116,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act1',
@@ -123,6 +128,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
     ],
     more: false,
@@ -152,6 +158,7 @@ function longHistory() {
       payment: null,
       interval: null,
       binRoot: null,
+      unmatched: null,
     })),
     more: true,
     origin: null,
@@ -224,6 +231,7 @@ export function jobActivityFeedFixture(args: {
     payment: null,
     interval: null,
     binRoot: null,
+    unmatched: null,
     jobId: `jf_${id}`,
     job,
     ...over,

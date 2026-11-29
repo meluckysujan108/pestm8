@@ -1609,7 +1609,9 @@ type TypedClient = Infer<typeof newClientFields>
  * caller moved there; each goes with the site, and is recorded as put back
  * with this one. Nothing else may be there, binned or not: no other job, no
  * Recurring Job, no report, no note but those jobs' own. Each job that goes
- * is one this person may edit, not invoiced, and no Recurring Job's. And no
+ * is one this person may edit (View and edit included, `mayEditThisJob`),
+ * not invoiced or paid (`detailsLocked`), with no report of its own
+ * wherever that report was written, and no Recurring Job's. And no
  * booking was put back from there alone before (`PUT_BACK_FROM_SITE`): it
  * is on a client of its own already, so this site's going to another would
  * make the caller a second.
@@ -1659,7 +1661,10 @@ async function siteToHandOver(
   const carried: Array<{ job: Doc<'jobs'>; move: AutomaticMove }> = []
   for (const other of jobs) {
     if (other._id === job._id) continue
-    if (other.status === 'invoiced' || other.recurrenceId !== undefined) {
+    // Billed or settled, or a Recurring Job's: tapped, it would be refused
+    // (JOB_INVOICED, JOB_PAID, JOB_IN_SERIES), so it doesn't go with the
+    // site either.
+    if (detailsLocked(other.status) || other.recurrenceId !== undefined) {
       return null
     }
     const otherMove = await automaticMoveOf(ctx, other._id)
@@ -1671,7 +1676,19 @@ async function siteToHandOver(
     ) {
       return null
     }
-    if (!(await mayEditThisJob(ctx, env.actor, other))) return null
+    // Asked as the tapped job is (`requireEditableJob`): theirs, or anyone's
+    // with View and edit for other people's jobs.
+    if (!(await mayEditThisJob(ctx, env, other))) return null
+    // A report of its own was written, maybe sent, to that client, wherever
+    // the report says it was written: `reports.propertyId` is set when the
+    // report is made and not kept in step with its job, so `by_property`
+    // above can miss it. Tapped, it would be refused JOB_HAS_REPORT, so it
+    // doesn't go with the site either (U1).
+    const ownReport = await ctx.db
+      .query('reports')
+      .withIndex('by_job', (q) => q.eq('jobId', other._id))
+      .first()
+    if (ownReport !== null) return null
     carried.push({ job: other, move: otherMove })
   }
   // A site of theirs that moves were only booked at stays theirs.
@@ -1817,26 +1834,34 @@ async function restoreLead(
  * since, even to another of their sites, or merging that client into
  * another, decided where it goes. Not for a Recurring Job's visit, a job
  * made one since included (JOB_IN_SERIES: open the Recurring Job), an
- * invoiced job (JOB_INVOICED), or one with a report (JOB_HAS_REPORT), which
- * was written, maybe sent, to that client. Never to leave the caller on two
- * clients, or make them a second: when the site isn't handed over and other
- * bookings there, jobs or Recurring Jobs, came of moves onto that client, or
- * one was put back from there already, nothing is changed
- * (JOB_HAS_FOLLOW_UPS, `followUpsAt`). Only what has been sent counts: a
- * follow-up still on the phone isn't here, so a parent tapped before it is
- * sent can go alone, and the follow-up, sent after to a site that stayed
- * theirs, is theirs for good; so 2c-J offers this only once every booking
- * of the chain is sent. One sent after its parent's hand-over is booked on
- * the new client with no move (`matchedOn`), and is NOT_ALLOWED here.
+ * invoiced or paid one (JOB_INVOICED, JOB_PAID: `detailsLockedError`), or
+ * one with a report (JOB_HAS_REPORT), which was written, maybe sent, to that
+ * client. A deposit taken on it goes with it: a payment is the job's, not
+ * the client's. Never to leave the caller on two clients, or make them a
+ * second: when the site isn't handed over and other bookings there, jobs or
+ * Recurring Jobs, came of moves onto that client, or one was put back from
+ * there already, nothing is changed (JOB_HAS_FOLLOW_UPS, `followUpsAt`).
+ *
+ * Only what has been sent counts: a follow-up still on the phone isn't
+ * here, so a parent tapped before it is sent goes alone. The follow-up then
+ * goes where 2c-I sends it: to the site its parent made (that site's request
+ * id), else to where the parent's job is when its site is asked for. At a
+ * site the parent made that stayed theirs, it is a move onto them and theirs
+ * for good (`PUT_BACK_FROM_SITE`). After a hand-over, or following the
+ * parent's job to the new client, it is booked on the new client with no
+ * move (`matchedOn`), and is NOT_ALLOWED here. So the phone offers this (J4)
+ * only once every booking of the chain is sent.
  *
  * Done once, and always on the record (`job.unmatch`, whoever does it,
  * switched or not), with the client it was on, the one made, the site,
  * whether the site went with it and whether a lead was put back; and, when
- * the site stayed, on the site's record too (`PUT_BACK_FROM_SITE`). Sent
- * again while the job is still where it left it, on the client it made (a
- * double tap, a tap made again after its answer was lost), it is answered as
- * done and writes nothing; moved or merged since, JOB_MOVED, and no second
- * client.
+ * the site stayed, on the site's record too (`PUT_BACK_FROM_SITE`). Each job
+ * that goes has a `job.unmatch` line in its Activity too, naming both
+ * clients, by whoever tapped (`recordJobActivity`). Sent again while the job
+ * is still where it left it, on the client it made (a double tap, a tap made
+ * again after its answer was lost), it is answered as done and writes
+ * nothing, Activity included; moved or merged since, JOB_MOVED, and no
+ * second client.
  */
 async function bookAsNewClient(
   ctx: MutationCtx,
@@ -1862,7 +1887,9 @@ async function bookAsNewClient(
     throw new ConvexError('JOB_MOVED')
   }
   if (job.recurrenceId !== undefined) throw new ConvexError('JOB_IN_SERIES')
-  if (job.status === 'invoiced') throw new ConvexError('JOB_INVOICED')
+  // What its invoice or receipt says was done for that client. `update`'s
+  // own lock is never reached from here, so this is the only one.
+  if (detailsLocked(job.status)) throw detailsLockedError(job.status)
   const report = await ctx.db
     .query('reports')
     .withIndex('by_job', (q) => q.eq('jobId', job._id))
@@ -1874,6 +1901,12 @@ async function bookAsNewClient(
     throw new ConvexError('JOB_HAS_FOLLOW_UPS')
   }
   const carried = handOver?.carried ?? []
+  // No request id for the site made here (`resolvePropertyId`): it is the
+  // undo's, not a booking's, and nothing on the phone waits for it. The
+  // button waits for the whole chain to be sent (rule 11), and a dependant
+  // that asks later finds the parent's job here anyway (2c-I). A site
+  // handed over keeps the id its booking stamped on it, which is what sends
+  // a later dependant to the new client (rule 10).
   const to = handOver
     ? await moveSiteToNewClient(ctx, job.businessId, typed, handOver.site)
     : await resolvePropertyId(ctx, job.businessId, { newClient: typed })
@@ -1919,6 +1952,22 @@ async function bookAsNewClient(
       entityType: 'jobs',
       entityId: other._id,
       meta: { unmatched: { ...unmatched, with: job._id } },
+    })
+  }
+  // On each job's own history too (`jobActivity`): the tapped one and each
+  // that went with it, each as it was read before any of this, by whoever
+  // tapped. Not through `recordJobWrite`, whose `recordOnBehalf` would add a
+  // second 'job.unmatch' audit row beside the one above for someone working
+  // in another's account, and `automaticMoveOf` reads that row with
+  // `.first()`.
+  const clients = {
+    fromClientId: move.clientId,
+    toClientId: property.clientId,
+  }
+  await recordJobActivity(ctx, by, job, 'job.unmatch', { unmatched: clients })
+  for (const { job: other } of carried) {
+    await recordJobActivity(ctx, by, other, 'job.unmatch', {
+      unmatched: clients,
     })
   }
   // The site stayed theirs: a follow-up sent there after this, as moved
@@ -1975,7 +2024,9 @@ export const update = mutation({
     const { env, job } = await requireEditableJob(ctx, businessId, jobId)
     // "Book as a new client instead" is that and nothing else: one place for
     // the job to go, and no other change riding with it, so that sent again
-    // it can be answered as done (`bookAsNewClient`).
+    // it can be answered as done (`bookAsNewClient`). Whoever may edit the
+    // job puts it back, View and edit for other people's jobs included
+    // (above); each job carried with it is asked the same (`siteToHandOver`).
     if (newClient !== undefined) {
       if (
         rawAlsoGoing !== undefined ||

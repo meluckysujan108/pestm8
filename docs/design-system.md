@@ -867,6 +867,7 @@ Every change to a job, by anyone, from what to what: the Activity section at the
 - **It never claims to be the whole story when it isn’t.** A job booked before the business’s history began starts with "Booked" and its day, and ends "Changes before {day} weren’t recorded."
 - **Newest first, four at a time,** with "Show all {n}" in the section’s heading row, as History at this property has. It reads the latest fifty; past that the button is "Show latest 50" and the foot says "Showing the latest 50 changes.", since "all" would be untrue.
 - **An address the reader can’t be shown reads "another address"**: a site that is gone, in the Recycle bin, or at a client outside their book.
+- **A booking put back from the client it was matched onto says so in one line:** "Booked it on Tom Nguyen, a new client, instead of Jane Nguyen", each with its number where the two are called the same ("Jane Nguyen #31 … instead of Jane Nguyen #12", `mergeNames`), and plainly "Booked it on a new client instead" where either can’t be named (gone, in the Recycle bin, outside the reader’s book). Its address change is said only when the two addresses read differently. _Added 29 Nov 2026._
 
 **The whole business’s, for the owner: Settings → Activity** (`ActivityFeed`, `settings/ActivityFeed.tsx`; `jobActivity.feed`, `business.manage` only, so an owner working in someone else’s account reads "Owners only"). _Added 24 Nov 2026._
 

@@ -290,7 +290,9 @@ async function refusalOf(call: Promise<unknown>): Promise<Value> {
   return (error as ConvexError<Value>).data
 }
 
-/** Every row a booking or a new client can write, and what it schedules. */
+/** Every row a booking or a new client can write, and what it schedules;
+ * and each job's history and money, which putting a booking back must
+ * write only as it says. */
 function everything(s: Setup) {
   return s.t.run(async (ctx) => ({
     businesses: await ctx.db.query('businesses').collect(),
@@ -299,6 +301,8 @@ function everything(s: Setup) {
     properties: await ctx.db.query('properties').collect(),
     jobs: await ctx.db.query('jobs').collect(),
     jobPeople: await ctx.db.query('jobPeople').collect(),
+    jobActivity: await ctx.db.query('jobActivity').collect(),
+    payments: await ctx.db.query('payments').collect(),
     recurrences: await ctx.db.query('recurrences').collect(),
     notes: await ctx.db.query('notes').collect(),
     xeroOutbox: await ctx.db.query('xeroOutbox').collect(),
@@ -386,6 +390,7 @@ describe('by the sheet: only a Same match not booked past refuses', () => {
         {
           clientId: s.jane.clientId,
           name: 'Jane Nguyen',
+          kind: 'person',
           suburb: 'Bayswater',
           propertyId: s.jane.siteId,
           evidence: ['name', 'site'],
@@ -442,6 +447,7 @@ describe('by the sheet: only a Same match not booked past refuses', () => {
         {
           clientId: s.jane.clientId,
           name: 'Jane Nguyen',
+          kind: 'person',
           // Her first site's: the typed address isn't hers.
           suburb: 'Bayswater',
           evidence: ['nameNear', 'mobile'],
@@ -676,6 +682,7 @@ describe('by the sheet: only a Same match not booked past refuses', () => {
         {
           clientId: s.jane.clientId,
           name: 'Jane Nguyen',
+          kind: 'person',
           suburb: 'Bayswater',
           propertyId: s.jane.siteId,
           evidence: ['site'],
@@ -720,6 +727,7 @@ describe('sent later by the outbox: only the automatic rule refuses', () => {
         {
           clientId: s.jane.clientId,
           name: 'Jane Nguyen',
+          kind: 'person',
           suburb: 'Bayswater',
           evidence: ['name', 'mobile'],
           auto: true,
@@ -743,6 +751,42 @@ describe('sent later by the outbox: only the automatic rule refuses', () => {
     expect(data).toMatchObject({
       code: 'MATCHED_CLIENT',
       candidates: [{ propertyId: s.jane.siteId, auto: true }],
+    })
+  })
+
+  test('says whether each client is a person or a business, as stored, not as typed (for J3’s rewrite onto a business)', async () => {
+    const s = await setup()
+    const strata = await addClient(s, {
+      name: 'Hills Strata Services',
+      kind: 'business',
+      sites: [elm(20)],
+    })
+    // Typed with no kind, as New Job's New client tab sends a person. What a
+    // booking moved onto a business keeps as its site contact is J3's, on
+    // the phone, and J3's to test: this is only what it is told.
+    expect(
+      await refusalOf(
+        s.owner.as.mutation(
+          api.jobs.create,
+          job(s, {
+            newClient: typed({ name: 'Hills Strata Services' }, elm(20)),
+            matchCheck: outbox(),
+          }),
+        ),
+      ),
+    ).toEqual({
+      code: 'MATCHED_CLIENT',
+      candidates: [
+        {
+          clientId: strata.clientId,
+          name: 'Hills Strata Services',
+          kind: 'business',
+          suburb: 'Bayswater',
+          propertyId: strata.siteId,
+          evidence: ['name', 'site'],
+          auto: true,
+        },
+      ],
     })
   })
 
@@ -1053,6 +1097,7 @@ describe('sent later by the outbox: only the automatic rule refuses', () => {
         {
           clientId: madeId,
           name: 'Priya Shah',
+          kind: 'person',
           suburb: 'Bayswater',
           evidence: ['name', 'mobile'],
           auto: true,
@@ -1121,6 +1166,7 @@ describe('sent later by the outbox: only the automatic rule refuses', () => {
           {
             clientId: s.jane.clientId,
             name: 'Jane Nguyen',
+            kind: 'person',
             suburb: 'Bayswater',
             evidence: ['name', 'mobile'],
             auto: true,
@@ -1150,6 +1196,7 @@ describe('sent later by the outbox: only the automatic rule refuses', () => {
         {
           clientId: s.jane.clientId,
           name: 'Jane Nguyen',
+          kind: 'person',
           suburb: 'Bayswater',
           propertyId: madeSite,
           evidence: ['site'],
@@ -3419,10 +3466,11 @@ describe('possible duplicates (clientMatchHints)', () => {
 // ───────────────────────────────────────────────── the record of a move
 
 /** A booking the outbox moved onto Jane by the automatic rule, at one of
- * her own sites (`propertyId`) or at a new site for her (`newProperty`). */
+ * her own sites (`propertyId`) or at a new site for her (`newProperty`),
+ * with its request id when given (`clientRequestId`). */
 function movedOntoJane(
   s: Setup,
-  where: Pick<Booking, 'propertyId' | 'newProperty'>,
+  where: Pick<Booking, 'propertyId' | 'newProperty' | 'clientRequestId'>,
   evidence: Array<'name' | 'site' | 'mobile'>,
 ) {
   return s.owner.as.mutation(
@@ -3454,9 +3502,10 @@ function auditOfJob(s: Setup, jobId: Id<'jobs'>) {
   )
 }
 
-/** 2c-I's dependant, two weeks after its parent: `{ local }` resolved to
- * the parent's site, sent with the parent's `applied`. Or a second phone's
- * booking of the same caller, moved there. */
+/** 2c-I's dependant, two weeks after its parent: `{ local }` found by the
+ * stamp on the site its parent made, else where the parent's job is, sent
+ * with the parent's `applied`. Or a second phone's booking of the same
+ * caller, moved there. */
 function followUpAt(s: Setup, propertyId: Id<'properties'>) {
   return s.owner.as.mutation(
     api.jobs.create,
@@ -3493,10 +3542,10 @@ function seriesMovedOntoJane(
 }
 
 /**
- * What "Book as a new client instead" (2c-J) will be built on: the audit
- * row of a booking the outbox moved onto a client (`meta.matched`), written
- * whoever sent it, and read back by `automaticMoveOf` and
- * `automaticSeriesMoveOf`.
+ * What "Book as a new client instead" is built on (`jobs.update` with
+ * `newClient`, below): the audit row of a booking the outbox moved onto a
+ * client (`meta.matched`), written whoever sent it, and read back by
+ * `automaticMoveOf` and `automaticSeriesMoveOf`.
  */
 describe('the record of a move (`meta.matched`), for 2c-J', () => {
   test('as it landed: the client, the evidence, the site, whether the booking made the site, and whether she was a lead it made active', async () => {
@@ -3561,6 +3610,60 @@ describe('the record of a move (`meta.matched`), for 2c-J', () => {
       evidence: ['name', 'mobile'],
       propertyId: madeSite,
     })
+  })
+
+  test('a dependant of a parent moved onto one of her own sites is a move there too, and made no site; held for the parent’s job (SITE_BOOKED) unless sent with its slot as seen', async () => {
+    const s = await setup()
+    const parent = await movedOntoJane(s, { propertyId: s.jane.siteId }, [
+      'name',
+      'site',
+    ])
+    // Recorded, with no `madeSite`: the site was hers already and carries
+    // no stamp of this booking, so 2c-I's dependant goes wherever the
+    // parent's job is when it sends. Here, still her site.
+    const move = {
+      clientId: s.jane.clientId,
+      evidence: ['name', 'site'],
+      propertyId: s.jane.siteId,
+    }
+    expect(await s.t.run((ctx) => automaticMoveOf(ctx, parent))).toEqual(move)
+    const { jobNumber } = (await s.t.run((ctx) => ctx.db.get(parent)))!
+    // Three hours after its parent, with the parent's `applied`.
+    const dependant = (seen: Seen) =>
+      s.owner.as.mutation(
+        api.jobs.create,
+        job(s, {
+          propertyId: s.jane.siteId,
+          scheduledAt: on(10, 12),
+          matchCheck: {
+            ...outbox(),
+            applied: { clientId: s.jane.clientId, evidence: ['name', 'site'] },
+          },
+          siteCheck: { seen, seenSeries: [] },
+        }),
+      )
+    const before = await everything(s)
+    expect(await refusalOf(dependant([]))).toMatchObject({
+      code: 'SITE_BOOKED',
+      rows: [
+        {
+          propertyId: s.jane.siteId,
+          at: on(10),
+          scheduledAt: on(10),
+          clientName: 'Jane Nguyen',
+          jobId: parent,
+          jobNumber,
+        },
+      ],
+    })
+    expect(await everything(s)).toEqual(before)
+    // With the parent's own slot in `seen`, as the phone sends it.
+    const followUp = await dependant([
+      { propertyId: s.jane.siteId, at: on(10), jobId: parent },
+    ])
+    expect(await s.t.run((ctx) => automaticMoveOf(ctx, followUp))).toEqual(
+      move,
+    )
   })
 
   test('a Recurring Job moved onto her is on its own record, and its visits carry none', async () => {
@@ -3658,6 +3761,7 @@ describe('the record of a move (`meta.matched`), for 2c-J', () => {
         {
           clientId: s.jane.clientId,
           name: 'Jane Nguyen',
+          kind: 'person',
           suburb: 'Bayswater',
           propertyId: s.jane.siteId,
           evidence: ['site'],
@@ -3769,6 +3873,72 @@ function insertReport(
       createdAt: Date.now(),
     }),
   )
+}
+
+/** A job's Activity as it is stored, oldest first. */
+function activityOfJob(s: Setup, jobId: Id<'jobs'>) {
+  return s.t.run((ctx) =>
+    ctx.db
+      .query('jobActivity')
+      .withIndex('by_jobId_and_at', (q) => q.eq('jobId', jobId))
+      .collect(),
+  )
+}
+
+/** Money taken by the owner: what is owing in cash, unless said. Left
+ * without `complete` on a job not done yet, it is a deposit. */
+function pay(
+  s: Setup,
+  jobId: Id<'jobs'>,
+  extra: { amount?: number; complete?: boolean } = {},
+) {
+  return s.owner.as.mutation(api.payments.record, {
+    businessId: s.businessId,
+    jobId,
+    method: 'cash',
+    clientRequestId: crypto.randomUUID(),
+    ...extra,
+  })
+}
+
+/** Settings → Team's "Other people's jobs" for a member: View only, or
+ * View and edit (`jobs.editOthers`, which comes only with the view). */
+function othersJobs(
+  s: Setup,
+  membershipId: Id<'memberships'>,
+  level: 'view' | 'edit',
+) {
+  return s.owner.as.mutation(api.memberships.setGrants, {
+    businessId: s.businessId,
+    membershipId,
+    grants: {
+      switchInto: null,
+      clientDirectory: true,
+      prices: false,
+      otherSchedules: true,
+      editOthers: level === 'edit',
+    },
+  })
+}
+
+/** Billed (a status the office sets), or paid in full at the door, which
+ * finishes it and settles it: either way what it says is locked
+ * (`detailsLocked`). */
+async function lockJob(
+  s: Setup,
+  jobId: Id<'jobs'>,
+  lock: 'invoiced' | 'paid',
+) {
+  if (lock === 'invoiced') {
+    await s.owner.as.mutation(api.jobs.update, {
+      businessId: s.businessId,
+      jobId,
+      status: 'invoiced',
+    })
+  } else {
+    await pay(s, jobId, { complete: true })
+  }
+  expect((await s.t.run((ctx) => ctx.db.get(jobId)))!.status).toBe(lock)
 }
 
 describe('jobs.update with newClient: Book as a new client instead', () => {
@@ -4093,6 +4263,163 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
     expect(rows[1].onBehalfOfMembershipId).toBeUndefined()
   })
 
+  test('on the job’s own Activity too: a line naming the client it was on and the one made for it, by whoever tapped; none for a tap answered as done', async () => {
+    const s = await setup()
+    const jobId = await movedOntoJane(s, { propertyId: s.jane.siteId }, [
+      'name',
+      'site',
+    ])
+    const undo = {
+      businessId: s.businessId,
+      jobId,
+      newClient: typed({ name: 'Tom Nguyen', phone: '0499 888 777' }, WATTLE),
+    }
+    await s.owner.as.mutation(api.jobs.update, undo)
+    const moved = (await s.t.run((ctx) => ctx.db.get(jobId)))!
+    const tom = (await clientOfJob(s, jobId))!
+    const rows = await activityOfJob(s, jobId)
+    expect(rows.map((row) => row.action)).toEqual(['job.create', 'job.unmatch'])
+    // To a new site of his at the same address: the one change to the job.
+    expect(rows[1]).toMatchObject({
+      businessId: s.businessId,
+      jobId,
+      actorMembershipId: s.ownerMembershipId,
+      changes: [
+        { field: 'propertyId', from: s.jane.siteId, to: moved.propertyId },
+      ],
+      unmatched: { fromClientId: s.jane.clientId, toClientId: tom._id },
+    })
+    expect(rows[1].onBehalfOfMembershipId).toBeUndefined()
+    // Its answer lost, tapped again: done, and no second line.
+    await s.owner.as.mutation(api.jobs.update, undo)
+    expect(await activityOfJob(s, jobId)).toEqual(rows)
+  })
+
+  test('and on each job that went with the site, which changed neither’s address', async () => {
+    const s = await setup()
+    const parent = await movedOntoJane(
+      s,
+      { newProperty: { clientId: s.jane.clientId, ...elm(3) } },
+      ['name', 'mobile'],
+    )
+    const madeSite = (await s.t.run((ctx) => ctx.db.get(parent)))!.propertyId
+    const followUp = await followUpAt(s, madeSite)
+    const tom = typed({ name: 'Tom Nguyen', phone: '0499 888 777' }, elm(3))
+    await s.owner.as.mutation(api.jobs.update, {
+      businessId: s.businessId,
+      jobId: parent,
+      newClient: tom,
+    })
+    const made = (await clientOfJob(s, parent))!
+    for (const jobId of [parent, followUp]) {
+      const rows = await activityOfJob(s, jobId)
+      expect(rows.map((row) => row.action)).toEqual([
+        'job.create',
+        'job.unmatch',
+      ])
+      expect(rows.at(-1)).toMatchObject({
+        actorMembershipId: s.ownerMembershipId,
+        changes: [],
+        unmatched: { fromClientId: s.jane.clientId, toClientId: made._id },
+      })
+    }
+    // The follow-up's own tap, after: done, with no second line on either.
+    const after = await everything(s)
+    await s.owner.as.mutation(api.jobs.update, {
+      businessId: s.businessId,
+      jobId: followUp,
+      newClient: tom,
+    })
+    expect(await everything(s)).toEqual(after)
+  })
+
+  test('working in someone else’s account: on the record once, by whoever tapped and in whose account, on the job and on the site that stayed hers; its Activity says so to the account holder; tapped again, done', async () => {
+    const s = await setup()
+    // Kevin's phone sent it, and the outbox moved it onto Jane at her site.
+    const jobId = await s.kevin.as.mutation(
+      api.jobs.create,
+      job(s, {
+        assignedMembershipId: s.kevinId,
+        propertyId: s.jane.siteId,
+        matchCheck: {
+          ...outbox(),
+          applied: { clientId: s.jane.clientId, evidence: ['name', 'site'] },
+        },
+      }),
+    )
+    // The owner puts it back from inside Kevin's account.
+    await s.owner.as.mutation(api.views.set, {
+      businessId: s.businessId,
+      view: { kind: 'account', membershipId: s.kevinId },
+    })
+    const undo = {
+      businessId: s.businessId,
+      jobId,
+      newClient: typed({ name: 'Tom Nguyen', phone: '0499 888 777' }, WATTLE),
+    }
+    await s.owner.as.mutation(api.jobs.update, undo)
+    const tom = (await clientOfJob(s, jobId))!
+    expect(tom._id).not.toBe(s.jane.clientId)
+    // One `job.unmatch` row, the one `automaticMoveOf` reads, saying whose
+    // account it was done in: no second beside it (`recordOnBehalf`).
+    const rows = await auditOfJob(s, jobId)
+    expect(rows.map((row) => row.action)).toEqual(['job.create', 'job.unmatch'])
+    expect(rows[1]).toMatchObject({
+      actorMembershipId: s.ownerMembershipId,
+      onBehalfOfMembershipId: s.kevinId,
+      meta: {
+        unmatched: {
+          clientId: s.jane.clientId,
+          newClientId: tom._id,
+          siteMoved: false,
+        },
+      },
+    })
+    // And on her site's record, which stayed hers (`property.unmatch`).
+    const siteRows = await s.t.run((ctx) =>
+      ctx.db
+        .query('auditLog')
+        .withIndex('by_entity', (q) =>
+          q.eq('entityType', 'properties').eq('entityId', s.jane.siteId),
+        )
+        .collect(),
+    )
+    const putBack = siteRows.filter((row) => row.action === 'property.unmatch')
+    expect(putBack).toMatchObject([
+      {
+        actorMembershipId: s.ownerMembershipId,
+        onBehalfOfMembershipId: s.kevinId,
+        meta: { unmatched: { jobId } },
+      },
+    ])
+    // Its Activity: one line, by the owner, in Kevin's account.
+    const activity = await activityOfJob(s, jobId)
+    expect(activity.map((row) => row.action)).toEqual([
+      'job.create',
+      'job.unmatch',
+    ])
+    expect(activity[1]).toMatchObject({
+      actorMembershipId: s.ownerMembershipId,
+      onBehalfOfMembershipId: s.kevinId,
+      unmatched: { fromClientId: s.jane.clientId, toClientId: tom._id },
+    })
+    // Kevin reads that Terence did it, in his account.
+    const read = await s.kevin.as.query(api.jobActivity.list, {
+      businessId: s.businessId,
+      jobId,
+    })
+    expect(read!.entries[0]).toMatchObject({
+      action: 'job.unmatch',
+      by: { name: 'Terence', you: false },
+      inAccountOf: { name: 'Kevin', you: true },
+      unmatched: { from: { name: 'Jane Nguyen' }, to: { name: 'Tom Nguyen' } },
+    })
+    // Tapped again, still in his account: done, and nothing written.
+    const after = await everything(s)
+    await s.owner.as.mutation(api.jobs.update, undo)
+    expect(await everything(s)).toEqual(after)
+  })
+
   test('not for a job made a Recurring Job since: its series would stay on her (JOB_IN_SERIES, open the Recurring Job)', async () => {
     const s = await setup()
     const jobId = await movedOntoJane(s, { propertyId: s.jane.siteId }, [
@@ -4140,6 +4467,110 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
     expect(await everything(s)).toEqual(before)
   })
 
+  test('not for a job billed or paid since: what its invoice or receipt says is hers (JOB_INVOICED, JOB_PAID), said before its report', async () => {
+    for (const [lock, code] of [
+      ['invoiced', 'JOB_INVOICED'],
+      ['paid', 'JOB_PAID'],
+    ] as const) {
+      const s = await setup()
+      const jobId = await movedOntoJane(s, { propertyId: s.jane.siteId }, [
+        'name',
+        'site',
+      ])
+      await lockJob(s, jobId, lock)
+      await insertReport(s, { jobId, propertyId: s.jane.siteId })
+      const tom = typed({ name: 'Tom Nguyen', phone: '0499 888 777' }, WATTLE)
+      const before = await everything(s)
+      expect(
+        await refusalOf(
+          s.owner.as.mutation(api.jobs.update, {
+            businessId: s.businessId,
+            jobId,
+            newClient: tom,
+          }),
+        ),
+      ).toBe(code)
+      expect(await everything(s)).toEqual(before)
+      expect((await clientOfJob(s, jobId))!._id).toBe(s.jane.clientId)
+    }
+  })
+
+  test('a job billed or paid since at the site the move made is not carried off her with it: neither goes alone (JOB_HAS_FOLLOW_UPS), and the locked one is refused for itself', async () => {
+    for (const [lock, code] of [
+      ['invoiced', 'JOB_INVOICED'],
+      ['paid', 'JOB_PAID'],
+    ] as const) {
+      const s = await setup()
+      const parent = await movedOntoJane(
+        s,
+        { newProperty: { clientId: s.jane.clientId, ...elm(3) } },
+        ['name', 'mobile'],
+      )
+      const madeSite = (await s.t.run((ctx) => ctx.db.get(parent)))!.propertyId
+      const followUp = await followUpAt(s, madeSite)
+      await lockJob(s, followUp, lock)
+      const tom = typed({ name: 'Tom Nguyen', phone: '0499 888 777' }, elm(3))
+      const tap = (jobId: Id<'jobs'>) =>
+        s.owner.as.mutation(api.jobs.update, {
+          businessId: s.businessId,
+          jobId,
+          newClient: tom,
+        })
+      const before = await everything(s)
+      // The unpaid parent is told why it can't go alone, never that it is
+      // paid: its follow-up's move holds it (rule 8).
+      expect(await refusalOf(tap(parent))).toBe('JOB_HAS_FOLLOW_UPS')
+      expect(await refusalOf(tap(followUp))).toBe(code)
+      expect(await everything(s)).toEqual(before)
+      expect((await clientOfSite(s, madeSite))!._id).toBe(s.jane.clientId)
+      expect((await clientOfJob(s, parent))!._id).toBe(s.jane.clientId)
+    }
+  })
+
+  test('a deposit taken before the work goes with the job, to a new site or with the site: a payment is the job’s, wherever the job goes', async () => {
+    for (const handOver of [false, true]) {
+      const s = await setup()
+      const at = handOver ? elm(3) : WATTLE
+      const jobId = await movedOntoJane(
+        s,
+        handOver
+          ? { newProperty: { clientId: s.jane.clientId, ...at } }
+          : { propertyId: s.jane.siteId },
+        handOver ? ['name', 'mobile'] : ['name', 'site'],
+      )
+      const { paymentId, status } = await pay(s, jobId, { amount: 5000 })
+      expect(status).toBe('pending')
+      const before = await everything(s)
+      expect(before.payments).toMatchObject([
+        { _id: paymentId, jobId, amount: 5000, deposit: true },
+      ])
+      await s.owner.as.mutation(api.jobs.update, {
+        businessId: s.businessId,
+        jobId,
+        newClient: typed({ name: 'Tom Nguyen' }, at),
+      })
+      const after = await everything(s)
+      expect(after.payments).toEqual(before.payments)
+      expect((await clientOfJob(s, jobId))!.name).toBe('Tom Nguyen')
+      const moved = after.jobs.find((row) => row._id === jobId)!
+      expect(moved.status).toBe('pending')
+      expect(
+        await s.owner.as.query(api.payments.forJob, {
+          businessId: s.businessId,
+          jobId,
+        }),
+      ).toMatchObject({
+        payments: [
+          { _id: paymentId, method: 'cash', amount: 5000, deposit: true },
+        ],
+        removed: [],
+        paid: 5000,
+      })
+      const actions = (await activityOfJob(s, jobId)).map((row) => row.action)
+      expect(actions).toEqual(['job.create', 'payment.record', 'job.unmatch'])
+    }
+  })
+
   test('a report written at the site the move made, with no job, keeps the site hers, and the new client gets its own', async () => {
     const s = await setup()
     const jobId = await movedOntoJane(
@@ -4175,8 +4606,8 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
         ['name', 'mobile'],
       )
       const madeSite = (await s.t.run((ctx) => ctx.db.get(parent)))!.propertyId
-      // 2c-I's dependant: `{ local }` resolved to the parent's site, sent
-      // with the parent's `applied`.
+      // 2c-I's dependant: `{ local }` found by the stamp on the site its
+      // parent made, sent with the parent's `applied`.
       const followUp = await s.owner.as.mutation(
         api.jobs.create,
         job(s, {
@@ -4262,6 +4693,148 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
     expect((await clientOfJob(s, theirs))!._id).toBe(s.jane.clientId)
   })
 
+  test('View and edit for other people’s jobs is enough to put back someone else’s moved booking, on the record and in its Activity as whoever tapped', async () => {
+    const s = await setup()
+    const jobId = await movedOntoJane(s, { propertyId: s.jane.siteId }, [
+      'name',
+      'site',
+    ])
+    await othersJobs(s, s.kevinId, 'edit')
+    await s.kevin.as.mutation(api.jobs.update, {
+      businessId: s.businessId,
+      jobId,
+      newClient: typed({ name: 'Tom Nguyen', phone: '0499 888 777' }, WATTLE),
+    })
+    const tom = (await clientOfJob(s, jobId))!
+    expect(tom.name).toBe('Tom Nguyen')
+    // Still the owner's work: only who it is for changed.
+    const moved = (await s.t.run((ctx) => ctx.db.get(jobId)))!
+    expect(moved.assignedMembershipId).toBe(s.ownerMembershipId)
+    expect((await auditOfJob(s, jobId)).at(-1)).toMatchObject({
+      action: 'job.unmatch',
+      actorMembershipId: s.kevinId,
+      meta: {
+        unmatched: {
+          clientId: s.jane.clientId,
+          newClientId: tom._id,
+          siteMoved: false,
+        },
+      },
+    })
+    expect((await activityOfJob(s, jobId)).at(-1)).toMatchObject({
+      action: 'job.unmatch',
+      actorMembershipId: s.kevinId,
+      unmatched: { fromClientId: s.jane.clientId, toClientId: tom._id },
+    })
+  })
+
+  test('with View and edit, someone else’s moved booking at the site the move made goes with it, carried for them; with View only it keeps the site hers (JOB_HAS_FOLLOW_UPS)', async () => {
+    for (const level of ['view', 'edit'] as const) {
+      const s = await setup()
+      const mine = await s.kevin.as.mutation(
+        api.jobs.create,
+        job(s, {
+          assignedMembershipId: s.kevinId,
+          newProperty: { clientId: s.jane.clientId, ...elm(3) },
+          matchCheck: {
+            ...outbox(),
+            applied: {
+              clientId: s.jane.clientId,
+              evidence: ['name', 'mobile'],
+            },
+          },
+        }),
+      )
+      const madeSite = (await s.t.run((ctx) => ctx.db.get(mine)))!.propertyId
+      const theirs = await s.owner.as.mutation(
+        api.jobs.create,
+        job(s, {
+          propertyId: madeSite,
+          scheduledAt: on(30),
+          matchCheck: {
+            ...outbox(),
+            applied: { clientId: s.jane.clientId, evidence: ['name', 'site'] },
+          },
+        }),
+      )
+      await othersJobs(s, s.kevinId, level)
+      const tap = (who: TestActor, jobId: Id<'jobs'>) =>
+        who.as.mutation(api.jobs.update, {
+          businessId: s.businessId,
+          jobId,
+          newClient: typed({ name: 'Tom Nguyen' }, elm(3)),
+        })
+      if (level === 'view') {
+        const before = await everything(s)
+        expect(await refusalOf(tap(s.kevin, mine))).toBe('JOB_HAS_FOLLOW_UPS')
+        expect(await everything(s)).toEqual(before)
+        continue
+      }
+      await tap(s.kevin, mine)
+      const made = (await clientOfJob(s, mine))!
+      expect(made._id).not.toBe(s.jane.clientId)
+      expect((await clientOfJob(s, theirs))!._id).toBe(made._id)
+      expect((await sitesOf(s, made._id)).map((p) => p._id)).toEqual([madeSite])
+      expect((await sitesOf(s, s.jane.clientId)).map((p) => p._id)).toEqual([
+        s.jane.siteId,
+      ])
+      // Still the owner's, carried for them, and on the record as Kevin's.
+      const carried = (await s.t.run((ctx) => ctx.db.get(theirs)))!
+      expect(carried.assignedMembershipId).toBe(s.ownerMembershipId)
+      expect((await auditOfJob(s, theirs)).at(-1)).toMatchObject({
+        action: 'job.unmatch',
+        actorMembershipId: s.kevinId,
+        meta: {
+          unmatched: { newClientId: made._id, siteMoved: true, with: mine },
+        },
+      })
+      expect((await auditOfJob(s, mine)).at(-1)!.meta).toMatchObject({
+        unmatched: { carried: [theirs] },
+      })
+      expect((await activityOfJob(s, theirs)).at(-1)).toMatchObject({
+        action: 'job.unmatch',
+        actorMembershipId: s.kevinId,
+        changes: [],
+        unmatched: { fromClientId: s.jane.clientId, toClientId: made._id },
+      })
+      // The owner's own tap on theirs, after: already done.
+      const after = await everything(s)
+      await tap(s.owner, theirs)
+      expect(await everything(s)).toEqual(after)
+    }
+  })
+
+  test('someone who may not change another’s job can’t put it back (NO_ACCESS), moved or not, so the answer never says which; View only is not enough', async () => {
+    const s = await setup()
+    const moved = await movedOntoJane(s, { propertyId: s.jane.siteId }, [
+      'name',
+      'site',
+    ])
+    const plain = await s.owner.as.mutation(
+      api.jobs.create,
+      job(s, { propertyId: s.jane.siteId, scheduledAt: on(30) }),
+    )
+    const tap = (who: TestActor, jobId: Id<'jobs'>) =>
+      who.as.mutation(api.jobs.update, {
+        businessId: s.businessId,
+        jobId,
+        newClient: typed({ name: 'Tom Nguyen' }, WATTLE),
+      })
+    // Kevin, a subcontractor, and Dana, a contractor whose team the owner
+    // isn't in: neither holds View and edit, and neither job is theirs.
+    let before = await everything(s)
+    for (const who of [s.kevin, s.dana]) {
+      for (const jobId of [moved, plain]) {
+        expect(await refusalOf(tap(who, jobId))).toBe('NO_ACCESS')
+      }
+    }
+    expect(await everything(s)).toEqual(before)
+    await othersJobs(s, s.kevinId, 'view')
+    before = await everything(s)
+    expect(await refusalOf(tap(s.kevin, moved))).toBe('NO_ACCESS')
+    expect(await everything(s)).toEqual(before)
+  })
+
   test('at one of her own sites, a follow-up sent as moved too: neither is put back alone, from either, so the caller is never on two clients (JOB_HAS_FOLLOW_UPS)', async () => {
     const s = await setup()
     const parent = await movedOntoJane(s, { propertyId: s.jane.siteId }, [
@@ -4309,6 +4882,45 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
     expect(await everything(s)).toEqual(before)
   })
 
+  test('a follow-up with a report of its own keeps the site hers, wherever the report was written: neither goes alone (JOB_HAS_FOLLOW_UPS), and the follow-up is refused for itself (JOB_HAS_REPORT)', async () => {
+    const s = await setup()
+    const parent = await movedOntoJane(
+      s,
+      { newProperty: { clientId: s.jane.clientId, ...elm(3) } },
+      ['name', 'mobile'],
+    )
+    const madeSite = (await s.t.run((ctx) => ctx.db.get(parent)))!.propertyId
+    const followUp = await followUpAt(s, madeSite)
+    // The office has it at her own site for a day, its report is begun
+    // there, and it is brought back: the report still says 12 Wattle St,
+    // so nothing at 3 Elm St names it.
+    const moveTo = (propertyId: Id<'properties'>) =>
+      s.owner.as.mutation(api.jobs.update, {
+        businessId: s.businessId,
+        jobId: followUp,
+        propertyId,
+      })
+    await moveTo(s.jane.siteId)
+    await insertReport(s, { jobId: followUp, propertyId: s.jane.siteId })
+    await moveTo(madeSite)
+    expect(
+      await s.t.run((ctx) => automaticMoveOf(ctx, followUp)),
+    ).toMatchObject({ propertyId: madeSite })
+    const tom = typed({ name: 'Tom Nguyen', phone: '0499 888 777' }, elm(3))
+    const tap = (jobId: Id<'jobs'>) =>
+      s.owner.as.mutation(api.jobs.update, {
+        businessId: s.businessId,
+        jobId,
+        newClient: tom,
+      })
+    const before = await everything(s)
+    expect(await refusalOf(tap(parent))).toBe('JOB_HAS_FOLLOW_UPS')
+    expect(await refusalOf(tap(followUp))).toBe('JOB_HAS_REPORT')
+    expect(await everything(s)).toEqual(before)
+    expect((await clientOfSite(s, madeSite))!._id).toBe(s.jane.clientId)
+    expect((await clientOfJob(s, followUp))!._id).toBe(s.jane.clientId)
+  })
+
   test('a follow-up sent as moved after its parent was put back alone, from a site that stayed hers, is not given a second new client (JOB_HAS_FOLLOW_UPS)', async () => {
     const s = await setup()
     const parent = await movedOntoJane(s, { propertyId: s.jane.siteId }, [
@@ -4321,8 +4933,11 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
       jobId: parent,
       newClient: tom,
     })
-    // 2c-I's dependant, sent late: `{ local }` is the site the parent's
-    // send was answered with, 12 Wattle St, still Jane's.
+    // Sent late at 12 Wattle St, still Jane's, with the parent's `applied`:
+    // a second phone's booking of the same caller, or 2c-I's dependant whose
+    // site the phone found before the tap (`siteOf` keeps it for the page
+    // load). One that asks after the tap follows the parent's job to Tom:
+    // the parent booked at a site of hers, so there is no stamp (below).
     const followUp = await followUpAt(s, s.jane.siteId)
     const before = await everything(s)
     expect(
@@ -4340,7 +4955,7 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
     )
   })
 
-  test('only what is sent counts: a parent put back while its follow-up is still on the phone goes alone from a site the move made that stays hers (an office note there), and the follow-up sent after is hers for good, never a second new client (JOB_HAS_FOLLOW_UPS), which is why 2c-J waits for the whole chain', async () => {
+  test('only what is sent counts: a parent put back while its follow-up is still on the phone goes alone from a site the move made that stays hers (an office note there), and the follow-up sent after is hers for good, never a second new client (JOB_HAS_FOLLOW_UPS), which is why the button waits for the whole chain (J4)', async () => {
     const s = await setup()
     const parent = await movedOntoJane(
       s,
@@ -4359,8 +4974,9 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
     })
     expect((await clientOfJob(s, parent))!.name).toBe('Tom Nguyen')
     expect((await clientOfSite(s, madeSite))!._id).toBe(s.jane.clientId)
-    // 2c-I's dependant, sent now: `{ local }` is the site the parent's send
-    // was answered with. It lands on her, as a move.
+    // 2c-I's dependant, sent now: `{ local }` is the site its parent made
+    // (that site's request id, `clientRequests.find` kind 'site'), which
+    // stayed hers. It lands on her, as a move.
     const followUp = await followUpAt(s, madeSite)
     expect((await clientOfJob(s, followUp))!._id).toBe(s.jane.clientId)
     expect(await auditOfJob(s, followUp)).toMatchObject([
@@ -4385,7 +5001,7 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
     )
   })
 
-  test('a follow-up sent after its parent’s hand-over books on the new client, who has the site now, carries no move, and its own tap is NOT_ALLOWED with nothing written (2c-J drops its flag instead)', async () => {
+  test('a follow-up sent after its parent’s hand-over books on the new client, who has the site now, carries no move, and its own tap is NOT_ALLOWED with nothing written (J4 drops its flag instead)', async () => {
     const s = await setup()
     const parent = await movedOntoJane(
       s,
@@ -4404,6 +5020,64 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
     // Sent late, with the parent's `applied` (onto Jane): the site is his
     // now, so it is booked on him, and no move onto her is recorded.
     const followUp = await followUpAt(s, madeSite)
+    expect((await clientOfJob(s, followUp))!._id).toBe(made._id)
+    expect(await auditOfJob(s, followUp)).toEqual([])
+    const before = await everything(s)
+    expect(
+      await refusalOf(
+        s.owner.as.mutation(api.jobs.update, {
+          businessId: s.businessId,
+          jobId: followUp,
+          newClient: tom,
+        }),
+      ),
+    ).toBe('NOT_ALLOWED')
+    expect(await everything(s)).toEqual(before)
+    expect(before.clients.filter((c) => c.name === 'Tom Nguyen')).toHaveLength(
+      1,
+    )
+  })
+
+  test('a parent moved onto one of her own sites and put back: no site carries its request id, and asked for, it is at the new client’s new site, where a follow-up booked after carries no move and its own tap is NOT_ALLOWED', async () => {
+    const s = await setup()
+    // Sent with its request id, as the outbox sends every booking: what a
+    // dependant's `{ local }` is asked for by.
+    const requestId = crypto.randomUUID()
+    const parent = await movedOntoJane(
+      s,
+      { propertyId: s.jane.siteId, clientRequestId: requestId },
+      ['name', 'site'],
+    )
+    const tom = typed({ name: 'Tom Nguyen', phone: '0499 888 777' }, WATTLE)
+    await s.owner.as.mutation(api.jobs.update, {
+      businessId: s.businessId,
+      jobId: parent,
+      newClient: tom,
+    })
+    const made = (await clientOfJob(s, parent))!
+    // The server's half of where 2c-I's dependant goes, asked as its sender
+    // asks (lib/outbox/sender.ts `siteOf`): the site its parent made, by the
+    // parent's request id, then the parent itself. Which answer it goes by
+    // is the sender's, and tested there. The parent booked at a site of
+    // hers, and the site the undo made carries no id, so no site answers;
+    // the parent is at the new client's new site.
+    const ask = (kind: 'job' | 'site') =>
+      s.owner.as.query(api.clientRequests.find, {
+        businessId: s.businessId,
+        clientRequestId: requestId,
+        kind,
+      })
+    expect(await ask('site')).toBeNull()
+    const hisSite = (await s.t.run((ctx) => ctx.db.get(parent)))!.propertyId
+    expect(hisSite).not.toBe(s.jane.siteId)
+    expect((await clientOfSite(s, hisSite))!._id).toBe(made._id)
+    expect(await ask('job')).toEqual({
+      kind: 'job',
+      id: parent,
+      propertyId: hisSite,
+    })
+    // Booked there, with the parent's `applied`: on him, and no move.
+    const followUp = await followUpAt(s, hisSite)
     expect((await clientOfJob(s, followUp))!._id).toBe(made._id)
     expect(await auditOfJob(s, followUp)).toEqual([])
     const before = await everything(s)
