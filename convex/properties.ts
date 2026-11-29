@@ -675,7 +675,7 @@ export const update = mutation({
 
 /**
  * Job history for a property. Read visibility still applies: a subcontractor
- * without canViewAllJobs sees only their own visits to this address.
+ * without "Other people's jobs" (`otherSchedules`) sees only their own visits to this address.
  */
 export const jobHistory = query({
   args: { businessId: v.id('businesses'), propertyId: v.id('properties') },

@@ -53,7 +53,7 @@ export function ScheduleFilterButton({
 }) {
   const { status, staffId, service, sort } = filters
   const staffOptions = staffOptionsOf(jobs, members, staffId)
-  // A subcontractor without canViewAllJobs only ever sees their own jobs, and
+  // A subcontractor without "Other people's jobs" only ever sees their own jobs, and
   // a single-tech day is the same case: one real choice is no choice, so the
   // section is left out rather than shown with nothing to pick. A day of one
   // service likewise, unless a service is chosen.

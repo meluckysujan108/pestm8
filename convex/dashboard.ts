@@ -14,7 +14,7 @@ import { hidePrices } from './lib/prices'
 
 /**
  * Dashboard metrics, scoped the same way the schedule is: a subcontractor
- * without canViewAllJobs sees their own numbers, not the whole business's.
+ * without "Other people's jobs" (`otherSchedules`) sees their own numbers, not the whole business's.
  */
 export const summary = query({
   args: { businessId: v.id('businesses') },

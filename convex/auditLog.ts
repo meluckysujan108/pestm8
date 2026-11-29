@@ -57,7 +57,7 @@ export const log = internalMutation({
  *
  * So the question for a report or a job is exactly the one reading the thing
  * itself asks: whether the caller's SCOPE covers it. Not a role, and not the
- * old two-valued `canViewAllJobs` flag — the scope is what knows about a
+ * old two-valued "Can view all jobs" flag — the scope is what knows about a
  * contractor's team and about someone working inside another account, and a
  * history rule that disagreed with the thing's own rule would let one be read
  * without the other.

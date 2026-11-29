@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { describe, expect, test } from 'vitest'
 import { api } from './_generated/api'
-import { createActor, createBusiness, testApp } from '../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../test/harness'
 import type { TestActor, TestApp } from '../test/harness'
 import type { Id } from './_generated/dataModel'
 
@@ -232,7 +237,7 @@ describe('the set-up guide', () => {
         userId: 'gone-user',
         businessId,
         role: 'subcontractor',
-        canViewAllJobs: false,
+        grants: handGrants('subcontractor'),
         colour: '#0A84FF',
         status: 'removed',
         createdAt: Date.now(),

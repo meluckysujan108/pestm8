@@ -58,10 +58,9 @@ export type Ctx = QueryCtx | MutationCtx
  *
  * `readScope` is `acting` when switched and `real` otherwise: switching is
  * the only way to see through someone else's account. It was a third thing
- * while the old read-only "view as" (`memberships.viewingAsMembershipId`)
- * lasted, which is retired (schema.ts) and no longer read here. The stored
- * column must never come back as a way into `acting`: it was only ever leave
- * to look, never to write under someone else's name.
+ * while the old read-only "view as" lasted (retired with its columns in
+ * November 2026). Nothing like it should come back as a way into `acting`:
+ * it was only ever leave to look, never to write under someone else's name.
  */
 export type ActorEnvelope = {
   actor: ReadActor

@@ -104,7 +104,7 @@ test('undoLastStroke removes only the caller own most recent stroke', async () =
   const s = await setupBusinessWithSub('annot-undo')
 
   // Authored by the sub — an owner can always see any report, but a sub
-  // without `canViewAllJobs` can only see the ones they authored, per
+  // without Other people's jobs can only see the ones they authored, per
   // `canSeeReport`'s existing visibility rule.
   const reportId = await createReport(s.sub.client, s, 'serviceReport')
   await finaliseReport(s.sub.client, s, reportId, 'serviceReport')

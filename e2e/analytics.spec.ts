@@ -115,7 +115,7 @@ test('revenue counts only completed jobs and leaves out pending ones', async () 
   expect(report?.comparison).toBeNull()
 })
 
-test('a subcontractor without canViewAllJobs sees only their own jobs reflected', async () => {
+test('a subcontractor without Other people’s jobs sees only their own jobs reflected', async () => {
   const s = await setupBusinessWithSub('analytics-scope')
 
   // The fixture's own job is assigned to the owner; add one assigned to the

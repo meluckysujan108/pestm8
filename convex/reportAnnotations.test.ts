@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { describe, expect, test } from 'vitest'
 import { api } from './_generated/api'
-import { createActor, createBusiness, testApp } from '../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../test/harness'
 import { MEMBER_COLOURS } from './lib/colours'
 import {
   MAX_COORDINATE,
@@ -56,7 +61,7 @@ async function setup() {
         userId,
         businessId,
         role: 'subcontractor',
-        canViewAllJobs: false,
+        grants: handGrants('subcontractor'),
         colour,
         status: 'active',
         createdAt: now,
@@ -608,7 +613,7 @@ describe('a report holds only as many marks as its one read can show', () => {
           userId,
           businessId: s.businessId,
           role: 'subcontractor',
-          canViewAllJobs: false,
+          grants: handGrants('subcontractor'),
           colour,
           status: 'removed',
           createdAt: now,
@@ -871,23 +876,6 @@ describe('removeStroke: Undo takes the mark it named, and only that', () => {
     await expect(remove(s, nadia, s.kevinReport, gone)).rejects.toThrow(
       'NO_ACCESS',
     )
-  })
-
-  /** The retired "view as" (schema.ts), left on a row: lends nothing. */
-  test('a leftover view-as selection does not lend her pen', async () => {
-    const s = await setup()
-    const priyas = await draw(s, s.priya, s.priyaReport)
-    await s.t.run((ctx) =>
-      ctx.db.patch(s.kevinId, {
-        canViewOtherAccounts: true,
-        viewingAsMembershipId: s.priyaId,
-      }),
-    )
-
-    await expect(remove(s, s.kevin, s.priyaReport, priyas)).rejects.toThrow(
-      'NO_ACCESS',
-    )
-    expect(await rows(s)).toHaveLength(1)
   })
 
   test('a report in Recently Deleted keeps its marks', async () => {

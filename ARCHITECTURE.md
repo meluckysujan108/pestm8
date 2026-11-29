@@ -296,9 +296,9 @@ businesses: {
 memberships: {
   userId, businessId,
   role: "owner" | "subcontractor",
-  canViewAllJobs: boolean,              // owner-granted, default false — RETIRED: now
-                                        // grants.otherSchedules / editOthers
-                                        // (convex/migrations/viewSettingsV1.ts)
+  grants,                               // owner-granted toggles, incl. otherSchedules
+                                        // and editOthers ("Other people's jobs");
+                                        // replaced canViewAllJobs (dropped Nov 2026)
   licenceNumber?,                       // free text — state-based, per business
   colour,                               // calendar layer colour
   status: "active" | "invited" | "removed",
@@ -553,7 +553,7 @@ convex/
     money.ts                 cents-only arithmetic
     dates.ts                 tenant-timezone helpers
   businesses.ts              create, update, listForUser (business switcher)
-  memberships.ts             invite, setRole, setCanViewAllJobs, setLicence
+  memberships.ts             invite, setRole, setGrants, setLicence
   properties.ts              search, upsert, get, jobHistory
   jobs.ts                    listWeek, listDay, get, create, update, complete, cancel
   recurrences.ts             create, materialise, skipOccurrence, reschedule
@@ -620,7 +620,7 @@ export async function requireMembership(ctx, businessId) {
 
 // Read visibility: own jobs, or all if owner / granted
 export function jobVisibility(m) {
-  return (m.role === "owner" || m.canViewAllJobs)
+  return (m.role === "owner" || m.grants.otherSchedules)
     ? { scope: "business" as const, businessId: m.businessId }
     : { scope: "assignee" as const, membershipId: m._id };
 }
@@ -915,9 +915,9 @@ Write these as Playwright specs early; they're the tests that matter most, becau
 
 | Scenario | Expected |
 |---|---|
-| Sub, `canViewAllJobs=false`, own job | full read + edit |
-| Sub, `canViewAllJobs=false`, other's job | not in list, direct URL → 404 |
-| Sub, `canViewAllJobs=true`, other's job | read-only, edit controls absent, mutation rejected server-side |
+| Sub, Other people's jobs Hidden, own job | full read + edit |
+| Sub, Other people's jobs Hidden, other's job | not in list, direct URL → 404 |
+| Sub, Other people's jobs View only, other's job | read-only, edit controls absent, mutation rejected server-side |
 | Sub attempts invoice on other's job | rejected server-side, not just hidden in UI |
 | Owner, any job in own tenant | full access |
 | Any user, job in a tenant they aren't a member of | 404, no existence leak |

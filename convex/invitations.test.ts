@@ -2,7 +2,12 @@
 import { describe, expect, test } from 'vitest'
 import { api } from './_generated/api'
 import { INVITE_TTL_MS, inviteState, maskEmail } from './lib/inviteTokens'
-import { createActor, createBusiness, testApp } from '../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../test/harness'
 
 /**
  * The invitation rules, and specifically the hole they were written to close:
@@ -142,9 +147,8 @@ describe('redeeming an invitation', () => {
     expect(memberships).toHaveLength(1)
     expect(memberships[0].role).toBe('subcontractor')
     // A new member sees their own jobs and nothing else until the owner says
-    // otherwise, and nothing writes the retired column (schema.ts).
-    expect(memberships[0].grants?.otherSchedules).toBe(false)
-    expect(memberships[0]).not.toHaveProperty('canViewAllJobs')
+    // otherwise.
+    expect(memberships[0].grants.otherSchedules).toBe(false)
 
     // Single use: the same link in a group chat does not admit a second person.
     const someoneElse = await createActor(t, {
@@ -230,8 +234,7 @@ describe('redeeming an invitation', () => {
         userId: kevin.userId,
         businessId,
         role: 'owner',
-        canViewAllJobs: true,
-        canViewOtherAccounts: true,
+        grants: handGrants('owner'),
         colour: '#34C759',
         status: 'removed',
         createdAt: Date.now(),
@@ -258,10 +261,7 @@ describe('redeeming an invitation', () => {
     // Coming back must not restore what they used to hold.
     expect(membership?.status).toBe('active')
     expect(membership?.role).toBe('subcontractor')
-    expect(membership?.grants?.otherSchedules).toBe(false)
-    // And the retired columns (schema.ts) go as the row is touched.
-    expect(membership?.canViewAllJobs).toBeUndefined()
-    expect(membership?.canViewOtherAccounts).toBeUndefined()
+    expect(membership?.grants.otherSchedules).toBe(false)
   })
 })
 

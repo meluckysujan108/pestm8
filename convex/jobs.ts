@@ -127,7 +127,7 @@ export async function allocateJobNumber(
 
 /**
  * Reads in a window, filtered to what this member may see. A subcontractor
- * without canViewAllJobs never has another person's job loaded at all, rather
+ * without "Other people's jobs" (`otherSchedules`) never has another person's job loaded at all, rather
  * than having it loaded and hidden in the UI (§6.5).
  */
 export async function jobsInRange(

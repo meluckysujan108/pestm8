@@ -398,10 +398,6 @@ export const redeemByHash = internalMutation({
       await ctx.db.patch(existing._id, {
         status: 'active',
         role: invitation.role,
-        // The retired columns (schema.ts) go as the row is touched.
-        canViewAllJobs: undefined,
-        canViewOtherAccounts: undefined,
-        viewingAsMembershipId: undefined,
         colour,
         // Their team, like everything else, comes from this invitation. The
         // row used to keep whatever it pointed at before, so someone removed

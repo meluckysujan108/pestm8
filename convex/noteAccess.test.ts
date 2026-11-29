@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test'
+import { handGrants } from '../test/harness'
 import { describe, expect, test } from 'vitest'
 import schema from './schema'
 import { canDeleteNote, canReadNote, canWriteNote, noteKind } from './lib/noteAccess'
@@ -26,12 +27,12 @@ async function seed(ctx: MutationCtx) {
     timezone: 'Australia/Perth',
     createdAt: now,
   })
-  const insertMember = (userId: string, role: Role, canViewAllJobs = false) =>
+  const insertMember = (userId: string, role: Role, otherSchedules = false) =>
     ctx.db.insert('memberships', {
       userId,
       businessId,
       role,
-      canViewAllJobs,
+      grants: handGrants(role, otherSchedules),
       colour: '#000000',
       status: 'active',
       createdAt: now,
@@ -157,7 +158,7 @@ describe('canReadNote', () => {
     })
   })
 
-  test("job notes on someone else's job stay hidden without canViewAllJobs", async () => {
+  test("job notes on someone else's job stay hidden without Other people’s jobs", async () => {
     const t = convexTest(schema, modules)
     await t.run(async (ctx) => {
       const s = await seed(ctx)
@@ -260,7 +261,7 @@ describe('personal notes', () => {
       userId: 'u-contractor',
       businessId: owner.businessId,
       role: 'contractor',
-      canViewAllJobs: false,
+      grants: handGrants('contractor'),
       colour: '#000000',
       status: 'active',
       createdAt: now,

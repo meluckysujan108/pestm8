@@ -7,7 +7,7 @@ import {
   addSession,
   createActor,
   createBusiness,
-  inOverview,
+  handGrants,
   testApp,
 } from '../test/harness'
 import type { Id } from './_generated/dataModel'
@@ -40,7 +40,7 @@ async function business() {
         userId,
         businessId,
         role,
-        canViewAllJobs: false,
+        grants: handGrants(role),
         colour: '#0ea5e9',
         status: 'active',
         createdAt: now,
@@ -670,20 +670,6 @@ describe('who may choose', () => {
       businessId: f.businessId,
     })
     expect(me.actingAs?.membershipId).toBe(f.kevinId)
-  })
-})
-
-describe('the retired read-only "view as"', () => {
-  /** Retired (schema.ts): a selection left on the row is not read. */
-  test('a leftover selection changes nothing, in either view', async () => {
-    const f = await business()
-    await f.t.run((ctx) =>
-      ctx.db.patch(f.ownerMembershipId, { viewingAsMembershipId: f.kevinId }),
-    )
-    expect(await day(f, f.terence)).toEqual(['Owner visit'])
-
-    await inOverview(f.t, f.terence, f.businessId)
-    expect(await day(f, f.terence)).toEqual(['Kevin visit', 'Owner visit'])
   })
 })
 

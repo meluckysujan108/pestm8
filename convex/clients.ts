@@ -590,7 +590,7 @@ export const unarchive = mutation({
  * Job history across every property this client owns — the fan-out
  * `properties.jobHistory` does for one property, generalised to a client's
  * whole portfolio. Read visibility still applies: a subcontractor without
- * canViewAllJobs sees only their own visits.
+ * "Other people's jobs" (`otherSchedules`) sees only their own visits.
  */
 export const jobHistory = query({
   args: { businessId: v.id('businesses'), clientId: v.id('clients') },

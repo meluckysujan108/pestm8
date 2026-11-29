@@ -7,6 +7,7 @@ import {
   setupBusinessWithSub,
   signUpActor,
   uniqueEmail,
+  setOthersView,
 } from './fixtures'
 
 /**
@@ -153,10 +154,15 @@ test.describe('role boundaries', () => {
 
     await expectRejected(
       () =>
-        sub.client.mutation(api.memberships.setCanViewAllJobs, {
+        sub.client.mutation(api.memberships.setGrants, {
           businessId,
           membershipId,
-          canViewAllJobs: true,
+          grants: {
+            switchInto: null,
+            clientDirectory: true,
+            prices: true,
+            otherSchedules: true,
+          },
         }),
       'NO_ACCESS',
     )
@@ -167,16 +173,6 @@ test.describe('role boundaries', () => {
           businessId,
           membershipId,
           role: 'owner',
-        }),
-      'NO_ACCESS',
-    )
-
-    await expectRejected(
-      () =>
-        sub.client.mutation(api.memberships.setCanViewOtherAccounts, {
-          businessId,
-          membershipId,
-          canViewOtherAccounts: true,
         }),
       'NO_ACCESS',
     )
@@ -292,7 +288,7 @@ test.describe('multi-tenant membership', () => {
 })
 
 test.describe('job visibility', () => {
-  test('sub with canViewAllJobs=false cannot see another job', async () => {
+  test('sub without Other people’s jobs cannot see another job', async () => {
     const s = await setupBusinessWithSub('visibility-off')
 
     // The fixture's job's own day: a day read off the clock after it was
@@ -322,14 +318,10 @@ test.describe('job visibility', () => {
     expect(ownerDay.map((j) => j._id)).toContain(s.ownerJobId)
   })
 
-  test('sub with canViewAllJobs=true reads but cannot edit', async () => {
+  test('sub with View only reads but cannot edit', async () => {
     const s = await setupBusinessWithSub('visibility-on')
 
-    await s.owner.client.mutation(api.memberships.setCanViewAllJobs, {
-      businessId: s.businessId,
-      membershipId: s.subMembershipId,
-      canViewAllJobs: true,
-    })
+    await setOthersView(s.owner.client, s.businessId, s.subMembershipId)
 
     const job = await s.sub.client.query(api.jobs.get, {
       businessId: s.businessId,
@@ -353,11 +345,7 @@ test.describe('job visibility', () => {
   test('sub cannot complete or cancel a job assigned to someone else', async () => {
     const s = await setupBusinessWithSub('write-guard')
 
-    await s.owner.client.mutation(api.memberships.setCanViewAllJobs, {
-      businessId: s.businessId,
-      membershipId: s.subMembershipId,
-      canViewAllJobs: true,
-    })
+    await setOthersView(s.owner.client, s.businessId, s.subMembershipId)
 
     await expectRejected(
       () =>

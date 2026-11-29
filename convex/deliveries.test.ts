@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test'
+import { handGrants } from '../test/harness'
 import { describe, expect, test } from 'vitest'
 import schema from './schema'
 import { internal } from './_generated/api'
@@ -33,7 +34,7 @@ async function seed(ctx: MutationCtx, options: { clientEmail?: string } = {}) {
     userId: 'user_owner',
     businessId,
     role: 'owner',
-    canViewAllJobs: true,
+    grants: handGrants('owner'),
     colour: '#C8102E',
     status: 'active',
     createdAt: now,
@@ -42,7 +43,7 @@ async function seed(ctx: MutationCtx, options: { clientEmail?: string } = {}) {
     userId: 'user_tech',
     businessId,
     role: 'subcontractor',
-    canViewAllJobs: true,
+    grants: handGrants('subcontractor', true),
     colour: '#0A84FF',
     status: 'active',
     createdAt: now,

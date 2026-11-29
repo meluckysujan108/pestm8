@@ -6,6 +6,7 @@ import {
   openEdit,
   setupBusinessWithSub,
   signInViaUi,
+  setOthersView,
 } from './fixtures'
 import { editSaveWaits } from '../src/lib/editSaveWaits'
 import type { Page } from '@playwright/test'
@@ -325,11 +326,7 @@ test('a row puts focus on its form’s title', async ({ page }) => {
 test('no Edit on a colleague’s job Kevin may only read', async ({ page }) => {
   const s = await setupBusinessWithSub('edit-colleague')
   // He sees every job, and this one isn't his.
-  await s.owner.client.mutation(api.memberships.setCanViewAllJobs, {
-    businessId: s.businessId,
-    membershipId: s.subMembershipId,
-    canViewAllJobs: true,
-  })
+  await setOthersView(s.owner.client, s.businessId, s.subMembershipId)
   const job = await s.owner.client.query(api.jobs.get, {
     businessId: s.businessId,
     jobId: s.ownerJobId,
