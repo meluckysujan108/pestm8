@@ -423,7 +423,7 @@ export async function backstop(
   const { matchCheck, siteCheck } = checks
   // A move is the outbox's alone: with the sheet open a person chose where
   // the booking goes, and that is never recorded as the rule's move, nor
-  // to be put back by "Book as a new client instead" (2c-J).
+  // put back by "Book as a new client instead".
   const out: Backstop = {
     hints: [],
     ...(matchCheck?.by === 'outbox' && matchCheck.applied
@@ -470,14 +470,15 @@ export async function backstop(
 /**
  * A booking the outbox moved onto an existing client after the server's
  * MATCHED_CLIENT, as its audit row records it (`meta.matched`), and what
- * the move did, for "Book as a new client instead" (2c-J) to put back.
+ * the move did that "Book as a new client instead" (`jobs.update` with
+ * `newClient`) puts back.
  *
  * It is the phone's account of the move (`matchCheck.applied`, sent `by:
  * 'outbox'` only), checked against where the booking landed: the server
- * doesn't keep its refusals, so it can't prove one came first. Whatever is
- * built on it must be bounded by that: an undo may only ever hand over a
- * site that bookings moved this way made, and only while the job is still
- * where the booking put it.
+ * doesn't keep its refusals, so it can't prove one came first. What it
+ * lets anyone do is bounded by that: the undo only ever hands over a site
+ * that bookings moved this way made, and only while the job is still where
+ * the booking put it.
  */
 export type MatchedMove = {
   clientId: Id<'clients'>
@@ -529,33 +530,58 @@ export async function matchedOn(
   }
 }
 
+/** A move as `automaticMoveOf` reads it back. */
+export type AutomaticMove = MatchedMove & {
+  /** Where "Book as a new client instead" put the job, once it has: its
+   * `job.unmatch` row. It is done once. */
+  undoneTo?: Id<'properties'>
+  /** And the client it made there, which that site must still be for the
+   * undo to be answered as done (a merge since may have taken it back). */
+  undoneToClient?: Id<'clients'>
+}
+
 /**
  * The move the outbox made when this job was booked, from its `job.create`
  * audit row, which is written whenever one was made (and only then for
- * someone working as themselves). Null when the job was booked where it
- * was sent. What "Book as a new client instead" (2c-J) is built on.
+ * someone working as themselves), and whether it has been put back since
+ * (`job.unmatch`, written for every one). Null when the job was booked
+ * where it was sent.
  */
 export async function automaticMoveOf(
   ctx: QueryCtx,
   jobId: Id<'jobs'>,
-): Promise<MatchedMove | null> {
-  const made = await ctx.db
-    .query('auditLog')
-    .withIndex('by_entity', (q) =>
-      q.eq('entityType', 'jobs').eq('entityId', jobId),
-    )
-    .filter((q) => q.eq(q.field('action'), 'job.create'))
-    .first()
-  return matchedMoveIn(ctx, made?.meta)
+): Promise<AutomaticMove | null> {
+  const rowOf = (action: string) =>
+    ctx.db
+      .query('auditLog')
+      .withIndex('by_entity', (q) =>
+        q.eq('entityType', 'jobs').eq('entityId', jobId),
+      )
+      .filter((q) => q.eq(q.field('action'), action))
+      .first()
+  const [made, undone] = await Promise.all([
+    rowOf('job.create'),
+    rowOf('job.unmatch'),
+  ])
+  const matched = matchedMoveIn(ctx, made?.meta)
+  if (matched === null) return null
+  const unmatched = fieldOf(undone?.meta, 'unmatched')
+  const undoneTo = idOf(ctx, 'properties', unmatched?.propertyId)
+  const undoneToClient = idOf(ctx, 'clients', unmatched?.newClientId)
+  return {
+    ...matched,
+    ...(undoneTo !== null ? { undoneTo } : {}),
+    ...(undoneToClient !== null ? { undoneToClient } : {}),
+  }
 }
 
 /**
  * The move the outbox made when this Recurring Job was booked, from its
  * `recurrence.create` audit row (`meta.matched`), written whenever one was
  * made, as `automaticMoveOf` reads a job's. Its visits carry no move of
- * their own. A series is never to be put back (2c-J offers "Open the
- * Recurring Job" instead), so a one-off moved onto the same client at its
- * site mustn't be put back alone either. Null when it was booked where it
+ * their own. Never put back: a series has no "Book as a new client
+ * instead", so a one-off moved onto the same client at its site can't go
+ * alone either (jobs.ts, `followUpsAt`). Null when it was booked where it
  * was sent.
  */
 export async function automaticSeriesMoveOf(

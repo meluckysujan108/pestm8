@@ -12,6 +12,7 @@ import {
 import {
   activateLeadAt,
   checkPropertyTarget,
+  moveSiteToNewClient,
   newClientFields,
   newPropertyFields,
   resolvePropertyId,
@@ -65,6 +66,7 @@ import { recordJobActivity } from './lib/jobActivity'
 import {
   isTheirWork,
   mayEditJob,
+  mayEditThisJob,
   requireBookable,
   requireEditableJob,
 } from './lib/jobAccess'
@@ -101,12 +103,18 @@ import {
 } from './lib/clientRequest'
 import { asMembershipArg, requireOutboxSender } from './lib/outboxGuards'
 import {
+  automaticMoveOf,
+  automaticSeriesMoveOf,
   backstop,
   matchCheckArg,
   matchedOn,
   proposedOf,
   siteCheckArg,
 } from './lib/findSame'
+import { siteKey } from './lib/contactKeys'
+import { markClientForXero } from './lib/xeroHooks'
+import type { AutomaticMove } from './lib/findSame'
+import type { Infer } from 'convex/values'
 import { noteMatchHints } from './clientMatchHints'
 
 /**
@@ -1465,7 +1473,7 @@ export const create = mutation({
     // A booking the outbox moved onto an existing client, as the audit row
     // below records it, with the site it landed on: read before the lead is
     // made active, so it says whether this booking did that, for "Book as a
-    // new client instead" (2c-J) to put back.
+    // new client instead" to put back (`update`).
     const matched = await matchedOn(ctx, checked.applied, propertyId, {
       madeSite: existingPropertyId === undefined,
     })
@@ -1524,8 +1532,7 @@ export const create = mutation({
     // is on the record whoever sent it, switched or not: nobody tapped it,
     // the job carries no author, and the record is the phone's account of
     // the move (`matchCheck.applied`, `by: 'outbox'` only), as it landed. It
-    // is also what "Book as a new client instead" (2c-J) will read back
-    // (`automaticMoveOf`).
+    // is also what "Book as a new client instead" reads (`automaticMoveOf`).
     const entry = {
       businessId: args.businessId,
       action: 'job.create',
@@ -1581,6 +1588,353 @@ export async function recordJobWrite(
   })
 }
 
+/** Jobs read at a site to tell whether every one there is one move's. */
+const SITE_JOBS_MAX = 20
+
+/** Notes read at a site to tell whether any are not those jobs' own. */
+const SITE_NOTES_MAX = 50
+
+/** A client's sites read to tell whether a booking was all their work. */
+const CLIENT_SITES_MAX = 100
+
+type TypedClient = Infer<typeof newClientFields>
+
+/**
+ * The site a job is at, to go to the new client with everything at it, when
+ * the outbox's moves made it: it is the client's that the move went onto,
+ * at the address typed, and everything there came of moves onto that client
+ * at this site, one of which made it (`madeSite`). A follow-up the phone
+ * booked at the same new site (2c-I's dependant, sent with its parent's
+ * `applied`) is one of those, and so is a second phone's booking of the same
+ * caller moved there; each goes with the site, and is recorded as put back
+ * with this one. Nothing else may be there, binned or not: no other job, no
+ * Recurring Job, no report, no note but those jobs' own. Each job that goes
+ * is one this person may edit, not invoiced, and no Recurring Job's. And no
+ * booking was put back from there alone before (`PUT_BACK_FROM_SITE`): it
+ * is on a client of its own already, so this site's going to another would
+ * make the caller a second.
+ *
+ * Null otherwise: the job alone goes to a new site for the new client, and
+ * this one stays where it is, unless that would split the caller
+ * (`followUpsAt`).
+ */
+async function siteToHandOver(
+  ctx: QueryCtx,
+  env: WriteEnvelope,
+  job: Doc<'jobs'>,
+  move: AutomaticMove,
+  typed: TypedClient,
+): Promise<{
+  site: Doc<'properties'>
+  carried: Array<{ job: Doc<'jobs'>; move: AutomaticMove }>
+} | null> {
+  const site = unbinned(await ctx.db.get('properties', job.propertyId))
+  if (!site || site.clientId !== move.clientId) return null
+  if (siteKey(site) !== siteKey(typed)) return null
+  const [jobs, series, report, notes, putBack] = await Promise.all([
+    ctx.db
+      .query('jobs')
+      .withIndex('by_property', (q) => q.eq('propertyId', site._id))
+      .take(SITE_JOBS_MAX + 1),
+    ctx.db
+      .query('recurrences')
+      .withIndex('by_property', (q) => q.eq('propertyId', site._id))
+      .first(),
+    ctx.db
+      .query('reports')
+      .withIndex('by_property', (q) => q.eq('propertyId', site._id))
+      .first(),
+    ctx.db
+      .query('notes')
+      .withIndex('by_property', (q) => q.eq('propertyId', site._id))
+      .take(SITE_NOTES_MAX + 1),
+    putBackFrom(ctx, site._id),
+  ])
+  if (jobs.length > SITE_JOBS_MAX || notes.length > SITE_NOTES_MAX) {
+    return null
+  }
+  if (putBack !== null) return null
+  // A report was written there, maybe sent: under that client's name.
+  if (series !== null || report !== null) return null
+  const carried: Array<{ job: Doc<'jobs'>; move: AutomaticMove }> = []
+  for (const other of jobs) {
+    if (other._id === job._id) continue
+    if (other.status === 'invoiced' || other.recurrenceId !== undefined) {
+      return null
+    }
+    const otherMove = await automaticMoveOf(ctx, other._id)
+    if (
+      !otherMove ||
+      otherMove.undoneTo !== undefined ||
+      otherMove.clientId !== move.clientId ||
+      otherMove.propertyId !== site._id
+    ) {
+      return null
+    }
+    if (!(await mayEditThisJob(ctx, env.actor, other))) return null
+    carried.push({ job: other, move: otherMove })
+  }
+  // A site of theirs that moves were only booked at stays theirs.
+  if (!move.madeSite && !carried.some((c) => c.move.madeSite)) return null
+  const going = new Set<Id<'jobs'>>([job._id, ...carried.map((c) => c.job._id)])
+  if (
+    notes.some((note) => note.jobId === undefined || !going.has(note.jobId))
+  ) {
+    return null
+  }
+  return { site, carried }
+}
+
+/** Jobs, and Recurring Jobs, read at a site to tell whether any other there
+ * came of a move onto the same client (`followUpsAt`). More than this is
+ * refused, untold. */
+const SITE_MATES_MAX = 100
+
+/** The site's record that a booking moved onto its client there was put
+ * back alone, onto a client made for it, and the site stayed theirs. */
+const PUT_BACK_FROM_SITE = 'property.unmatch'
+
+/** The site's `PUT_BACK_FROM_SITE` row, or null when none was. */
+function putBackFrom(ctx: QueryCtx, propertyId: Id<'properties'>) {
+  return ctx.db
+    .query('auditLog')
+    .withIndex('by_entity', (q) =>
+      q.eq('entityType', 'properties').eq('entityId', propertyId),
+    )
+    .filter((q) => q.eq(q.field('action'), PUT_BACK_FROM_SITE))
+    .first()
+}
+
+/**
+ * Whether this job, put back alone, would leave the caller on two clients
+ * or make them a second: the site isn't handed over (`siteToHandOver`), and
+ * another job there came of the outbox moving a booking onto the same
+ * client, undone or not (2c-I's dependant, sent with its parent's
+ * `applied`, or a second phone's booking of the same caller), or a
+ * Recurring Job there did (`automaticSeriesMoveOf`: a series parent or
+ * dependant, which is never put back); or one moved here was already put
+ * back alone (`PUT_BACK_FROM_SITE`), so a follow-up sent after its parent's
+ * undo isn't given a client of its own. The server can't tell which booking
+ * is whose, so any of those is enough: nothing is changed
+ * (JOB_HAS_FOLLOW_UPS), and the jobs are sorted from the client's sheet. A
+ * site with more jobs or Recurring Jobs than are read is refused too.
+ */
+async function followUpsAt(
+  ctx: QueryCtx,
+  job: Doc<'jobs'>,
+  move: AutomaticMove,
+): Promise<boolean> {
+  const [jobs, series, putBack] = await Promise.all([
+    ctx.db
+      .query('jobs')
+      .withIndex('by_property', (q) => q.eq('propertyId', job.propertyId))
+      .take(SITE_MATES_MAX + 1),
+    ctx.db
+      .query('recurrences')
+      .withIndex('by_property', (q) => q.eq('propertyId', job.propertyId))
+      .take(SITE_MATES_MAX + 1),
+    putBackFrom(ctx, job.propertyId),
+  ])
+  if (
+    putBack !== null ||
+    jobs.length > SITE_MATES_MAX ||
+    series.length > SITE_MATES_MAX
+  ) {
+    return true
+  }
+  for (const other of jobs) {
+    if (other._id === job._id) continue
+    const otherMove = await automaticMoveOf(ctx, other._id)
+    if (otherMove?.clientId === move.clientId) return true
+  }
+  for (const other of series) {
+    const otherMove = await automaticSeriesMoveOf(ctx, other._id)
+    if (otherMove?.clientId === move.clientId) return true
+  }
+  return false
+}
+
+/**
+ * A lead again: the client the outbox's move made active (`wasLead`), once
+ * the jobs it put back are off them and they have no other job or Recurring
+ * Job at any of their sites. Only while they are still active, as the move
+ * left them: someone who made them inactive since decided that. Xero sends
+ * a client as it is when the send goes, so a lead not yet sent is held back
+ * again (a lead in no organisation isn't queued at all); one already sent
+ * stays in Xero, where PestM8 never deletes, and is sent again as it is now.
+ * Whether it did, for the record.
+ */
+async function restoreLead(
+  ctx: MutationCtx,
+  clientId: Id<'clients'>,
+): Promise<boolean> {
+  const client = await ctx.db.get('clients', clientId)
+  if (!client || client.status !== 'active') return false
+  const sites = await ctx.db
+    .query('properties')
+    .withIndex('by_client', (q) => q.eq('clientId', clientId))
+    .take(CLIENT_SITES_MAX + 1)
+  if (sites.length > CLIENT_SITES_MAX) return false
+  for (const site of sites) {
+    const [job, series] = await Promise.all([
+      ctx.db
+        .query('jobs')
+        .withIndex('by_property', (q) => q.eq('propertyId', site._id))
+        .filter((q) => q.eq(q.field('deletedAt'), undefined))
+        .first(),
+      ctx.db
+        .query('recurrences')
+        .withIndex('by_property', (q) => q.eq('propertyId', site._id))
+        .filter((q) =>
+          q.and(
+            q.eq(q.field('deletedAt'), undefined),
+            q.eq(q.field('active'), true),
+          ),
+        )
+        .first(),
+    ])
+    if (job !== null || series !== null) return false
+  }
+  await ctx.db.patch('clients', clientId, {
+    status: 'lead',
+    updatedAt: Date.now(),
+  })
+  await markClientForXero(ctx, clientId)
+  return true
+}
+
+/**
+ * "Book as a new client instead" (`update` with `newClient`): the outbox's
+ * move of this booking onto an existing client (lib/findSame.ts), put back
+ * in one transaction. A client is made from what was typed, refused like
+ * `create` refuses one (INVALID_EMAIL and the rest), and the job goes to
+ * it: with the site, when the move made it and nothing else is there
+ * (`siteToHandOver`), else at a new site of the new client's. A lead the
+ * move made active is a lead again when that was all their work.
+ *
+ * Only for a booking the outbox moved (NOT_ALLOWED), only while the job is
+ * where the booking put it, on that client (JOB_MOVED): the office moving it
+ * since, even to another of their sites, or merging that client into
+ * another, decided where it goes. Not for a Recurring Job's visit, a job
+ * made one since included (JOB_IN_SERIES: open the Recurring Job), an
+ * invoiced job (JOB_INVOICED), or one with a report (JOB_HAS_REPORT), which
+ * was written, maybe sent, to that client. Never to leave the caller on two
+ * clients, or make them a second: when the site isn't handed over and other
+ * bookings there, jobs or Recurring Jobs, came of moves onto that client, or
+ * one was put back from there already, nothing is changed
+ * (JOB_HAS_FOLLOW_UPS, `followUpsAt`). Only what has been sent counts: a
+ * follow-up still on the phone isn't here, so a parent tapped before it is
+ * sent can go alone, and the follow-up, sent after to a site that stayed
+ * theirs, is theirs for good; so 2c-J offers this only once every booking
+ * of the chain is sent. One sent after its parent's hand-over is booked on
+ * the new client with no move (`matchedOn`), and is NOT_ALLOWED here.
+ *
+ * Done once, and always on the record (`job.unmatch`, whoever does it,
+ * switched or not), with the client it was on, the one made, the site,
+ * whether the site went with it and whether a lead was put back; and, when
+ * the site stayed, on the site's record too (`PUT_BACK_FROM_SITE`). Sent
+ * again while the job is still where it left it, on the client it made (a
+ * double tap, a tap made again after its answer was lost), it is answered as
+ * done and writes nothing; moved or merged since, JOB_MOVED, and no second
+ * client.
+ */
+async function bookAsNewClient(
+  ctx: MutationCtx,
+  env: WriteEnvelope,
+  job: Doc<'jobs'>,
+  typed: TypedClient,
+): Promise<void> {
+  const move = await automaticMoveOf(ctx, job._id)
+  if (!move) throw new ConvexError('NOT_ALLOWED')
+  if (move.undoneTo !== undefined) {
+    const left = await ctx.db.get('properties', move.undoneTo)
+    if (
+      job.propertyId === move.undoneTo &&
+      move.undoneToClient !== undefined &&
+      left?.clientId === move.undoneToClient
+    ) {
+      return
+    }
+    throw new ConvexError('JOB_MOVED')
+  }
+  const at = await ctx.db.get('properties', job.propertyId)
+  if (job.propertyId !== move.propertyId || at?.clientId !== move.clientId) {
+    throw new ConvexError('JOB_MOVED')
+  }
+  if (job.recurrenceId !== undefined) throw new ConvexError('JOB_IN_SERIES')
+  if (job.status === 'invoiced') throw new ConvexError('JOB_INVOICED')
+  const report = await ctx.db
+    .query('reports')
+    .withIndex('by_job', (q) => q.eq('jobId', job._id))
+    .first()
+  if (report !== null) throw new ConvexError('JOB_HAS_REPORT')
+
+  const handOver = await siteToHandOver(ctx, env, job, move, typed)
+  if (!handOver && (await followUpsAt(ctx, job, move))) {
+    throw new ConvexError('JOB_HAS_FOLLOW_UPS')
+  }
+  const carried = handOver?.carried ?? []
+  const to = handOver
+    ? await moveSiteToNewClient(ctx, job.businessId, typed, handOver.site)
+    : await resolvePropertyId(ctx, job.businessId, { newClient: typed })
+  if (to !== job.propertyId) {
+    await ctx.db.patch('jobs', job._id, { propertyId: to })
+  }
+  await activateLeadAt(ctx, to)
+  const property = await ctx.db.get('properties', to)
+  if (!property) throw new ConvexError('NOT_FOUND')
+  // Their notes go with them, as `update` moves a job's: a note on a job is
+  // linked to its site and client too (notes.resolveLinks).
+  for (const jobId of [job._id, ...carried.map((c) => c.job._id)]) {
+    await relinkJobNotes(ctx, jobId, property)
+  }
+  const wasLead =
+    move.wasLead === true || carried.some((c) => c.move.wasLead === true)
+  const leadRestored = wasLead && (await restoreLead(ctx, move.clientId))
+
+  const by = writeAttribution(env.actor)
+  const unmatched = {
+    clientId: move.clientId,
+    newClientId: property.clientId,
+    propertyId: to,
+    siteMoved: handOver !== null,
+    leadRestored,
+  }
+  await recordAudit(ctx, by, {
+    businessId: job.businessId,
+    action: 'job.unmatch',
+    entityType: 'jobs',
+    entityId: job._id,
+    meta: {
+      unmatched: {
+        ...unmatched,
+        ...(carried.length > 0 && { carried: carried.map((c) => c.job._id) }),
+      },
+    },
+  })
+  for (const { job: other } of carried) {
+    await recordAudit(ctx, by, {
+      businessId: job.businessId,
+      action: 'job.unmatch',
+      entityType: 'jobs',
+      entityId: other._id,
+      meta: { unmatched: { ...unmatched, with: job._id } },
+    })
+  }
+  // The site stayed theirs: a follow-up sent there after this, as moved
+  // onto them too, is the same caller, and is not given a client of its
+  // own (`followUpsAt`).
+  if (!handOver) {
+    await recordAudit(ctx, by, {
+      businessId: job.businessId,
+      action: PUT_BACK_FROM_SITE,
+      entityType: 'properties',
+      entityId: job.propertyId,
+      meta: { unmatched: { ...unmatched, jobId: job._id } },
+    })
+  }
+}
+
 export const update = mutation({
   args: {
     businessId: v.id('businesses'),
@@ -1608,12 +1962,32 @@ export const update = mutation({
     // by mistake. 'invoiced' is an ordinary choice for whoever may edit the
     // job — the owner's decision, 2026-09-22.
     status: v.optional(settableJobStatus),
+    // Or onto a client made now from these, in this same transaction: "Book
+    // as a new client instead", for a booking the outbox moved onto an
+    // existing client (lib/findSame.ts), and only for one. Sent alone, with
+    // nothing else to change (`bookAsNewClient`).
+    newClient: v.optional(newClientFields),
   },
   handler: async (
     ctx,
-    { businessId, jobId, alsoGoing: rawAlsoGoing, ...patch },
+    { businessId, jobId, alsoGoing: rawAlsoGoing, newClient, ...patch },
   ) => {
     const { env, job } = await requireEditableJob(ctx, businessId, jobId)
+    // "Book as a new client instead" is that and nothing else: one place for
+    // the job to go, and no other change riding with it, so that sent again
+    // it can be answered as done (`bookAsNewClient`).
+    if (newClient !== undefined) {
+      if (
+        rawAlsoGoing !== undefined ||
+        Object.values(patch as Record<string, unknown>).some(
+          (value) => value !== undefined,
+        )
+      ) {
+        throw new ConvexError('NOT_ALLOWED')
+      }
+      await bookAsNewClient(ctx, env, job, newClient)
+      return
+    }
 
     // Who is going afterwards: the list as sent, or as it is — without the
     // lead either way, so someone made lead is no longer also going. And when
