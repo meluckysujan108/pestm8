@@ -1600,6 +1600,17 @@ const CLIENT_SITES_MAX = 100
 type TypedClient = Infer<typeof newClientFields>
 
 /**
+ * A Recurring Job's visit, or a one-off made one since, even when it was
+ * stopped from that job after: `stopFromJob` takes `recurrenceId` off the
+ * job but leaves `occurrenceAt`, which only a series sets, and the stopped
+ * series stays at the site with its visits. Put back alone, the caller's
+ * series would stay on the client it was moved onto (`JOB_IN_SERIES`).
+ */
+function inASeries(job: Doc<'jobs'>): boolean {
+  return job.recurrenceId !== undefined || job.occurrenceAt !== undefined
+}
+
+/**
  * The site a job is at, to go to the new client with everything at it, when
  * the outbox's moves made it: it is the client's that the move went onto,
  * at the address typed, and everything there came of moves onto that client
@@ -1611,10 +1622,12 @@ type TypedClient = Infer<typeof newClientFields>
  * Recurring Job, no report, no note but those jobs' own. Each job that goes
  * is one this person may edit (View and edit included, `mayEditThisJob`),
  * not invoiced or paid (`detailsLocked`), with no report of its own
- * wherever that report was written, and no Recurring Job's. And no
- * booking was put back from there alone before (`PUT_BACK_FROM_SITE`): it
- * is on a client of its own already, so this site's going to another would
- * make the caller a second.
+ * wherever that report was written, and no Recurring Job's, nor one made
+ * one and stopped since (`inASeries`). The site contact is still the one
+ * the booking left (`madeWith`): one the office has set since is its work
+ * there, as a note is. And no booking was put back from there alone before
+ * (`PUT_BACK_FROM_SITE`): it is on a client of its own already, so this
+ * site's going to another would make the caller a second.
  *
  * Null otherwise: the job alone goes to a new site for the new client, and
  * this one stays where it is, unless that would split the caller
@@ -1664,9 +1677,7 @@ async function siteToHandOver(
     // Billed or settled, or a Recurring Job's: tapped, it would be refused
     // (JOB_INVOICED, JOB_PAID, JOB_IN_SERIES), so it doesn't go with the
     // site either.
-    if (detailsLocked(other.status) || other.recurrenceId !== undefined) {
-      return null
-    }
+    if (detailsLocked(other.status) || inASeries(other)) return null
     const otherMove = await automaticMoveOf(ctx, other._id)
     if (
       !otherMove ||
@@ -1692,7 +1703,19 @@ async function siteToHandOver(
     carried.push({ job: other, move: otherMove })
   }
   // A site of theirs that moves were only booked at stays theirs.
-  if (!move.madeSite && !carried.some((c) => c.move.madeSite)) return null
+  const maker = move.madeSite
+    ? move
+    : carried.find((c) => c.move.madeSite)?.move
+  if (!maker) return null
+  // A site contact the office has set there since is its work at the site,
+  // as a note of its own is: the site stays, with what they wrote on it.
+  const asMade = maker.madeWith ?? {}
+  if (
+    site.siteContactName !== asMade.siteContactName ||
+    site.siteContactPhone !== asMade.siteContactPhone
+  ) {
+    return null
+  }
   const going = new Set<Id<'jobs'>>([job._id, ...carried.map((c) => c.job._id)])
   if (
     notes.some((note) => note.jobId === undefined || !going.has(note.jobId))
@@ -1886,7 +1909,7 @@ async function bookAsNewClient(
   if (job.propertyId !== move.propertyId || at?.clientId !== move.clientId) {
     throw new ConvexError('JOB_MOVED')
   }
-  if (job.recurrenceId !== undefined) throw new ConvexError('JOB_IN_SERIES')
+  if (inASeries(job)) throw new ConvexError('JOB_IN_SERIES')
   // What its invoice or receipt says was done for that client. `update`'s
   // own lock is never reached from here, so this is the only one.
   if (detailsLocked(job.status)) throw detailsLockedError(job.status)

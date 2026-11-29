@@ -495,8 +495,32 @@ export type MatchedMove = {
   /** The booking made that site (a new site for {client}), which isn't
    * theirs when the move was wrong. */
   madeSite?: true
+  /** With `madeSite`: the site contact the booking left on it, so that one
+   * the office has set since can be told apart ("Book as a new client
+   * instead" hands the site over only while it is as the booking made it).
+   * Absent on a record from before 2c-J, read as no contact. */
+  madeWith?: SiteContactAsMade
   /** They were a lead, made active by this booking. */
   wasLead?: true
+}
+
+export type SiteContactAsMade = {
+  siteContactName?: string
+  siteContactPhone?: string
+}
+
+/** A site's contact as it stands, without the fields it doesn't have. */
+export function siteContactAsMade(
+  site: Pick<Doc<'properties'>, 'siteContactName' | 'siteContactPhone'>,
+): SiteContactAsMade {
+  return {
+    ...(site.siteContactName !== undefined
+      ? { siteContactName: site.siteContactName }
+      : {}),
+    ...(site.siteContactPhone !== undefined
+      ? { siteContactPhone: site.siteContactPhone }
+      : {}),
+  }
 }
 
 /**
@@ -525,13 +549,15 @@ export async function matchedOn(
   const evidence = MATCH_EVIDENCE.filter((e) => applied.evidence.includes(e))
   if (!evidence.includes('name')) return null
   const site = await ctx.db.get('properties', propertyId)
-  if (site?.clientId !== applied.clientId) return null
+  if (!site || site.clientId !== applied.clientId) return null
   const client = await ctx.db.get('clients', applied.clientId)
   return {
     clientId: applied.clientId,
     evidence,
     propertyId,
-    ...(booked.madeSite ? { madeSite: true as const } : {}),
+    ...(booked.madeSite
+      ? { madeSite: true as const, madeWith: siteContactAsMade(site) }
+      : {}),
     ...(client?.status === 'lead' ? { wasLead: true as const } : {}),
   }
 }
@@ -617,9 +643,24 @@ function matchedMoveIn(ctx: QueryCtx, meta: unknown): MatchedMove | null {
       ? (matched.evidence as Array<MatchEvidence>)
       : [],
     propertyId,
-    ...(matched.madeSite === true ? { madeSite: true as const } : {}),
+    ...(matched.madeSite === true
+      ? {
+          madeSite: true as const,
+          madeWith: siteContactAsMade({
+            siteContactName: stringOf(matched.madeWith, 'siteContactName'),
+            siteContactPhone: stringOf(matched.madeWith, 'siteContactPhone'),
+          }),
+        }
+      : {}),
     ...(matched.wasLead === true ? { wasLead: true as const } : {}),
   }
+}
+
+/** A string under `key` of a recorded object, or undefined. */
+function stringOf(value: unknown, key: string): string | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const field: unknown = (value as Record<string, unknown>)[key]
+  return typeof field === 'string' ? field : undefined
 }
 
 /** An object under `key` of an audit row's `meta`, or null. */

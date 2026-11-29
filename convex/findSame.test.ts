@@ -3564,6 +3564,8 @@ describe('the record of a move (`meta.matched`), for 2c-J', () => {
       evidence: ['name', 'mobile'],
       propertyId: madeSite,
       madeSite: true,
+      // Jane is a person: the site the booking made has no site contact.
+      madeWith: {},
       wasLead: true,
     }
     const rows = await auditOfJob(s, jobId)
@@ -3681,6 +3683,8 @@ describe('the record of a move (`meta.matched`), for 2c-J', () => {
       evidence: ['name', 'mobile'],
       propertyId: madeSite,
       madeSite: true,
+      // Jane is a person: the site the booking made has no site contact.
+      madeWith: {},
       wasLead: true,
     }
     const rows = await s.t.run((ctx) =>
@@ -4180,6 +4184,38 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
     ])
   })
 
+  test('a site contact the office set since on the site the move made is its work there: the site stays hers with it, and the new client gets its own', async () => {
+    const s = await setup()
+    const jobId = await movedOntoJane(
+      s,
+      { newProperty: { clientId: s.jane.clientId, ...elm(3) } },
+      ['name', 'mobile'],
+    )
+    const madeSite = (await s.t.run((ctx) => ctx.db.get(jobId)))!.propertyId
+    expect(
+      (await s.t.run((ctx) => automaticMoveOf(ctx, jobId)))?.madeWith,
+    ).toEqual({})
+    await s.owner.as.mutation(api.properties.update, {
+      businessId: s.businessId,
+      propertyId: madeSite,
+      siteContactName: 'Gary (caretaker)',
+      siteContactPhone: '0412 555 019',
+    })
+    await s.owner.as.mutation(api.jobs.update, {
+      businessId: s.businessId,
+      jobId,
+      newClient: typed({ name: 'Tom Nguyen' }, elm(3)),
+    })
+    const made = (await clientOfJob(s, jobId))!
+    expect(made.name).toBe('Tom Nguyen')
+    const [own] = await sitesOf(s, made._id)
+    expect(own._id).not.toBe(madeSite)
+    const site = (await s.t.run((ctx) => ctx.db.get(madeSite)))!
+    expect(site.clientId).toBe(s.jane.clientId)
+    expect(site.siteContactName).toBe('Gary (caretaker)')
+    expect(site.siteContactPhone).toBeDefined()
+  })
+
   test('a lead the move made active is a lead again when that booking was all her work', async () => {
     const s = await setup()
     await s.t.run((ctx) => ctx.db.patch(s.jane.clientId, { status: 'lead' }))
@@ -4432,6 +4468,46 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
       intervalCount: 3,
       intervalUnit: 'month',
     })
+    const before = await everything(s)
+    expect(
+      await refusalOf(
+        s.owner.as.mutation(api.jobs.update, {
+          businessId: s.businessId,
+          jobId,
+          newClient: typed({ name: 'Tom Nguyen' }, elm(3)),
+        }),
+      ),
+    ).toBe('JOB_IN_SERIES')
+    expect(await everything(s)).toEqual(before)
+  })
+
+  test('nor once that Recurring Job is stopped from the job: the stopped series and its visits stay at the site, on her (JOB_IN_SERIES)', async () => {
+    const s = await setup()
+    const jobId = await movedOntoJane(
+      s,
+      { newProperty: { clientId: s.jane.clientId, ...elm(3) } },
+      ['name', 'mobile'],
+    )
+    await s.owner.as.mutation(api.recurrences.convertJobToRecurring, {
+      businessId: s.businessId,
+      jobId,
+      intervalCount: 3,
+      intervalUnit: 'month',
+    })
+    await s.owner.as.mutation(api.recurrences.stopFromJob, {
+      businessId: s.businessId,
+      jobId,
+    })
+    // A one-off again, by its own fields: the series is still at the site.
+    const job = await s.t.run(async (ctx) => ctx.db.get(jobId))
+    expect(job?.recurrenceId).toBeUndefined()
+    const series = await s.t.run(async (ctx) =>
+      ctx.db
+        .query('recurrences')
+        .withIndex('by_property', (q) => q.eq('propertyId', job!.propertyId))
+        .collect(),
+    )
+    expect(series).toHaveLength(1)
     const before = await everything(s)
     expect(
       await refusalOf(
