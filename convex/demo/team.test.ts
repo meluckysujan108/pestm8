@@ -217,11 +217,7 @@ describe('the demo team', () => {
 
   test('grants hold the invariants every reader relies on', () => {
     for (const m of rows.members) {
-      // Absent `grants` takes the legacy fallback, which no app path writes.
       expect(m.grants).toBeDefined()
-      // Nor the retired view columns (schema.ts).
-      expect(m).not.toHaveProperty('canViewAllJobs')
-      expect(m).not.toHaveProperty('canViewOtherAccounts')
       // Optional fields are omitted, never null (the schema has no v.null()).
       expect(Object.values(m)).not.toContain(null)
     }
@@ -278,9 +274,6 @@ describe('the demo team', () => {
       removedByMembershipId: run.base.members.owner,
       grants: NO_GRANTS,
     })
-    expect(former).not.toHaveProperty('canViewAllJobs')
-    expect(former).not.toHaveProperty('canViewOtherAccounts')
-    expect(former).not.toHaveProperty('viewingAsMembershipId')
     expect(dayOf(former.removedAt!)).toBe(daysAgo(30))
 
     const removal = rows.audit.filter(
@@ -581,7 +574,6 @@ describe('the source business', () => {
         userId: extra.userId,
         businessId: source.fromBusinessId,
         role: 'contractor',
-        canViewAllJobs: false,
         grants: NO_GRANTS,
         colour: MEMBER_COLOURS[3],
         status: 'active',

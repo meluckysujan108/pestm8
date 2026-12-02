@@ -189,6 +189,7 @@ What changes for people the moment the backend lands:
      'return (await ctx.db.query("memberships").collect()).filter(m => m.role === "owner" && m.viewingAsMembershipId).length'
    ```
    `0` expected. (Choosing any view in the new menu clears one anyway.)
+   Moot since November 2026: the column is dropped (docs/deploy-access-v3.md).
 2. **With the owner, on his phone:** open the menu beside the + and pick his
    own name ("Just my jobs"). The schedule title reads "My jobs". His desktop
    stays in God view — the choice is per sign-in, and signing out resets it.

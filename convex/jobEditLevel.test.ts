@@ -293,21 +293,22 @@ describe('the setting itself', () => {
     expect(off.editOthers).toBe(false)
   })
 
-  test('the old "can view all jobs" switch turned off takes the edit too', async () => {
+  test('turning the view off and on again does not hand back the edit', async () => {
     const s = await setup()
     await give(s, s.kevinId, 'edit')
+    const others = { switchInto: null, clientDirectory: true, prices: true }
 
-    await s.terence.as.mutation(api.memberships.setCanViewAllJobs, {
+    await s.terence.as.mutation(api.memberships.setGrants, {
       businessId: s.businessId,
       membershipId: s.kevinId,
-      canViewAllJobs: false,
+      grants: { ...others, otherSchedules: false },
     })
-    await s.terence.as.mutation(api.memberships.setCanViewAllJobs, {
+    // Back to View only, from a phone that knows four grants.
+    await s.terence.as.mutation(api.memberships.setGrants, {
       businessId: s.businessId,
       membershipId: s.kevinId,
-      canViewAllJobs: true,
+      grants: { ...others, otherSchedules: true },
     })
-    // Back to View only: the edit isn't handed back with the view.
     expect((await read(s, s.kevin))?.canEdit).toBe(false)
   })
 })

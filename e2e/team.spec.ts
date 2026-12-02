@@ -75,7 +75,10 @@ test('an owner invites a subcontractor, who joins with the link', async ({
   expect(subBusinesses.find((b) => b.slug === slug)!.role).toBe('subcontractor')
 
   // Joining does not confer visibility of anyone else's work.
-  expect(subBusinesses.find((b) => b.slug === slug)!.canViewAllJobs).toBe(false)
+  const roster = await owner.client.query(api.team.roster, { businessId })
+  expect(roster.find((m) => m.email === subEmail)!.grants.otherSchedules).toBe(
+    false,
+  )
 
   const members = await owner.client.query(api.memberships.listForBusiness, {
     businessId,
@@ -184,11 +187,6 @@ test('an owner grants view-all access from settings', async ({ page }) => {
   await expect
     .poll(kevinsGrants)
     .toMatchObject({ otherSchedules: true, editOthers: true })
-
-  const members = await owner.client.query(api.memberships.listForBusiness, {
-    businessId,
-  })
-  expect(members.find((m) => m.email === subEmail)!.canViewAllJobs).toBe(true)
 })
 
 test('a subcontractor cannot invite or see the team roster controls', async ({

@@ -146,7 +146,6 @@ import type * as migrations_recurringIntervalV1 from "../migrations/recurringInt
 import type * as migrations_reportSnapshotsV1 from "../migrations/reportSnapshotsV1.js";
 import type * as migrations_reportsContract from "../migrations/reportsContract.js";
 import type * as migrations_reportsLibrary from "../migrations/reportsLibrary.js";
-import type * as migrations_viewSettingsV1 from "../migrations/viewSettingsV1.js";
 import type * as notes from "../notes.js";
 import type * as notesSync from "../notesSync.js";
 import type * as optionSets from "../optionSets.js";
@@ -319,7 +318,6 @@ declare const fullApi: ApiFromModules<{
   "migrations/reportSnapshotsV1": typeof migrations_reportSnapshotsV1;
   "migrations/reportsContract": typeof migrations_reportsContract;
   "migrations/reportsLibrary": typeof migrations_reportsLibrary;
-  "migrations/viewSettingsV1": typeof migrations_viewSettingsV1;
   notes: typeof notes;
   notesSync: typeof notesSync;
   optionSets: typeof optionSets;

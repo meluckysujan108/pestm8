@@ -30,10 +30,7 @@ import {
   NO_GRANTS,
   recomputeGrants,
 } from './lib/capabilities'
-import {
-  factsFromMembership,
-  grantsFromMembership,
-} from './lib/membershipFacts'
+import { factsFromMembership } from './lib/membershipFacts'
 
 // Kept on phones: a renamed or removed field means bumping KEPT_SHAPE.
 export const listForBusiness = query({
@@ -93,16 +90,6 @@ export const listForBusiness = query({
           email: detailed ? (user?.email ?? '') : undefined,
           phone: detailed ? m.phone : undefined,
           licenceNumber: detailed ? m.licenceNumber : undefined,
-          /**
-           * Both kept in this answer's shape, which phones hold offline
-           * (src/lib/offline/keptShape.ts), though the columns they were read
-           * from are retired (schema.ts): "View only" or more, from `grants`,
-           * and the old "view as", which nobody has any more.
-           */
-          canViewAllJobs: detailed
-            ? grantsFromMembership(m).otherSchedules
-            : undefined,
-          canViewOtherAccounts: detailed ? false : undefined,
           /**
            * Whether the caller may put work onto this person — `canDispatchTo`
            * on the account being worked in, the function `jobs.create`,
@@ -251,8 +238,6 @@ export const invite = mutation({
       ? (await ctx.db.patch(existing._id, {
           role: args.role,
           status: 'invited',
-          // The retired column (schema.ts) goes as the row is touched.
-          canViewAllJobs: undefined,
         }),
         existing._id)
       : await ctx.db.insert('memberships', {
@@ -344,106 +329,6 @@ export const myInvitations = query({
           }
         }),
     )
-  },
-})
-
-export const setCanViewAllJobs = mutation({
-  args: {
-    businessId: v.id('businesses'),
-    membershipId: v.id('memberships'),
-    canViewAllJobs: v.boolean(),
-  },
-  handler: async (ctx, args) => {
-    const env = await requireActor(ctx, args.businessId)
-    requireCapability(env, 'team.manage')
-    const actor = env.actor.real
-
-    const target = await ctx.db.get(args.membershipId)
-    if (!target || target.businessId !== args.businessId) {
-      throw new ConvexError('NOT_FOUND')
-    }
-    // `team.manage` says they may manage somebody; this says whether it is
-    // this somebody. A contractor holds the capability business-wide and the
-    // reach of their own team only — without this, the first contractor could
-    // widen anyone's access in the business through the legacy setters, which
-    // `setGrants` already refuses.
-    if (!canManageMember(env.actor, factsFromMembership(target))) {
-      throw new ConvexError('NO_ACCESS')
-    }
-
-    /**
-     * Writes through to the grants object as well, and must.
-     *
-     * `grantsFromMembership` reads `grants` verbatim when the row has one and
-     * only falls back to `canViewAllJobs` when it does not. So the moment a row
-     * carries grants — which every row now does, whether created that way or
-     * backfilled — patching the legacy column alone changes nothing at all.
-     * The toggle would still move, still save, still be audited, and the
-     * person's schedule would not change.
-     *
-     * Caught by the e2e suite rather than reasoned about: two journeys that
-     * grant business-wide visibility and then assert it started failing the
-     * moment new members began arriving with a grants object.
-     */
-    const current = grantsFromMembership(target)
-    const nextGrants = {
-      ...current,
-      otherSchedules: args.canViewAllJobs,
-      // Editing other people's jobs goes with seeing them.
-      editOthers: args.canViewAllJobs && current.editOthers,
-    }
-    await ctx.db.patch(args.membershipId, {
-      grants: nextGrants,
-      // The retired column (schema.ts) goes as the row is touched.
-      canViewAllJobs: undefined,
-    })
-
-    await recordAudit(ctx, forSelf(actor._id), {
-      businessId: args.businessId,
-      action: 'membership.setCanViewAllJobs',
-      entityType: 'memberships',
-      entityId: args.membershipId,
-      meta: { canViewAllJobs: args.canViewAllJobs },
-      at: Date.now(),
-    })
-  },
-})
-
-/**
- * The old "Can view other accounts" switch, for a phone on a build that still
- * shows it. Retired (schema.ts): nobody may be given the old read-only "view
- * as" any more, so whatever is asked, this only ever clears it, and that
- * phone's switch comes back off, which is the truth. Who may ask is unchanged.
- * Goes when the columns are dropped.
- */
-export const setCanViewOtherAccounts = mutation({
-  args: {
-    businessId: v.id('businesses'),
-    membershipId: v.id('memberships'),
-    canViewOtherAccounts: v.boolean(),
-  },
-  handler: async (ctx, args) => {
-    const env = await requireActor(ctx, args.businessId)
-    requireCapability(env, 'team.manage')
-
-    const target = await ctx.db.get(args.membershipId)
-    if (!target || target.businessId !== args.businessId) {
-      throw new ConvexError('NOT_FOUND')
-    }
-    if (target.role === 'owner') throw new ConvexError('NO_ACCESS')
-    // `team.manage` says they may manage somebody; this says whether it is
-    // this somebody. A contractor holds the capability business-wide and the
-    // reach of their own team only — without this, the first contractor could
-    // widen anyone's access in the business through the legacy setters, which
-    // `setGrants` already refuses.
-    if (!canManageMember(env.actor, factsFromMembership(target))) {
-      throw new ConvexError('NO_ACCESS')
-    }
-
-    if (target.canViewOtherAccounts !== undefined) {
-      await ctx.db.patch(args.membershipId, { canViewOtherAccounts: undefined })
-    }
-    return null
   },
 })
 
@@ -540,8 +425,6 @@ export const setRole = mutation({
       role: args.role,
       parentMembershipId: becoming.parentMembershipId ?? undefined,
       grants: roleGrants,
-      // The retired column (schema.ts) goes as the row is touched.
-      canViewAllJobs: undefined,
     })
 
     await recordAudit(ctx, forSelf(actor._id), {
@@ -682,29 +565,6 @@ export const setProfile = mutation({
 })
 
 /**
- * The old read-only "view as" is retired (schema.ts), and nothing reads a
- * selection any more. This only clears the caller's own, for a phone on a
- * build whose banner still offers to; starting one is refused. Goes when the
- * columns are dropped.
- */
-export const setViewingAs = mutation({
-  args: {
-    businessId: v.id('businesses'),
-    targetMembershipId: v.optional(v.id('memberships')),
-  },
-  handler: async (ctx, args) => {
-    const actor = await requireMembership(ctx, args.businessId)
-    if (args.targetMembershipId !== undefined) {
-      throw new ConvexError('NO_ACCESS')
-    }
-    if (actor.viewingAsMembershipId !== undefined) {
-      await ctx.db.patch(actor._id, { viewingAsMembershipId: undefined })
-    }
-    return null
-  },
-})
-
-/**
  * Sets one person's four toggles, in one write.
  *
  * One mutation rather than four, because `clampGrants` decides all four
@@ -713,12 +573,9 @@ export const setViewingAs = mutation({
  * target's own current contractor. Four independent mutations would each have
  * to re-derive that, and would disagree the first time one of them was missed.
  *
- * The caller sends the whole object, including the toggles they are not
- * changing. That matters more than it looks on a legacy row: writing a
- * `grants` object for the first time is what makes `grantsFromMembership` stop
- * falling back to `canViewAllJobs`, so anything absent from that first write
- * silently becomes false. The row sends what is currently in effect with one
- * field changed, and `team.roster` below hands it exactly that.
+ * The caller sends the whole object, the toggles they are not changing
+ * included: the row sends what is in effect now with one field changed, and
+ * `team.roster` hands it exactly that.
  */
 export const setGrants = mutation({
   args: {
@@ -750,9 +607,6 @@ export const setGrants = mutation({
     })
     await ctx.db.patch(args.membershipId, {
       grants: clamped,
-      // The retired column (schema.ts) goes as the row is touched: this row
-      // has `grants` now, so nothing falls back to it.
-      canViewAllJobs: undefined,
     })
 
     await recordAudit(ctx, forSelf(env.actor.real._id), {

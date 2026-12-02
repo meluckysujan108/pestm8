@@ -7,6 +7,7 @@ import {
   signInViaUi,
   signUpActor,
   uniqueEmail,
+  setOthersView,
 } from './fixtures'
 
 test('an owner can write a note, see it in the list, and move it to Recently Deleted', async ({
@@ -59,11 +60,7 @@ test('a subcontractor cannot delete a note they did not write', async () => {
     title: 'Owner-only note',
   })
 
-  await s.owner.client.mutation(api.memberships.setCanViewAllJobs, {
-    businessId: s.businessId,
-    membershipId: s.subMembershipId,
-    canViewAllJobs: true,
-  })
+  await setOthersView(s.owner.client, s.businessId, s.subMembershipId)
 
   // Visibility is not authorship, the same rule reports use.
   await expectRejected(

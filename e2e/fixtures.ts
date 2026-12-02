@@ -191,6 +191,27 @@ export async function inviteAndJoin(
 }
 
 /**
+ * "Other people's jobs" for one person, set the way the Team row sets it:
+ * what they hold now (`team.roster`) with `otherSchedules` changed, through
+ * `memberships.setGrants`. On is View only; edit is the owner's to add.
+ */
+export async function setOthersView(
+  client: ConvexHttpClient,
+  businessId: Id<'businesses'>,
+  membershipId: Id<'memberships'>,
+  otherSchedules = true,
+) {
+  const roster = await client.query(api.team.roster, { businessId })
+  const member = roster.find((m) => m._id === membershipId)
+  if (!member) throw new Error(`${membershipId} is not on the roster`)
+  return client.mutation(api.memberships.setGrants, {
+    businessId,
+    membershipId,
+    grants: { ...member.grants, otherSchedules },
+  })
+}
+
+/**
  * A business with an owner and an active subcontractor, one property, and one
  * job assigned to the owner — the shape every job-visibility row in §6.5 needs.
  */

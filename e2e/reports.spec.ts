@@ -9,6 +9,7 @@ import {
   signUpActor,
   uniqueEmail,
   FIXTURE_PASSWORD,
+  setOthersView,
 } from './fixtures'
 import {
   FINALISE,
@@ -88,11 +89,7 @@ test.describe('report immutability', () => {
 
     const reportId = await createReport(s.owner.client, s, 'serviceReport')
 
-    await s.owner.client.mutation(api.memberships.setCanViewAllJobs, {
-      businessId: s.businessId,
-      membershipId: s.subMembershipId,
-      canViewAllJobs: true,
-    })
+    await setOthersView(s.owner.client, s.businessId, s.subMembershipId)
 
     // Visibility does not confer authorship.
     await expectRejected(

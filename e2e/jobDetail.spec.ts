@@ -10,6 +10,7 @@ import {
   signInViaUi,
   signUpActor,
   uniqueEmail,
+  setOthersView,
 } from './fixtures'
 import type { Id } from '../convex/_generated/dataModel'
 
@@ -124,11 +125,7 @@ test('notes on a job resolve the actual author name and role, not just a colour'
     jobId: s.ownerJobId,
     title: 'Owner note on this job',
   })
-  await s.owner.client.mutation(api.memberships.setCanViewAllJobs, {
-    businessId: s.businessId,
-    membershipId: s.subMembershipId,
-    canViewAllJobs: true,
-  })
+  await setOthersView(s.owner.client, s.businessId, s.subMembershipId)
   await s.sub.client.mutation(api.notes.create, {
     businessId: s.businessId,
     jobId: s.ownerJobId,
@@ -148,7 +145,7 @@ test('notes on a job resolve the actual author name and role, not just a colour'
   expect(subNote?.authorName).toBe('Kevin')
   expect(subNote?.authorRole).toBe('subcontractor')
 
-  // A subcontractor without canViewAllJobs sees only their own note on this
+  // A subcontractor without Other people's jobs sees only their own note on this
   // job, the same visibility rule every other job-scoped query already has.
   const priya = await signUpActor(
     uniqueEmail('jobnotes-priya'),
@@ -163,7 +160,7 @@ test('notes on a job resolve the actual author name and role, not just a colour'
   expect(priyaView).toHaveLength(0)
 })
 
-test('a subcontractor cannot read or write notes on a job assigned to someone else without canViewAllJobs', async () => {
+test('a subcontractor cannot read or write notes on a job assigned to someone else without Other people’s jobs', async () => {
   const s = await setupBusinessWithSub('jobnotes-locked')
   const noteId = await s.owner.client.mutation(api.notes.create, {
     businessId: s.businessId,
@@ -235,7 +232,7 @@ test('photos can be attached to and removed from a job by whoever can edit it, a
   expect(photos[0].url).toBeTruthy()
 
   // The sub can see the job (they're a member) but cannot see its photos
-  // without canViewAllJobs, since it isn't their job.
+  // without Other people's jobs, since it isn't their job.
   const subView = await s.sub.client.query(api.jobs.photos, {
     businessId: s.businessId,
     jobId: s.ownerJobId,

@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { describe, expect, test } from 'vitest'
 import { api, internal } from './_generated/api'
-import { createActor, createBusiness, testApp } from '../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../test/harness'
 import { setup as binSetup } from '../test/binFixture'
 import { getTemplate } from '../src/lib/reportTemplates'
 import type { Doc, Id } from './_generated/dataModel'
@@ -27,7 +32,7 @@ async function setup() {
       userId: tech.userId,
       businessId,
       role: 'subcontractor',
-      canViewAllJobs: false,
+      grants: handGrants('subcontractor'),
       colour: '#0A84FF',
       status: 'active',
       createdAt: now,

@@ -4,6 +4,7 @@ import { api } from './_generated/api'
 import {
   createActor,
   createBusiness,
+  handGrants,
   inOverview,
   testApp,
 } from '../test/harness'
@@ -29,7 +30,7 @@ async function setup() {
       userId: tech.userId,
       businessId,
       role: 'subcontractor',
-      canViewAllJobs: false,
+      grants: handGrants('subcontractor'),
       colour: '#0A84FF',
       status: 'active',
       createdAt: now,

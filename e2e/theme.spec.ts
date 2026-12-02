@@ -6,6 +6,7 @@ import {
   signInViaUi,
   signUpActor,
   uniqueEmail,
+  setOthersView,
 } from './fixtures'
 import { createReport, finaliseReport } from './fixtures/reportPayloads'
 import { openAnswers } from './fixtures/reportViewer'
@@ -251,11 +252,7 @@ test('the report preview stays on white paper in dark mode', async ({
   const s = await setupBusinessWithSub('theme-report')
   const reportId = await createReport(s.owner.client, s, 'serviceReport')
   // The owner's draft, which the subcontractor may see but not edit.
-  await s.owner.client.mutation(api.memberships.setCanViewAllJobs, {
-    businessId: s.businessId,
-    membershipId: s.subMembershipId,
-    canViewAllJobs: true,
-  })
+  await setOthersView(s.owner.client, s.businessId, s.subMembershipId)
 
   // Signed in first so the context has an origin to hang the cookie on, and so
   // the report page is reached with dark already set rather than toggled after.

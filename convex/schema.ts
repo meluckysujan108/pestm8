@@ -701,23 +701,6 @@ export default defineSchema({
     businessId: v.id('businesses'),
     role,
     /**
-     * RETIRED, all three, and on their way out
-     * (convex/migrations/viewSettingsV1.ts has the sequence).
-     *
-     * - `canViewAllJobs`: the old "Can view all jobs" switch. `grants`
-     *   below is the truth; this is read only as the fallback for a row
-     *   with no `grants`, of which prod has none.
-     * - `canViewOtherAccounts` and `viewingAsMembershipId`: the old
-     *   read-only "view as" (look through another subcontractor's eyes),
-     *   whose menu went with the header account button. Nothing reads them.
-     *
-     * Nothing writes any of them any more except to clear them. Optional so
-     * that the rows can be cleared, and then the fields dropped.
-     */
-    canViewAllJobs: v.optional(v.boolean()),
-    canViewOtherAccounts: v.optional(v.boolean()),
-    viewingAsMembershipId: v.optional(v.id('memberships')),
-    /**
      * The contractor this subcontractor works under — the only representation
      * of "a contractor has a team". Null/absent for the owner, for
      * contractors, and for subcontractors nobody has placed yet (who see only
@@ -727,11 +710,13 @@ export default defineSchema({
      * separate teams table to drift out of step with the memberships.
      */
     parentMembershipId: v.optional(v.id('memberships')),
-    /** The four toggles. Absent = a row from before this model existed; see
-     * `grants` above and `recomputeGrants` in lib/capabilities.ts. Readers
-     * fall back to the legacy `canViewAllJobs` (`grantsFromMembership`)
-     * until migrations/viewSettingsV1 has written one on every row. */
-    grants: v.optional(grants),
+    /** What this person may do beyond their own work; see `grants` above and
+     * `recomputeGrants` in lib/capabilities.ts. Required since November
+     * 2026: the old "Can view all jobs" column (`canViewAllJobs`) it replaced
+     * is gone, with the read-only "view as" (`canViewOtherAccounts`,
+     * `viewingAsMembershipId`), and every row has had its own since
+     * migrations/viewSettingsV1 (#184; docs/deploy-access-v3.md). */
+    grants,
     /**
      * The name attribution prints, frozen on the membership rather than read
      * live from the Better Auth user.

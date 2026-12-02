@@ -8,6 +8,8 @@ import { addDaysToKey, dayKeyOf } from '../convex/lib/dates'
 import { keepZone } from '../convex/zoneWeeks'
 import { api, components } from '../convex/_generated/api'
 import type { Id } from '../convex/_generated/dataModel'
+import { DEFAULT_GRANTS } from '../convex/lib/capabilities'
+import type { Grants, Role } from '../convex/lib/capabilities'
 
 /**
  * A test deployment with the Better Auth and prosemirror-sync components
@@ -196,7 +198,7 @@ export async function inOverview(
 
 /**
  * A business owned by `owner`, matching what `businesses.create` produces —
- * including `canViewAllJobs: true` on the owner's own membership.
+ * including the owner's own grants on their membership.
  */
 export async function createBusiness(
   t: TestApp,
@@ -222,7 +224,7 @@ export async function createBusiness(
       userId: owner.userId,
       businessId,
       role: 'owner',
-      canViewAllJobs: true,
+      grants: DEFAULT_GRANTS.owner,
       // What businesses.create deals the owner, so tests stand on the same
       // colour a real business starts with.
       colour: MEMBER_COLOURS[0],
@@ -231,6 +233,23 @@ export async function createBusiness(
     })
     return { businessId, ownerMembershipId }
   })
+}
+
+/**
+ * Grants for a membership a test inserts by hand: what such a row resolved to
+ * while `grants` was optional, so a test written then means what it meant.
+ * The owner's defaults; anyone else the client book and prices, and other
+ * people's jobs (view only) when `otherSchedules`, the old "Can view all jobs".
+ */
+export function handGrants(role: Role, otherSchedules = false): Grants {
+  if (role === 'owner') return DEFAULT_GRANTS.owner
+  return {
+    switchInto: null,
+    clientDirectory: true,
+    prices: true,
+    otherSchedules,
+    editOthers: false,
+  }
 }
 
 /**

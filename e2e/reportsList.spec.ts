@@ -464,7 +464,7 @@ test('a report left unfinished is said so, where somebody is looking', async ({
 test('a report history is only readable by someone who may read the report', async () => {
   const s = await setupBusinessWithSub('audit-visibility')
 
-  // The owner's own report. A subcontractor without `canViewAllJobs` cannot
+  // The owner's own report. A subcontractor without Other people's jobs cannot
   // open it — `reports.get` returns null — and its history says who the
   // client is, where the document went and when.
   const reportId = await createReport(s.owner.client, s, 'serviceReport')

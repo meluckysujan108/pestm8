@@ -33,5 +33,14 @@ export type KeptFn = (typeof KEPT_FNS)[number]
  * removed), so a copy written by an older build is never read as this one's.
  * convex/keptShape.test.ts lists the shape this number stands for, and fails
  * when the queries answer in another.
+ *
+ * Not bumped, on purpose, when `memberships:listForBusiness` lost
+ * `canViewAllJobs` and `canViewOtherAccounts` (November 2026, the old view
+ * settings retired). No build since copies began being kept (26 Oct 2026)
+ * reads either from that answer, so an older copy only carries two keys
+ * nobody reads, and an older build misses nothing in a newer one. A bump
+ * would have cost every phone its kept copy once, for nothing — a technician
+ * whose first launch of the new build has no signal would find the schedule
+ * "Not on this phone".
  */
 export const KEPT_SHAPE = 1

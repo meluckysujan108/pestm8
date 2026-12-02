@@ -139,11 +139,11 @@ const KEPT_PATHS: Record<KeptFn, ReadonlyArray<string>> = {
     'sites[].siteContactPhone',
     'sites[].suburb',
   ],
+  // `canViewAllJobs` and `canViewOtherAccounts` left without a bump, as
+  // KEPT_SHAPE says why.
   'memberships:listForBusiness': [
     '[]._id',
     '[].bookable',
-    '[].canViewAllJobs',
-    '[].canViewOtherAccounts',
     '[].colour',
     '[].email',
     '[].licenceNumber',

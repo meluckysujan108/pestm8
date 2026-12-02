@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { api, components } from './_generated/api'
-import { createActor, createBusiness, testApp } from '../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../test/harness'
 import { docFromPlainText } from './lib/richText'
 import {
   IMPORT_BATCH_SITES,
@@ -49,7 +54,7 @@ async function setup() {
         userId,
         businessId,
         role,
-        canViewAllJobs: false,
+        grants: handGrants(role),
         colour: '#0ea5e9',
         status: 'active',
         createdAt: Date.now(),

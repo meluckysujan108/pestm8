@@ -4,6 +4,7 @@ import { api } from '../_generated/api'
 import {
   createActor,
   createBusiness,
+  handGrants,
   joinBusiness,
   testApp,
 } from '../../test/harness'
@@ -53,7 +54,7 @@ async function setup() {
       userId: former.userId,
       businessId,
       role: 'subcontractor',
-      canViewAllJobs: false,
+      grants: handGrants('subcontractor'),
       colour: '#000000',
       status: 'removed',
       phone: '0499 000 999',

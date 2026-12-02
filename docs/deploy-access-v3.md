@@ -136,12 +136,15 @@ changed in the new UI in the meantime.
 `viewingAsMembershipId`, `grants.clientDirectory` (inert since the client
 book opened to everyone) and `lib/access.ts`.
 
-(Update, November 2026: the three view fields are under way. Nothing writes
-them except to clear them, the old "view as" is gone, and `canViewAllJobs` is
-read only as `grantsFromMembership`'s fallback for a row with no `grants`.
-`convex/migrations/viewSettingsV1.ts` clears them, with the sequence in its
-header. The old setters stay, harmless, for phones on older builds, until the
-fields are dropped. `grants.clientDirectory` and `lib/access.ts` remain.)
+(Update, November 2026: the three view fields are DONE.
+
+- Expand: #184 stopped reading them (bar `canViewAllJobs` as the fallback for a row with no `grants`) and writing them (bar clearing them), and switched off the old "view as".
+- Migrate: `migrations/viewSettingsV1` cleared them on prod, e2e and dev, and gave every row its own `grants`. All three showed 0 due on 24 Nov 2026.
+- Contract: the release after drops them from the schema. With them go `setCanViewAllJobs`, `setCanViewOtherAccounts`, `setViewingAs` and `grantsFromMembership`'s fallback. `grants` becomes required. `KEPT_SHAPE` stays at 1, as `src/lib/offline/keptShape.ts` explains, and `access.me` keeps `viewingAs: null` for phones on a build from before #184.
+
+To roll back past the contract, redeploy #184's backend first; its schema accepts rows without the fields. To go further back than #184, run that release's `migrations/viewSettingsV1:restoreForRollback` first.
+
+`grants.clientDirectory` and `lib/access.ts` remain.)
 
 It is meant to be gated on telemetry rather than a date, and **that telemetry
 does not exist yet**. There is no `__APP_BUILD__`, and no legacy function
@@ -149,7 +152,7 @@ counts its own callers, so today there is no way to answer the only question
 that matters: has the last old PWA stopped calling these? An iPhone nobody has
 reopened in three weeks is still a client.
 
-So CONTRACT is blocked on building the gate first — a counter on each legacy
+The three view fields went ahead without that gate. Every row holds its own `grants`, and nothing reads the old columns, so dropping them cannot produce the failure below. What an old build loses is two switches that now fail to save ("Can view all jobs" before #182, "Can view other accounts" before #184), both on Settings → Team. For `grants.clientDirectory` and `lib/access.ts`, CONTRACT is still blocked on building the gate first — a counter on each legacy
 reader and a build identifier reported through `access.me` — not on waiting.
 Dropping the columns before then is a guess, and the failure mode is
 "nobody can see anyone else's schedule" on a Monday morning.
