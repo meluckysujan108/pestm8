@@ -26,14 +26,13 @@ const WALKTHROUGH = 'Site Walkthrough'
 const exact = { exact: true } as const
 
 /**
- * The reports list page's dashboard cards, search, and status filter
- * (`src/routes/$businessSlug/reports/index.tsx`) — all computed client-side
- * from the same `reports.listForBusiness` payload, so this is really testing
- * one thing: that "Draft" / "Finalised" / "Sent" bucketing and the free-text
- * search over client/suburb/template compose correctly, not three separate
- * features. "Sent" itself (finalised + `emailedAt`) isn't exercised here —
- * that needs a real Resend send, which needs `RESEND_API_KEY` configured
- * (see `e2e/email.spec.ts`), so this sticks to what's reachable without it.
+ * The reports list page's count, status tabs and search
+ * (`src/routes/$businessSlug/reports/index.tsx`): that "Draft" / "Finalised"
+ * / "Sent" bucketing and the free-text search over client/suburb/template
+ * compose correctly. "Sent" itself (finalised + `emailedAt`) isn't exercised
+ * here — that needs a real Resend send, which needs `RESEND_API_KEY`
+ * configured (see `e2e/email.spec.ts`), so this sticks to what's reachable
+ * without it.
  */
 test('the reports list buckets by status and searches across client, suburb, and form name', async ({
   page,
@@ -100,15 +99,9 @@ test('the reports list buckets by status and searches across client, suburb, and
   await signInViaUi(page, email)
   await page.goto(`/${slug}/reports`)
 
-  // Dashboard cards — scoped to `.section-label` since "Draft"/"Finalised"
-  // also appear as status pill text and Segmented tab labels elsewhere on
-  // this same page.
-  const draftCard = page.locator('.section-label', { hasText: 'Draft' }).locator('..')
-  await expect(draftCard.getByText('3', { exact: true })).toBeVisible()
-  const finalisedCard = page
-    .locator('.section-label', { hasText: 'Finalised' })
-    .locator('..')
-  await expect(finalisedCard.getByText('1', { exact: true })).toBeVisible()
+  // The count over the title is every report; a status's count is in the
+  // line under the tabs once that status is chosen.
+  await expect(page.getByText('4 reports', exact)).toBeVisible()
 
   // Filter tab: Draft shows exactly the 3 unfinalised reports, and excludes
   // the finalised report even though it shares a template name with none of
@@ -123,6 +116,7 @@ test('the reports list buckets by status and searches across client, suburb, and
     'aria-selected',
     'true',
   )
+  await expect(page.getByText('3 drafts · Last updated first')).toBeVisible()
   await expect(page.getByText(CERTIFICATE, exact)).toBeVisible()
   await expect(page.getByText(TIMBER, exact)).toBeVisible()
   await expect(page.getByText(WALKTHROUGH, exact)).toBeVisible()
@@ -164,23 +158,24 @@ test('the library’s Form and Technician filters are one icon, kept in its addr
   await signInViaUi(page, s.owner.email)
   await page.goto(`/${s.slug}/reports`)
 
-  // Rows read in the page alone: the sheet's Form chips carry the same names.
+  // Cards read in the page alone: the sheet's Form chips carry the same names.
   const list = page.locator('main')
   await expect(list.getByText(SERVICE, exact)).toBeVisible()
   await expect(list.getByText(TIMBER, exact)).toBeVisible()
   await expect(list.getByText(CERTIFICATE, exact)).toBeVisible()
 
-  const icon = page.getByRole('button', { name: /^Filters/ })
-  const sheet = page.getByRole('dialog', { name: 'Filters' })
+  const icon = page.getByRole('button', { name: /^Filter and sort/ })
+  const sheet = page.getByRole('dialog', { name: 'Filter and sort' })
   await clickUntil(icon, () => expect(sheet).toBeVisible({ timeout: 2_000 }))
+  // Exact: the form's own groups are "Your templates" and "Standard forms".
   await sheet
-    .getByRole('group', { name: 'Form' })
+    .getByRole('group', { name: 'Form', exact: true })
     .getByRole('button', { name: SERVICE, exact: true })
     .click()
   await expect(page).toHaveURL(/[?&]form=serviceReport/)
   await sheet.getByRole('button', { name: 'Done' }).click()
 
-  await expect(icon).toHaveAccessibleName('Filters, 1 on')
+  await expect(icon).toHaveAccessibleName('Filter and sort, 1 on')
   await expect(list.getByText(SERVICE, exact)).toBeVisible()
   await expect(list.getByText(TIMBER, exact)).toHaveCount(0)
   await expect(list.getByText(CERTIFICATE, exact)).toHaveCount(0)
@@ -189,18 +184,18 @@ test('the library’s Form and Technician filters are one icon, kept in its addr
   await page.reload()
   await expect(list.getByText(SERVICE, exact)).toBeVisible()
   await expect(list.getByText(TIMBER, exact)).toHaveCount(0)
-  await expect(icon).toHaveAccessibleName('Filters, 1 on')
+  await expect(icon).toHaveAccessibleName('Filter and sort, 1 on')
   await expect(icon).toBeEnabled()
 
   // Whose: whoever wrote it, here Kevin's one report.
-  const form = sheet.getByRole('group', { name: 'Form' })
+  const form = sheet.getByRole('group', { name: 'Form', exact: true })
   await clickUntil(icon, () => expect(sheet).toBeVisible({ timeout: 2_000 }))
-  await form.getByRole('button', { name: 'All', exact: true }).click()
+  await form.getByRole('button', { name: 'All forms', exact: true }).click()
   await sheet.getByRole('button', { name: 'Kevin', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`[?&]staff=${s.subMembershipId}(&|$)`))
   await expect(page).not.toHaveURL(/form=/)
   await sheet.getByRole('button', { name: 'Done' }).click()
-  await expect(icon).toHaveAccessibleName('Filters, 1 on')
+  await expect(icon).toHaveAccessibleName('Filter and sort, 1 on')
   await expect(list.getByText(CERTIFICATE, exact)).toBeVisible()
   await expect(list.getByText(SERVICE, exact)).toHaveCount(0)
   await expect(list.getByText(TIMBER, exact)).toHaveCount(0)
@@ -210,14 +205,82 @@ test('the library’s Form and Technician filters are one icon, kept in its addr
   await clickUntil(icon, () => expect(sheet).toBeVisible({ timeout: 2_000 }))
   await form.getByRole('button', { name: SERVICE, exact: true }).click()
   await sheet.getByRole('button', { name: 'Done' }).click()
-  await expect(icon).toHaveAccessibleName('Filters, 2 on')
+  await expect(icon).toHaveAccessibleName('Filter and sort, 2 on')
   await expect(list.getByText('No reports match these filters.')).toBeVisible()
   await list.getByRole('button', { name: 'Clear filters' }).click()
   await expect(page).not.toHaveURL(/form=|staff=/)
-  await expect(icon).toHaveAccessibleName('Filters')
+  await expect(icon).toHaveAccessibleName('Filter and sort')
   await expect(list.getByText(SERVICE, exact)).toBeVisible()
   await expect(list.getByText(TIMBER, exact)).toBeVisible()
   await expect(list.getByText(CERTIFICATE, exact)).toBeVisible()
+})
+
+test('the library sorts, and keeps Recently deleted at its foot as a page of its own', async ({
+  page,
+}) => {
+  const s = await setupBusinessWithSub('list-sort-trash')
+  // Started in this order: service, then timber, then the one deleted.
+  await createReport(s.owner.client, s, 'serviceReport')
+  await createReport(s.owner.client, s, 'timberPestInspection')
+  const gone = await createReport(s.owner.client, s, 'termiteManagementCert')
+  await s.owner.client.mutation(api.reports.softDelete, {
+    businessId: s.businessId,
+    reportId: gone,
+  })
+
+  await signInViaUi(page, s.owner.email)
+  await page.goto(`/${s.slug}/reports`)
+  const list = page.locator('main')
+  const cards = list.getByRole('link').filter({ hasText: /Service|Timber/ })
+  await expect(cards).toHaveCount(2)
+  await expect(list.getByText(CERTIFICATE, exact)).toHaveCount(0)
+  await expect(list.getByText('Last updated first')).toBeVisible()
+
+  // Oldest first: the order is a sort, never counted on the icon.
+  const icon = page.getByRole('button', { name: /^Filter and sort/ })
+  const sheet = page.getByRole('dialog', { name: 'Filter and sort' })
+  await clickUntil(icon, () => expect(sheet).toBeVisible({ timeout: 2_000 }))
+  await sheet.getByRole('radio', { name: 'Oldest' }).click()
+  await expect(page).toHaveURL(/[?&]sort=oldest/)
+  await sheet.getByRole('button', { name: 'Done' }).click()
+  await expect(icon).toHaveAccessibleName('Filter and sort')
+  await expect(list.getByText('Oldest first')).toBeVisible()
+  await expect(cards.first()).toContainText(SERVICE)
+  await expect(cards.last()).toContainText(TIMBER)
+
+  // Recently deleted: a row at the foot, then a page with its own way back.
+  const trashRow = list.getByRole('button', { name: /Recently deleted/ })
+  await expect(trashRow).toContainText('1')
+  await trashRow.click()
+  await expect(page).toHaveURL(/[?&]seg=trash/)
+  await expect(
+    page.getByRole('heading', { name: 'Recently deleted', level: 1 }),
+  ).toBeVisible()
+  // Opened as it is: the list's order and filters stay with the list.
+  await expect(page).not.toHaveURL(/sort=oldest/)
+  await expect(list.getByText(CERTIFICATE, exact)).toBeVisible()
+  await expect(list.getByRole('button', { name: 'Restore' })).toBeVisible()
+  // An order chosen in here still leaves "‹ Reports" going back, not
+  // stacking a second list on the first.
+  await clickUntil(icon, () => expect(sheet).toBeVisible({ timeout: 2_000 }))
+  await sheet.getByRole('radio', { name: 'Newest' }).click()
+  await expect(page).toHaveURL(/[?&]sort=newest/)
+  await sheet.getByRole('button', { name: 'Done' }).click()
+  await expect(sheet).toBeHidden()
+  // The header's "‹ Reports", not the sidebar's or the dock's.
+  await page
+    .locator('header')
+    .filter({ hasText: 'Recently deleted' })
+    .getByRole('link', { name: 'Reports', exact: true })
+    .click()
+  await expect(page).not.toHaveURL(/seg=trash/)
+  await expect(page.getByRole('heading', { name: 'Reports', level: 1 })).toBeVisible()
+  // Back where it was: the order kept.
+  await expect(page).toHaveURL(/[?&]sort=oldest/)
+  await expect(list.getByText('Oldest first')).toBeVisible()
+  // And one entry back, not two: Back again leaves Reports.
+  await page.goBack()
+  await expect(page).not.toHaveURL(/\/reports/)
 })
 
 test.describe('retiring a draft', () => {

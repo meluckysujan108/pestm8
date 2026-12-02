@@ -5,6 +5,7 @@ import {
   useNavigate,
   useRouter,
 } from '@tanstack/react-router'
+import { Trash2 } from 'lucide-react'
 import { z } from 'zod'
 import { leavingReports } from '#/lib/leavingReports'
 import { useSuspenseQuery } from '@tanstack/react-query'
@@ -20,6 +21,7 @@ import { useHydrated } from '#/lib/useHydrated'
 import { ReportDocument } from '#/components/reports/ReportDocument'
 import { AmendmentNotice } from '#/components/reports/AmendmentNotice'
 import { FinishedReport } from '#/components/reports/FinishedReport'
+import { DeleteReport } from '#/components/reports/DeleteReport'
 import { PageHeader } from '#/components/shell/PageHeader'
 import { BackLink } from '#/components/settings/ui'
 import { resolveReportTemplate } from '#/lib/reportTemplates/resolve'
@@ -301,6 +303,49 @@ function ReportPage() {
             to: '/$businessSlug/reports/$reportId',
             params: { businessSlug: business.slug, reportId },
           })
+        }
+        overviewFooter={
+          <DeleteReport
+            businessId={business._id}
+            reportId={report._id}
+            report={{
+              status: report.status,
+              templateName: resolveReportTemplate({
+                template: report.template,
+                templateVersion: report.templateVersion,
+                customTemplate: report.customTemplate,
+              }).name,
+              clientName: report.property?.client?.name ?? '',
+              suburb: report.property?.suburb ?? '',
+              reportNumber: report.reportNumber,
+              version: report.version,
+              correcting: report.correcting,
+            }}
+            leavesPage
+            onDeleted={() =>
+              void navigate({
+                to: '/$businessSlug/reports',
+                params: { businessSlug: business.slug },
+                // Back must not return to a draft that is not there.
+                replace: true,
+              })
+            }
+            trigger={(open) => (
+              // A destructive text row: red as a word, never a red button,
+              // which is Finalise's above it.
+              <div className="mt-8 flex justify-center">
+                <button
+                  type="button"
+                  disabled={!hydrated}
+                  onClick={open}
+                  className="relative tap-target inline-flex min-h-11 items-center gap-1.5 px-2 text-body font-semibold text-red outline-none focus-visible:ring-2 focus-visible:ring-blue disabled:opacity-50"
+                >
+                  <Trash2 size={16} strokeWidth={2} aria-hidden />
+                  Delete draft
+                </button>
+              </div>
+            )}
+          />
         }
       />
     </>

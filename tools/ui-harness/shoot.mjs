@@ -1071,10 +1071,12 @@ const PLAN = {
     spec: 'reports-filtered',
     before: async (p) => {
       await p.waitForTimeout(600)
-      await p.getByRole('button', { name: /^Filters/ }).click()
+      await p.getByRole('button', { name: /^Filter and sort/ }).click()
       await p.waitForTimeout(700)
     },
   },
+  // The owner in My jobs: whose these are, and Switch to Overview.
+  'reports-mine': { before: async (p) => p.waitForTimeout(600) },
   'jobs-filtered-open': {
     spec: 'jobs-filtered',
     before: async (p) => {
@@ -2130,15 +2132,6 @@ const PLAN = {
   clients: { full: true, before: async (p) => p.waitForTimeout(600) },
   loadmore: { full: true, before: async (p) => p.waitForTimeout(600) },
   reports: { before: async (p) => p.waitForTimeout(600) },
-  // A signed report's bin: the owner's, with what goes and what stays sent.
-  'reports-delete-confirm': {
-    spec: 'reports',
-    before: async (p) => {
-      await p.waitForTimeout(600)
-      await p.getByRole('button', { name: /^Delete report #4/ }).click()
-      await p.waitForTimeout(500)
-    },
-  },
   'reports-deleted': { before: async (p) => p.waitForTimeout(600) },
   'reports-deleted-purge': {
     spec: 'reports-deleted',

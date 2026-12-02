@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { REPORT_PILL } from '#/lib/statusColours'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
-import { usePaginatedQuery } from 'convex/react'
-import { Clock, Lock, RotateCcw, Trash2 } from 'lucide-react'
+import { ChevronRight, Clock, Lock, RotateCcw, Trash2 } from 'lucide-react'
 import { api } from '../../../convex/_generated/api'
 import {
   EMPTY_ACTION_CLASS,
   EmptyState,
+  LoadFailed,
   NoMatches,
 } from '#/components/primitives/EmptyState'
 import { SearchBox } from '#/components/primitives/SearchBox'
@@ -27,24 +27,26 @@ import { FormAlert } from '#/components/forms/FormAlert'
 import { describeError } from '#/components/forms/describeError'
 import { isOffline } from '#/lib/online'
 import { useHydrated } from '#/lib/useHydrated'
-import { useCan } from '#/lib/access'
+import { useAccess, useCan, useViewMode } from '#/lib/access'
+import { usePagedList } from '#/lib/usePagedList'
+import { useSetView } from '#/lib/useSetView'
+import { cardDate, libraryCaption, startedSince } from '#/lib/reportsView'
+import type { ReportSort, ReportWhen } from '#/lib/reportsView'
+import type { FunctionReturnType } from 'convex/server'
 import type { Id } from '../../../convex/_generated/dataModel'
 import { SECONDARY_BUTTON_COMPACT } from '#/components/primitives/buttons'
-import { DeleteReport } from './DeleteReport'
 import { ReportFilterButton } from './ReportFilterButton'
 import { purgeWords, restoreFailed } from './deleteWords'
 
 /**
- * Every report this business has made, a page at a time.
+ * Every report this business has made, a page at a time, read like the
+ * Clients page: the count over the title, the search with the filter icon
+ * beside it, the status switch, one line saying what the list is, then the
+ * cards. Recently deleted is a row at the foot, as it is on an iPhone, and a
+ * page of its own once opened.
  *
- * The list used to be one query that collected the whole business and then
- * did two document reads per row, with the segments, the counts and the
- * "search" all computed in the component from that one payload. That works
- * until a business has a few years of reports, and it cannot be paginated
- * without breaking the search — a substring test can only match what has
- * already been fetched.
- *
- * So the server does the paging and the matching, and this draws rows.
+ * The server does the paging, the matching, the order and the filters
+ * (`reports.list`, `reports.search`), and this draws rows.
  */
 
 const SEGMENTS = [
@@ -52,85 +54,103 @@ const SEGMENTS = [
   { value: 'draft' as const, label: 'Draft' },
   { value: 'finalised' as const, label: 'Finalised' },
   { value: 'sent' as const, label: 'Sent' },
-  { value: 'trash' as const, label: 'Deleted' },
 ]
 
-export type Segment = (typeof SEGMENTS)[number]['value']
+export type Segment = (typeof SEGMENTS)[number]['value'] | 'trash'
 
-type Row = {
-  _id: Id<'reports'>
-  status: string
-  emailedAt?: number
-  legalBasis: string
-  clientName: string
-  suburb: string
-  templateName: string
-  reportNumber?: number
-  version?: number
-  replaced?: boolean
-  correcting?: boolean
+/** The filters and order behind the icon, as the address holds them. */
+export type ReportFilters = {
+  form?: string
+  staffId?: string
+  when?: ReportWhen
+  sort: ReportSort
 }
 
-/** The warmed first page has to ask for the same number of rows, or the list
- *  grows or shrinks the moment the paginator takes over. */
-const PAGE_SIZE = REPORTS_PAGE
+export type ReportCounts = FunctionReturnType<typeof api.reports.counts>
+
+type Row = FunctionReturnType<typeof api.reports.list>['page'][number]
+
+/** What the server is asked for: the filters with "Started" as an instant
+ * in the business's time zone, and whether the list is only the reader's
+ * own (`access.me`'s `listsOwnOnly`). The route's loader asks the same, so
+ * the page it warmed is the one drawn. */
+export function reportNarrowing(
+  filters: ReportFilters,
+  today: string,
+  timezone: string,
+  mine: boolean,
+): ReportNarrowing {
+  return {
+    form: filters.form,
+    staffId: filters.staffId,
+    since: startedSince(filters.when, today, timezone),
+    sort: filters.sort,
+    mine,
+  }
+}
 
 export function ReportsLibrary({
   businessId,
   businessSlug,
+  timezone,
+  today,
   segment,
   query,
-  narrow = {},
+  filters,
+  counts,
   onSegment,
   onQuery,
-  onNarrow,
+  onFilters,
+  onOpenTrash,
 }: {
   businessId: Id<'businesses'>
   businessSlug: string
+  timezone: string
+  /** Today in the business's zone (`useToday`): the cards' dates and the
+   * "Started" filter's first day. */
+  today: string
   segment: Segment
   query: string
-  /** The Form and Technician filters (`ReportFilterButton`). */
-  narrow?: ReportNarrowing
+  filters: ReportFilters
+  counts: ReportCounts
   onSegment: (segment: Segment) => void
   onQuery: (term: string) => void
-  onNarrow?: (next: ReportNarrowing) => void
+  onFilters: (next: ReportFilters) => void
+  onOpenTrash: () => void
 }) {
   // The list is server-rendered; a tab tapped before hydration would do
   // nothing, so the tabs wait until they work.
   const hydrated = useHydrated()
   const searching = query.trim() !== ''
-  const narrowed = narrow.form !== undefined || narrow.staffId !== undefined
+  const inTrash = segment === 'trash'
+  const filtered =
+    filters.form !== undefined ||
+    filters.staffId !== undefined ||
+    filters.when !== undefined
+  const mine = useAccess().listsOwnOnly === true
+  const narrow = reportNarrowing(filters, today, timezone, mine)
 
-  const paged = usePaginatedQuery(
-    api.reports.list,
-    searching ? 'skip' : reportsListArgs(businessId, segment, narrow),
-    { initialNumItems: PAGE_SIZE },
-  )
-
-  /**
-   * The same first page, asked for as a plain query so it lands in the cache.
-   *
-   * The paginator mints a new pagination id on every mount and unsubscribes
-   * on unmount, so nothing it fetched is ever reused: coming back to this
-   * list waited on its first page again, every time. This copy is warmed by
-   * the route's loader and read until the paginator has caught up, which it
-   * does within one round trip.
-   */
-  const first = useQuery(
-    searching
+  const paged = usePagedList({
+    query: api.reports.list,
+    args: searching ? 'skip' : reportsListArgs(businessId, segment, narrow),
+    first: searching
       ? convexQuery(api.reports.list, 'skip')
       : reportsFirstPage(businessId, segment, narrow),
-  )
-  const cold = !searching && paged.status === 'LoadingFirstPage'
+    pageSize: REPORTS_PAGE,
+  })
 
-  const { data: found } = useQuery({
+  const {
+    data: found,
+    error: searchError,
+    refetch,
+  } = useQuery({
     // 'skip' rather than `enabled`: a disabled query still holds its Convex
     // subscription open, and this one is per typed term.
     ...(searching
       ? convexQuery(api.reports.search, {
           // Searching inside a segment means searching that segment: a search
           // that quietly changed which tab you were on would be a worse search.
-          // The filters likewise.
+          // The filters and the order likewise.
           ...reportsListArgs(businessId, segment, narrow),
           term: query,
         })
@@ -140,95 +160,97 @@ export function ReportsLibrary({
     gcTime: 60_000,
   })
 
-  const pageRows = cold ? (first.data?.page ?? []) : paged.results
-  const rows: Array<Row> = searching ? (found ?? []) : pageRows
+  const rows: Array<Row> = searching ? (found ?? []) : paged.rows
+  const failed = searching
+    ? found === undefined && searchError != null
+    : paged.error != null
+  const loading = searching ? found === undefined && !failed : paged.loading
+  const empty = searching
+    ? found !== undefined && found.length === 0
+    : paged.empty
 
-  /**
-   * A page can come back empty with more still behind it.
-   *
-   * Visibility is applied after the page is drawn — a subcontractor sees only
-   * their own reports — so a business whose newest twenty-five belong to
-   * somebody else yields an empty first page. Left alone that reads as "No
-   * reports yet" under a rail that says there are forty. Asking for the next
-   * page is the only way to know, and it stops as soon as one row survives or
-   * the list runs out.
-   */
-  useEffect(() => {
-    if (searching) return
-    if (paged.results.length === 0 && paged.status === 'CanLoadMore') {
-      paged.loadMore(PAGE_SIZE)
-    }
-  }, [searching, paged])
-
-  const loading = searching
-    ? found === undefined
-    : // `isDone` matters: a first page can come back empty with more behind
-      // it, and calling that "no reports yet" would be a lie (see above).
-      (cold &&
-        (first.data === undefined ||
-          (first.data.page.length === 0 && !first.data.isDone))) ||
-      (pageRows.length === 0 &&
-        (paged.status === 'CanLoadMore' || paged.status === 'LoadingMore'))
-  // A page coming under rows already drawn. Not while the list itself is
-  // loading, which has its own placeholder and its own announcement.
-  const loadingMore = !searching && !loading && paged.status === 'LoadingMore'
+  const count = segment === 'all' || inTrash ? undefined : counts[segment]
 
   return (
     <>
-      <StaleDrafts
-        businessId={businessId}
-        businessSlug={businessSlug}
-        onShowDrafts={() => onSegment('draft')}
-      />
+      <ReportsScopeNote businessId={businessId} scope={counts.scope} />
 
       <div className="flex items-center gap-3 px-4 pt-3">
         <div className="flex min-w-0 flex-1">
           <SearchBox
             value={query}
             onChange={onQuery}
-            label="Search reports"
+            label={inTrash ? 'Search recently deleted' : 'Search reports'}
             placeholder="Client, street, form or #number"
           />
         </div>
-        {/* The form and the person, behind one icon that is one size
-            whatever is chosen: the list under it never moves for them. */}
-        {onNarrow && (
-          <ReportFilterButton
-            businessId={businessId}
-            narrow={narrow}
-            onNarrow={onNarrow}
-            disabled={!hydrated}
-          />
-        )}
-      </div>
-
-      <div className="px-4 pt-3">
-        <Segmented
-          label="Report status"
+        {/* The order, the days, the form and the person, behind one icon
+            that is one size whatever is chosen: the list never moves for it. */}
+        <ReportFilterButton
+          businessId={businessId}
+          filters={filters}
+          onFilters={onFilters}
           disabled={!hydrated}
-          value={segment}
-          options={SEGMENTS}
-          onChange={onSegment}
         />
       </div>
 
-      <section className="px-4 pb-6 pt-4">
-        {loading ? (
-          <ListPending label="Loading reports" count={3} />
-        ) : rows.length === 0 && searching ? (
+      {!inTrash && (
+        <div className="px-4 pt-3">
+          <Segmented
+            label="Report status"
+            disabled={!hydrated}
+            value={segment}
+            options={SEGMENTS}
+            onChange={onSegment}
+          />
+        </div>
+      )}
+
+      {/* One line, whatever it says, so the cards never move under it. */}
+      <p className="truncate px-4 pt-3 text-caption text-muted">
+        {inTrash
+          ? 'Kept for 30 days, then deleted for good.'
+          : libraryCaption({
+              segment,
+              sort: filters.sort,
+              when: filters.when,
+              count,
+              capped: counts.capped,
+              narrowed: searching || filtered,
+            })}
+      </p>
+
+      {/* The nudge only where drafts are listed: All and Draft. */}
+      {(segment === 'all' || segment === 'draft') && !searching && (
+        <StaleDrafts
+          businessId={businessId}
+          businessSlug={businessSlug}
+          onShowDrafts={() => onSegment('draft')}
+        />
+      )}
+
+      <section className="px-4 pb-6 pt-3">
+        {failed ? (
+          <LoadFailed
+            what={searching ? 'the search' : 'the reports'}
+            onRetry={searching ? () => void refetch() : paged.retry}
+          />
+        ) : loading ? (
+          <ListPending label="Loading reports" count={3} columns={2} />
+        ) : empty && searching ? (
           <NoMatches
             term={query}
             hint="Try a client, a street, a form name or a report number."
             clearLabel="Clear search"
             onClear={() => onQuery('')}
           />
-        ) : rows.length === 0 && narrowed ? (
+        ) : empty && filtered ? (
           <NoMatches
             hint="No reports match these filters."
             clearLabel="Clear filters"
-            onClear={() => onNarrow?.({})}
+            onClear={() => onFilters({ sort: filters.sort })}
           />
-        ) : rows.length === 0 ? (
+        ) : empty ? (
           <EmptyState
             title={emptyTitle(segment)}
             body={emptyBody(segment)}
@@ -247,36 +269,124 @@ export function ReportsLibrary({
             }
           />
         ) : (
-          <div className="flex flex-col gap-2.5">
-            {rows.map((row) => (
-              <ReportRow
-                key={row._id}
-                businessId={businessId}
-                businessSlug={businessSlug}
-                row={row}
-                inTrash={segment === 'trash'}
-              />
-            ))}
-            {loadingMore && <CardCells count={2} />}
-          </div>
+          rows.length > 0 && (
+            <div className="flex flex-col gap-2.5 md:grid md:grid-cols-2 md:items-stretch">
+              {rows.map((row) => (
+                <ReportCard
+                  key={row._id}
+                  businessId={businessId}
+                  businessSlug={businessSlug}
+                  row={row}
+                  inTrash={inTrash}
+                  date={cardDate(row, {
+                    sort: filters.sort,
+                    inTrash,
+                    timezone,
+                    today,
+                  })}
+                />
+              ))}
+              {/* The next page on its way, in the cards' own grid. */}
+              {!searching && paged.loadingMore && <CardCells count={2} />}
+            </div>
+          )
         )}
 
-        {/* Only while paging: a search returns everything it found at once.
-            The button only, for now — loading as the end comes near is the
-            Job tab's and the Clients page's, where lists run to hundreds. */}
-        {!searching && (
+        {/* Only while paging: a search returns everything it found at once. */}
+        {!searching && !failed && !loading && (
           <LoadMore
-            auto={false}
             noun="reports"
             shown={rows.length}
-            canLoadMore={!loading && paged.status === 'CanLoadMore'}
-            loading={loadingMore}
-            onLoadMore={() => paged.loadMore(PAGE_SIZE)}
-            resetKey={`${segment}:${narrow.form ?? ''}:${narrow.staffId ?? ''}`}
+            canLoadMore={paged.canLoadMore}
+            loading={paged.loadingMore}
+            onLoadMore={paged.loadMore}
+            resetKey={`${segment}:${narrow.form ?? ''}:${narrow.staffId ?? ''}:${narrow.since ?? ''}:${filters.sort}`}
           />
+        )}
+
+        {/* Recently deleted, at the foot of the list as on an iPhone: there
+            only when something is in it, and not under a list still coming,
+            which would push it down as it landed. */}
+        {!inTrash && !searching && !loading && !failed && counts.trash > 0 && (
+          <button
+            type="button"
+            disabled={!hydrated}
+            onClick={onOpenTrash}
+            className="mt-4 flex min-h-14 w-full items-center gap-3 rounded-2xl border border-hairline bg-surface px-4 py-3 text-left shadow-elevation outline-none transition focus-visible:ring-2 focus-visible:ring-blue active:scale-[.99] disabled:opacity-60 md:w-[calc(50%-5px)]"
+          >
+            <Trash2
+              size={18}
+              strokeWidth={2}
+              aria-hidden
+              className="shrink-0 text-muted"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block text-row-title text-ink">
+                Recently deleted
+              </span>
+              <span className="block text-caption text-muted">
+                Kept for 30 days
+              </span>
+            </span>
+            <span className="shrink-0 text-caption tabular-nums text-muted">
+              {counts.trash}
+            </span>
+            <ChevronRight
+              size={16}
+              strokeWidth={2}
+              aria-hidden
+              className="shrink-0 text-muted"
+            />
+          </button>
         )}
       </section>
     </>
+  )
+}
+
+/**
+ * Says whose reports these are, where they are not the whole business's.
+ *
+ * Everyone opens in My jobs, where the library is the reports the person
+ * wrote: without a word, an owner reads "0 reports" while a client's sheet
+ * lists two. In My jobs it carries the way out, as `FiguresScopeNote` does
+ * on Analytics. `scope` is the server's (`reports.counts`), so it is never
+ * ahead of or behind the view.
+ */
+function ReportsScopeNote({
+  businessId,
+  scope,
+}: {
+  businessId: Id<'businesses'>
+  scope: ReportCounts['scope']
+}) {
+  const mode = useViewMode()
+  const hydrated = useHydrated()
+  const setView = useSetView(businessId)
+
+  if (scope === 'business') return null
+
+  return (
+    <p className="px-4 pt-3 text-caption text-muted">
+      {scope === 'team'
+        ? 'These are your team’s reports.'
+        : mode === 'account'
+          ? 'These are the reports this account wrote.'
+          : 'These are the reports you wrote.'}
+      {mode === 'mine' && (
+        <>
+          {' '}
+          <button
+            type="button"
+            disabled={!hydrated || setView.isPending}
+            onClick={() => setView.mutate({ kind: 'everyone' })}
+            className="relative tap-target font-semibold text-blue disabled:opacity-50"
+          >
+            Switch to Overview
+          </button>
+        </>
+      )}
+    </p>
   )
 }
 
@@ -302,7 +412,7 @@ function StaleDrafts({
   if (!data || data.count === 0) return null
 
   return (
-    <div className="mx-4 mt-4 flex items-center gap-2.5 rounded-2xl border border-amber-line bg-amber-bg px-3.5 py-3">
+    <div className="mx-4 mt-3 flex items-center gap-2.5 rounded-2xl border border-amber-line bg-amber-bg px-3.5 py-3">
       <Clock size={16} strokeWidth={2} className="shrink-0 text-amber-ink" />
       <p className="min-w-0 flex-1 text-caption text-amber-ink">
         {data.count === 1
@@ -348,112 +458,101 @@ function emptyBody(segment: Segment): string {
   return 'Start one here, or from a job.'
 }
 
-function ReportRow({
+const CARD_SHELL =
+  'flex h-full w-full flex-col gap-3 rounded-2xl border border-hairline bg-surface p-4 text-left shadow-elevation'
+
+/**
+ * A report as the list shows it, read like a client's card: where it stands
+ * and its number, then whose it is, the form, and at the foot the suburb and
+ * the date that matters for where it is (`cardDate`).
+ *
+ * No bin: deleting is inside the report, a step away from a slip of the
+ * thumb while scrolling.
+ */
+function ReportCard({
   businessId,
   businessSlug,
   row,
   inTrash,
+  date,
 }: {
   businessId: Id<'businesses'>
   businessSlug: string
   row: Row
   inTrash: boolean
+  date: string
 }) {
-  // A finalised report is a signed record, and only the owner working as
-  // himself may throw one away (`reports.softDelete`). A draft is whoever
-  // may edit it — which the server decides, as it always has.
-  const ownsRecords = useCan('business.manage')
-  const deletable = row.status === 'draft' || ownsRecords
   const bucket =
     row.status === 'draft' ? 'draft' : row.emailedAt ? 'sent' : 'finalised'
+  const version = row.version ?? 1
 
   const body = (
     <>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-row-title text-ink">{row.templateName}</span>
-        <span className="shrink-0 text-caption text-muted">
-          {row.legalBasis}
+      <span className="flex items-center justify-between gap-2">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-semibold ${REPORT_PILL[bucket]}`}
+          >
+            {bucket !== 'draft' && <Lock size={11} strokeWidth={2.4} />}
+            {bucket === 'sent'
+              ? 'Sent'
+              : bucket === 'finalised'
+                ? 'Finalised'
+                : 'Draft'}
+          </span>
+          {row.replaced && (
+            <span className="inline-flex items-center rounded-full bg-surface-2 px-2.5 py-1 text-[12px] font-semibold text-ink-2">
+              Replaced
+            </span>
+          )}
         </span>
-      </div>
-      <p className="mt-0.5 text-body text-ink-2">{row.clientName}</p>
-      <p className="mt-0.5 text-caption text-muted">{row.suburb}</p>
-      <span
-        className={`mt-2 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-semibold ${REPORT_PILL[bucket]}`}
-      >
-        {bucket !== 'draft' && <Lock size={11} strokeWidth={2.4} />}
-        {bucket === 'sent'
-          ? 'Sent'
-          : bucket === 'finalised'
-            ? 'Finalised'
-            : 'Draft'}
+        {row.reportNumber !== undefined && (
+          <span className="shrink-0 text-caption font-semibold tabular-nums text-muted">
+            #{row.reportNumber}
+            {version > 1 ? ` v${version}` : ''}
+          </span>
+        )}
+      </span>
+
+      <span className="block min-w-0">
+        <span className="block truncate text-sheet-title text-ink">
+          {row.clientName}
+        </span>
+        <span className="mt-0.5 block truncate text-caption text-muted">
+          {row.templateName}
+        </span>
+      </span>
+
+      <span className="mt-auto flex items-end justify-between gap-2 border-t border-hairline-2 pt-3">
+        <span className="min-w-0 truncate text-caption text-muted">
+          {row.suburb}
+        </span>
+        <span className="shrink-0 text-caption font-semibold text-ink-2">
+          {date}
+        </span>
       </span>
     </>
   )
 
   if (inTrash) {
-    // Not a link: a deleted draft opens nowhere, and a row that navigates to a
-    // dead end is worse than one that does not move.
+    // Not a link: a deleted draft opens nowhere, and a card that navigates to
+    // a dead end is worse than one that does not move.
     return (
-      <div className="rounded-2xl border border-hairline bg-surface p-3.5 shadow-elevation">
+      <div className={CARD_SHELL}>
         {body}
-        {deletable ? (
-          <TrashActions businessId={businessId} row={row} />
-        ) : (
-          <p className="mt-3 text-caption text-muted">
-            Only the business owner can restore a finalised report, or delete it
-            for good.
-          </p>
-        )}
+        <TrashActions businessId={businessId} row={row} />
       </div>
     )
   }
 
   return (
-    <div className="relative">
-      <Link
-        to="/$businessSlug/reports/$reportId"
-        params={{ businessSlug, reportId: row._id }}
-        className="block rounded-2xl border border-hairline bg-surface p-3.5 shadow-elevation transition active:scale-[.99]"
-      >
-        {body}
-      </Link>
-      {deletable && <DeleteRow businessId={businessId} row={row} />}
-    </div>
-  )
-}
-
-function DeleteRow({
-  businessId,
-  row,
-}: {
-  businessId: Id<'businesses'>
-  row: Row
-}) {
-  const hydrated = useHydrated()
-  const number = row.reportNumber !== undefined ? ` #${row.reportNumber}` : ''
-  return (
-    <DeleteReport
-      businessId={businessId}
-      reportId={row._id}
-      report={row}
-      trigger={(open) => (
-        <button
-          type="button"
-          aria-label={
-            row.status === 'draft'
-              ? `Delete the ${row.templateName} draft for ${row.clientName}`
-              : `Delete report${number}, the ${row.templateName} for ${row.clientName}`
-          }
-          disabled={!hydrated}
-          onClick={open}
-          // Bottom right, beside the status pill rather than over the standard
-          // the report was written to: at the top it sat on "AS 4349.3-2010".
-          className="tap-target absolute bottom-2 right-2 flex size-9 items-center justify-center rounded-full text-muted transition active:scale-[.95] disabled:opacity-50"
-        >
-          <Trash2 size={16} strokeWidth={2} />
-        </button>
-      )}
-    />
+    <Link
+      to="/$businessSlug/reports/$reportId"
+      params={{ businessSlug, reportId: row._id }}
+      className={`${CARD_SHELL} transition active:scale-[.99]`}
+    >
+      {body}
+    </Link>
   )
 }
 
@@ -464,6 +563,11 @@ function TrashActions({
   businessId: Id<'businesses'>
   row: Row
 }) {
+  // A finalised report is a signed record, and only the owner working as
+  // himself may restore one or throw it away (`reports.softDelete`). A
+  // draft is whoever may edit it — which the server decides, as it always
+  // has.
+  const ownsRecords = useCan('business.manage')
   const hydrated = useHydrated()
   const [confirming, setConfirming] = useState(false)
   const purge = purgeWords(row)
@@ -489,9 +593,18 @@ function TrashActions({
     onSuccess: () => setConfirming(false),
   })
 
+  if (row.status !== 'draft' && !ownsRecords) {
+    return (
+      <p className="text-caption text-muted">
+        Only the business owner can restore a finalised report, or delete it for
+        good.
+      </p>
+    )
+  }
+
   return (
     <>
-      <div className="mt-3 flex gap-2">
+      <div className="flex gap-2">
         <button
           type="button"
           disabled={!hydrated || restore.isPending}
@@ -517,7 +630,6 @@ function TrashActions({
         </button>
       </div>
       <FormAlert
-        className="mt-2"
         error={restore.isError ? restore.error : null}
         copy={restoreFailed(row)}
       />

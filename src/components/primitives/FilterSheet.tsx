@@ -143,12 +143,25 @@ export function FilterSort<T extends string>({
   )
 }
 
+/** One chip: `group` puts it under that small heading with the others of
+ * its group (Your templates, Standard forms); `later` keeps it behind the
+ * fold until asked for (forms no longer used), unless it is the one chosen. */
+export type FilterChipOption<T extends string> = {
+  value: T
+  label: string
+  count?: number
+  group?: string
+  later?: boolean
+}
+
 /**
  * A filter's choices as chips with counts: a `role="group"` of `aria-pressed`
  * buttons. A choice at 0 is no choice, unless it is the one chosen; a choice
  * whose count isn't known yet shows none and stays. A long list (suburbs)
  * shows its first `collapseAfter`, most first, and the chosen one, with
- * "Show all" for the rest.
+ * "Show all" for the rest. Choices in a `group` sit under its name, in the
+ * order given; choices marked `later` wait behind `laterLabel` ("Show 2 no
+ * longer used").
  */
 export function FilterChips<T extends string>({
   label,
@@ -156,12 +169,14 @@ export function FilterChips<T extends string>({
   options,
   onChange,
   collapseAfter,
+  laterLabel = (count) => `Show ${count} more`,
 }: {
   label: string
   value: T
-  options: Array<{ value: T; label: string; count?: number }>
+  options: Array<FilterChipOption<T>>
   onChange: (value: T) => void
   collapseAfter?: number
+  laterLabel?: (count: number) => string
 }) {
   const id = useId()
   const [expanded, setExpanded] = useState(false)
@@ -169,54 +184,102 @@ export function FilterChips<T extends string>({
     (option) =>
       option.count === undefined || option.count > 0 || option.value === value,
   )
+  const waiting = expanded
+    ? 0
+    : offered.filter((option) => option.later && option.value !== value).length
+  const present = expanded
+    ? offered
+    : offered.filter((option) => !option.later || option.value === value)
   const collapsed =
-    !expanded && collapseAfter !== undefined && offered.length > collapseAfter
+    !expanded && collapseAfter !== undefined && present.length > collapseAfter
   const shown = collapsed
-    ? offered.filter(
+    ? present.filter(
         (option, index) => index < collapseAfter || option.value === value,
       )
-    : offered
+    : present
+
+  // Runs of one group each, in the order given: the ungrouped first (All).
+  const runs: Array<{ group?: string; options: typeof shown }> = []
+  for (const option of shown) {
+    const last = runs.at(-1)
+    if (last && last.group === option.group) last.options.push(option)
+    else runs.push({ group: option.group, options: [option] })
+  }
+
+  const chip = (option: FilterChipOption<T>) => {
+    const chosen = option.value === value
+    return (
+      <button
+        key={option.value}
+        type="button"
+        aria-pressed={chosen}
+        onClick={() => onChange(option.value)}
+        // Drawn 36px, tapped at 44 (`tap-target`), as the app's other
+        // filter chips.
+        className={`relative tap-target inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-full border px-3 text-caption font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-blue active:scale-[.97] ${
+          chosen
+            ? 'border-blue/30 bg-blue/12 text-blue'
+            : 'border-hairline bg-surface text-ink-2'
+        }`}
+      >
+        <span className="truncate">{option.label}</span>
+        {option.count !== undefined && (
+          <span className={`tabular-nums ${chosen ? '' : 'text-muted'}`}>
+            {option.count}
+          </span>
+        )}
+      </button>
+    )
+  }
+
+  const more = (collapsed || waiting > 0) && (
+    <button
+      type="button"
+      onClick={() => setExpanded(true)}
+      className="relative tap-target inline-flex min-h-9 items-center px-1 text-caption font-semibold text-blue"
+    >
+      {collapsed
+        ? `Show all ${offered.filter((option) => option.value !== 'all').length}`
+        : laterLabel(waiting)}
+    </button>
+  )
+
   return (
     <section aria-labelledby={id}>
       <h3 id={id} className="section-label mb-2">
         {label}
       </h3>
-      <div role="group" aria-labelledby={id} className="flex flex-wrap gap-2">
-        {shown.map((option) => {
-          const chosen = option.value === value
-          return (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={chosen}
-              onClick={() => onChange(option.value)}
-              // Drawn 36px, tapped at 44 (`tap-target`), as the app's other
-              // filter chips.
-              className={`relative tap-target inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-full border px-3 text-caption font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-blue active:scale-[.97] ${
-                chosen
-                  ? 'border-blue/30 bg-blue/12 text-blue'
-                  : 'border-hairline bg-surface text-ink-2'
-              }`}
-            >
-              <span className="truncate">{option.label}</span>
-              {option.count !== undefined && (
-                <span className={`tabular-nums ${chosen ? '' : 'text-muted'}`}>
-                  {option.count}
-                </span>
-              )}
-            </button>
-          )
-        })}
-        {collapsed && (
-          <button
-            type="button"
-            onClick={() => setExpanded(true)}
-            className="relative tap-target inline-flex min-h-9 items-center px-1 text-caption font-semibold text-blue"
-          >
-            Show all {offered.filter((option) => option.value !== 'all').length}
-          </button>
-        )}
-      </div>
+      {runs.every((run) => run.group === undefined) ? (
+        <div role="group" aria-labelledby={id} className="flex flex-wrap gap-2">
+          {shown.map(chip)}
+          {more}
+        </div>
+      ) : (
+        <div role="group" aria-labelledby={id} className="flex flex-col gap-3">
+          {runs.map((run, index) =>
+            run.group === undefined ? (
+              <div key={`run-${index}`} className="flex flex-wrap gap-2">
+                {run.options.map(chip)}
+              </div>
+            ) : (
+              <div
+                key={`run-${index}`}
+                role="group"
+                aria-label={run.group}
+                className="flex flex-col gap-1.5"
+              >
+                <p aria-hidden className="text-caption text-muted">
+                  {run.group}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {run.options.map(chip)}
+                </div>
+              </div>
+            ),
+          )}
+          {more && <div>{more}</div>}
+        </div>
+      )}
     </section>
   )
 }

@@ -72,7 +72,12 @@ import { forSelf, recordAudit, recordOnBehalf, recordOnce } from './lib/audit'
 import { heldAnywhere } from './lib/fileClaims'
 import { CLAIM_WINDOW_MS } from './lib/products'
 import { signatureFileRefusal, signedAtOf } from './lib/signatures'
-import { hasCapability, requireActor, requireWriteActor } from './lib/actor'
+import {
+  hasCapability,
+  listsOwnOnly,
+  requireActor,
+  requireWriteActor,
+} from './lib/actor'
 
 /**
  * The guard every report-mutating mutation repeats: resolve the writer, load
@@ -304,7 +309,39 @@ const NARROWED_PAGE_BYTES_READ = 4 * 1024 * 1024
 const libraryFilterArgs = {
   form: v.optional(v.string()),
   staffId: v.optional(v.string()),
+  /**
+   * The "Started" filter: reports started at or after this instant. Worked
+   * out on the phone, as the start of a day in the business's time zone, so
+   * the query never reads the clock and a day's lists share one answer.
+   */
+  since: v.optional(v.number()),
+  /** The library's order (`LibrarySort`). Absent is `updated`. */
+  sort: v.optional(
+    v.union(v.literal('updated'), v.literal('newest'), v.literal('oldest')),
+  ),
+  /**
+   * The phone's word that this list is only the reader's own reports
+   * (`access.me`'s `listsOwnOnly`): `list` then reads their own index.
+   *
+   * It is an argument, and not worked out here, because of the cursor.
+   * Convex ties a page's place to the query that made it and keeps each
+   * page's end, so a list whose index changed under it — the owner tapping
+   * Switch to Overview — would fail every page it had loaded, and the warmed
+   * first page would go on drawing the other view's rows. As an argument, a
+   * change of view is a new list. Where it no longer holds, `list` answers an
+   * empty, finished page until the phone asks again, as `jobs.listPage` does.
+   *
+   * A search reads no pages, so it goes by who is asking and ignores this.
+   */
+  mine: v.optional(v.boolean()),
 }
+
+/**
+ * The library's three orders: the one last touched first (`updated`, what
+ * the library has always been), and by when each was started, newest or
+ * oldest first.
+ */
+type LibrarySort = 'updated' | 'newest' | 'oldest'
 
 const BUILT_IN_TEMPLATES: ReadonlyArray<string> = reportTemplate.members
   .map((member) => member.value)
@@ -316,15 +353,25 @@ type LibraryNarrowing = {
   template?: Doc<'reports'>['template']
   customTemplateId?: Id<'customReportTemplates'>
   authorMembershipId?: Id<'memberships'>
+  since?: number
 }
 
 /** The filters as the rows hold them, or null where one names nothing: no
  * report can match it. */
 function narrowLibrary(
   ctx: QueryCtx,
-  { form, staffId }: { form?: string; staffId?: string },
+  {
+    form,
+    staffId,
+    since,
+  }: { form?: string; staffId?: string; since?: number },
 ): LibraryNarrowing | null {
   const narrowed: LibraryNarrowing = { any: false }
+  // A number that is no instant (a hand-edited link) narrows nothing.
+  if (since !== undefined && Number.isFinite(since)) {
+    narrowed.any = true
+    narrowed.since = since
+  }
   if (form !== undefined) {
     narrowed.any = true
     if (BUILT_IN_TEMPLATES.includes(form)) {
@@ -358,6 +405,110 @@ function libraryPredicate(
     narrowed.authorMembershipId === undefined
       ? true
       : q.eq(q.field('authorMembershipId'), narrowed.authorMembershipId),
+    narrowed.since === undefined
+      ? true
+      : q.gte(q.field('createdAt'), narrowed.since),
+  )
+}
+
+/**
+ * The one person whose reports a list is, where it is one person's: My jobs,
+ * and a subcontractor's (`listsOwnOnly`). `own` scope is that person's
+ * reports plus any the reader wrote (`reportReadable`), which is one author
+ * only while the two are the same person, not while looking through someone
+ * else's account.
+ */
+function soleAuthor(
+  env: Pick<ActorEnvelope, 'listScope' | 'actor'>,
+): Id<'memberships'> | undefined {
+  return listsOwnOnly(env) ? env.actor.real._id : undefined
+}
+
+/** Every author whose reports a scope lists, or null for everyone's. */
+function scopeAuthors(
+  scope: RowScope,
+  readerId: Id<'memberships'>,
+): Array<Id<'memberships'>> | null {
+  if (scope.kind === 'business') return null
+  const members =
+    scope.kind === 'own' ? [scope.membershipId] : [...scope.membershipIds]
+  return [...new Set([...members, readerId])]
+}
+
+/**
+ * The library's rows in the order asked for, from the index that holds them
+ * in that order: one person's (`author`) or the business's.
+ *
+ * `since` is the index's own range where the order allows it. Last updated
+ * ranges over `updatedAt`, which is never before `createdAt`, so a report
+ * started since then was touched since then too; the "Started" filter
+ * (`libraryPredicate`) then keeps exactly the started ones.
+ */
+function libraryRows(
+  ctx: QueryCtx,
+  businessId: Id<'businesses'>,
+  sort: LibrarySort,
+  author: Id<'memberships'> | undefined,
+  since: number | undefined,
+) {
+  const reports = ctx.db.query('reports')
+  const order = sort === 'oldest' ? 'asc' : 'desc'
+  if (sort === 'updated') {
+    if (author) {
+      return reports
+        .withIndex(
+          'by_businessId_and_authorMembershipId_and_updatedAt',
+          (q) =>
+            since === undefined
+              ? q.eq('businessId', businessId).eq('authorMembershipId', author)
+              : q
+                  .eq('businessId', businessId)
+                  .eq('authorMembershipId', author)
+                  .gte('updatedAt', since),
+        )
+        .order(order)
+    }
+    return reports
+      .withIndex('by_business_updated', (q) =>
+        since === undefined
+          ? q.eq('businessId', businessId)
+          : q.eq('businessId', businessId).gte('updatedAt', since),
+      )
+      .order(order)
+  }
+  if (author) {
+    return reports
+      .withIndex('by_businessId_and_authorMembershipId_and_createdAt', (q) =>
+        since === undefined
+          ? q.eq('businessId', businessId).eq('authorMembershipId', author)
+          : q
+              .eq('businessId', businessId)
+              .eq('authorMembershipId', author)
+              .gte('createdAt', since),
+      )
+      .order(order)
+  }
+  return reports
+    .withIndex('by_businessId_and_createdAt', (q) =>
+      since === undefined
+        ? q.eq('businessId', businessId)
+        : q.eq('businessId', businessId).gte('createdAt', since),
+    )
+    .order(order)
+}
+
+/** A search's matches in the library's order: at most forty, so in memory. */
+function inLibraryOrder(
+  rows: Array<Doc<'reports'>>,
+  sort: LibrarySort,
+): Array<Doc<'reports'>> {
+  const touched = (r: Doc<'reports'>) => r.updatedAt ?? r.createdAt
+  return [...rows].sort((a, b) =>
+    sort === 'oldest'
+      ? a.createdAt - b.createdAt
+      : sort === 'newest'
+        ? b.createdAt - a.createdAt
+        : touched(b) - touched(a),
   )
 }
 
@@ -369,8 +520,14 @@ function libraryPredicate(
  * and there is no point building a rail and a search box on top of a query
  * that has to read everything before it can show anything.
  *
- * Ordered by `updatedAt`, because "the one I was filling in" means the one
- * last touched rather than the one started first.
+ * Ordered by `updatedAt` unless asked otherwise, because "the one I was
+ * filling in" means the one last touched rather than the one started first.
+ * Newest and Oldest order by when each was started.
+ *
+ * A list that is one person's (My jobs or a subcontractor's, which the
+ * phone says with `mine`, or the Technician filter's choice) reads that
+ * person's index, so it no longer pages through everyone else's reports to
+ * find theirs.
  */
 export const list = query({
   args: {
@@ -387,16 +544,38 @@ export const list = query({
   },
   handler: async (
     ctx,
-    { businessId, filter, form, staffId, paginationOpts },
+    { businessId, filter, form, staffId, since, sort, mine, paginationOpts },
   ) => {
-    const { actor, listScope } = await requireActor(ctx, businessId)
-    const narrowed = narrowLibrary(ctx, { form, staffId })
-    if (narrowed === null) return { page: [], isDone: true, continueCursor: '' }
+    const env = await requireActor(ctx, businessId)
+    const { actor, listScope } = env
+    const done = { page: [], isDone: true, continueCursor: '' }
+    const narrowed = narrowLibrary(ctx, { form, staffId, since })
+    if (narrowed === null) return done
+    const own = soleAuthor(env)
+    // Asked as the reader's own list by a phone that hasn't heard the view
+    // change yet: nothing, rather than another index's rows under this
+    // list's place. It asks again, as a new list, in the same moment.
+    if (mine === true && own === undefined) return done
+    // Someone else, asked of a list that is only the person's own: nobody's
+    // reports are both, and a filter never widens a list.
+    if (
+      own !== undefined &&
+      narrowed.authorMembershipId !== undefined &&
+      narrowed.authorMembershipId !== own
+    ) {
+      return done
+    }
 
-    const page = await ctx.db
-      .query('reports')
-      .withIndex('by_business_updated', (q) => q.eq('businessId', businessId))
-      .order('desc')
+    // The index follows the arguments only (see `mine`). A phone that
+    // doesn't say `mine` reads the business's and keeps the reader's rows
+    // below, as every list did before, which is right however slow.
+    const page = await libraryRows(
+      ctx,
+      businessId,
+      sort ?? 'updated',
+      mine === true ? own : narrowed.authorMembershipId,
+      narrowed.since,
+    )
       .filter((q) =>
         filter === 'trash'
           ? q.and(
@@ -455,19 +634,40 @@ export const search = query({
       v.literal('sent'),
       v.literal('trash'),
     ),
-    // And the same filters: a search inside one form means that form.
+    // And the same filters: a search inside one form means that form. The
+    // matches come back in the library's order.
     ...libraryFilterArgs,
   },
-  handler: async (ctx, { businessId, term, filter, form, staffId }) => {
+  handler: async (
+    ctx,
+    { businessId, term, filter, form, staffId, since, sort },
+  ) => {
     if (term.trim() === '') return []
-    const { actor, listScope } = await requireActor(ctx, businessId)
-    const narrowed = narrowLibrary(ctx, { form, staffId })
+    const env = await requireActor(ctx, businessId)
+    const { actor, listScope } = env
+    const narrowed = narrowLibrary(ctx, { form, staffId, since })
     if (narrowed === null) return []
+    const own = soleAuthor(env)
+    if (
+      own !== undefined &&
+      narrowed.authorMembershipId !== undefined &&
+      narrowed.authorMembershipId !== own
+    ) {
+      return []
+    }
+    // One person's list searches among that person's reports only, so the
+    // forty can't fill with matches they could never see.
+    const author = own ?? narrowed.authorMembershipId
 
     const rows = await ctx.db
       .query('reports')
       .withSearchIndex('search', (q) =>
-        q.search('searchText', term).eq('businessId', businessId),
+        author === undefined
+          ? q.search('searchText', term).eq('businessId', businessId)
+          : q
+              .search('searchText', term)
+              .eq('businessId', businessId)
+              .eq('authorMembershipId', author),
       )
       // Filtered before the take, so rows the segment excludes cannot crowd
       // real matches out of the results.
@@ -488,7 +688,13 @@ export const search = query({
       .filter((q) => libraryPredicate(q, narrowed))
       .take(SEARCH_LIMIT)
 
-    return decorate(ctx, rows.filter((r) => reportReadable(listScope, actor.real._id, r)))
+    return decorate(
+      ctx,
+      inLibraryOrder(
+        rows.filter((r) => reportReadable(listScope, actor.real._id, r)),
+        sort ?? 'updated',
+      ),
+    )
   },
 })
 
@@ -601,41 +807,87 @@ export async function reportChips(
 }
 
 /**
- * How many of each there are, for the rail.
+ * How many of each there are: the count over the library's title, and
+ * Recently deleted's.
  *
- * Counted rather than paginated, because a badge that says "12" has to have
- * looked at all twelve. Bounded by `COUNT_LIMIT`: past that the rail says
- * "99+" rather than reading a business's whole history to draw a number.
+ * Counted rather than paginated, because a count that says "12" has to have
+ * looked at all twelve. Bounded by `COUNT_LIMIT`: past that it says "200+"
+ * rather than reading a business's whole history to draw a number.
+ *
+ * Read from the people whose reports the list is (`scopeAuthors`), each off
+ * their own index: it used to be the business's newest 200 with everyone
+ * else's dropped, so in My jobs, or for a subcontractor, a report of their
+ * own older than the business's newest 200 was never counted.
+ *
+ * `scope` says whose they are, for the line that says so on the page.
  */
 export const counts = query({
   args: { businessId: v.id('businesses') },
   handler: async (ctx, { businessId }) => {
     const { actor, listScope } = await requireActor(ctx, businessId)
-    const rows = await ctx.db
-      .query('reports')
-      .withIndex('by_business_updated', (q) => q.eq('businessId', businessId))
-      .order('desc')
-      .take(COUNT_LIMIT)
+    const authors = scopeAuthors(listScope, actor.real._id)
+    const batches =
+      authors === null
+        ? [
+            await ctx.db
+              .query('reports')
+              .withIndex('by_business_updated', (q) =>
+                q.eq('businessId', businessId),
+              )
+              .order('desc')
+              .take(COUNT_LIMIT),
+          ]
+        : await Promise.all(
+            authors.map((author) =>
+              ctx.db
+                .query('reports')
+                .withIndex(
+                  'by_businessId_and_authorMembershipId_and_updatedAt',
+                  (q) =>
+                    q
+                      .eq('businessId', businessId)
+                      .eq('authorMembershipId', author),
+                )
+                .order('desc')
+                .take(perAuthorLimit(authors.length)),
+            ),
+          )
 
     const counted = { all: 0, draft: 0, finalised: 0, sent: 0, trash: 0 }
-    for (const r of rows) {
-      if (!reportReadable(listScope, actor.real._id, r)) continue
-      if (r.deletedAt !== undefined) {
-        if (r.binEntryId === undefined && r.deletedWith === undefined) {
-          counted.trash += 1
+    for (const rows of batches) {
+      for (const r of rows) {
+        if (!reportReadable(listScope, actor.real._id, r)) continue
+        if (r.deletedAt !== undefined) {
+          if (r.binEntryId === undefined && r.deletedWith === undefined) {
+            counted.trash += 1
+          }
+          continue
         }
-        continue
+        counted.all += 1
+        if (r.status === 'draft') counted.draft += 1
+        else if (r.emailedAt !== undefined) counted.sent += 1
+        else counted.finalised += 1
       }
-      counted.all += 1
-      if (r.status === 'draft') counted.draft += 1
-      else if (r.emailedAt !== undefined) counted.sent += 1
-      else counted.finalised += 1
     }
-    return { ...counted, capped: rows.length === COUNT_LIMIT }
+    const limit = authors === null ? COUNT_LIMIT : perAuthorLimit(authors.length)
+    return {
+      ...counted,
+      capped: batches.some((rows) => rows.length === limit),
+      scope: listScope.kind,
+    }
   },
 })
 
 const COUNT_LIMIT = 200
+
+/**
+ * Each person's share of `COUNT_LIMIT`, where several people's reports are
+ * counted (a contractor's team): a report is a large row, and a team of five
+ * at 200 each would read a thousand of them for one number.
+ */
+function perAuthorLimit(authors: number): number {
+  return Math.max(25, Math.ceil(COUNT_LIMIT / Math.max(1, authors)))
+}
 
 /**
  * Drafts old enough to be a compliance problem rather than a work in progress.
@@ -659,19 +911,42 @@ export const staleDrafts = query({
   handler: async (ctx, { businessId, olderThanMs }) => {
     const { actor, listScope } = await requireActor(ctx, businessId)
     const cutoff = Date.now() - (olderThanMs ?? STALE_AFTER_MS)
+    const draftsLeft = (q: FilterBuilder<DataModel['reports']>) =>
+      q.and(
+        q.eq(q.field('status'), 'draft'),
+        q.eq(q.field('deletedAt'), undefined),
+      )
 
-    const rows = await ctx.db
-      .query('reports')
-      .withIndex('by_business_updated', (q) =>
-        q.eq('businessId', businessId).lt('updatedAt', cutoff),
-      )
-      .filter((q) =>
-        q.and(
-          q.eq(q.field('status'), 'draft'),
-          q.eq(q.field('deletedAt'), undefined),
-        ),
-      )
-      .take(COUNT_LIMIT)
+    // Whose, as the counts read them: one person's own off their index, not
+    // the business's oldest with everyone else's dropped.
+    const authors = scopeAuthors(listScope, actor.real._id)
+    const rows =
+      authors === null
+        ? await ctx.db
+            .query('reports')
+            .withIndex('by_business_updated', (q) =>
+              q.eq('businessId', businessId).lt('updatedAt', cutoff),
+            )
+            .filter(draftsLeft)
+            .take(COUNT_LIMIT)
+        : (
+            await Promise.all(
+              authors.map((author) =>
+                ctx.db
+                  .query('reports')
+                  .withIndex(
+                    'by_businessId_and_authorMembershipId_and_updatedAt',
+                    (q) =>
+                      q
+                        .eq('businessId', businessId)
+                        .eq('authorMembershipId', author)
+                        .lt('updatedAt', cutoff),
+                  )
+                  .filter(draftsLeft)
+                  .take(perAuthorLimit(authors.length)),
+              ),
+            )
+          ).flat()
 
     const mine = rows.filter((r) => reportReadable(listScope, actor.real._id, r))
     return {
@@ -709,6 +984,10 @@ export function summarise(r: Doc<'reports'>) {
     finalisedAt: r.finalisedAt,
     emailedAt: r.emailedAt,
     createdAt: r.createdAt,
+    // For the list's card footer: when a draft was last edited, and when one
+    // in Recently deleted went there.
+    updatedAt: r.updatedAt,
+    deletedAt: r.deletedAt,
     // Which document this is, for a confirm that has to name it, and whether
     // it is one of several versions of its number (a delete takes them all).
     reportNumber: r.reportNumber,

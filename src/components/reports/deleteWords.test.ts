@@ -14,12 +14,12 @@ const signed: DeletableReport = {
   reportNumber: 12,
 }
 
-describe('moving a report to Deleted', () => {
+describe('moving a report to Recently deleted', () => {
   test('a draft says what it always has', () => {
     const words = deleteWords(draft)
     expect(words.title).toBe('Delete this draft?')
     expect(words.body).toBe(
-      'Service Report for J. Nguyen, Bayswater. It waits in Deleted for 30 days, with its photos, then it is gone.',
+      'Service Report for J. Nguyen, Bayswater. It waits in Recently deleted for 30 days, with its photos, then it is gone.',
     )
     expect(words.caution).toBeUndefined()
     expect([words.confirm, words.cancel]).toEqual([
@@ -32,7 +32,7 @@ describe('moving a report to Deleted', () => {
     const words = deleteWords(signed)
     expect(words.title).toBe('Delete report #12?')
     expect(words.body).toBe(
-      'Service Report for J. Nguyen, Bayswater. It waits in Deleted for 30 days, then it’s gone. Anything already emailed stays in the inboxes it went to.',
+      'Service Report for J. Nguyen, Bayswater. It waits in Recently deleted for 30 days, then it’s gone. Anything already emailed stays in the inboxes it went to.',
     )
     // The record-keeping caution, and the correction as the other way.
     expect(words.caution).toMatch(/record the law requires you to keep/)
