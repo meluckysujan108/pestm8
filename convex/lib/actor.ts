@@ -635,6 +635,25 @@ export function listsEverything(
 }
 
 /**
+ * Whether this caller's lists are only their own work, and theirs rather
+ * than an account they are working in: the owner in My jobs, or someone
+ * who sees nobody else's.
+ *
+ * The Reports library reads one person's own index then (`reports.list`),
+ * and which index a page came from has to be in the query's arguments
+ * (its `mine`), so the phone is told this in `access.me` from this same
+ * definition.
+ */
+export function listsOwnOnly(
+  env: Pick<ActorEnvelope, 'listScope' | 'actor'>,
+): boolean {
+  return (
+    env.listScope.kind === 'own' &&
+    env.listScope.membershipId === env.actor.real._id
+  )
+}
+
+/**
  * Refuse to hand out a role the app cannot yet support, or must never hand out
  * at all. See `ASSIGNABLE_ROLES`.
  *

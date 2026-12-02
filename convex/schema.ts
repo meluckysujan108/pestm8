@@ -1785,6 +1785,23 @@ export default defineSchema({
     .index('by_business_status_template', ['businessId', 'status', 'template'])
     // The library's own order, paginated.
     .index('by_business_updated', ['businessId', 'updatedAt'])
+    // The library sorted by when each was started (Newest, Oldest), and
+    // the "Started" filter's range.
+    .index('by_businessId_and_createdAt', ['businessId', 'createdAt'])
+    // One person's reports, read straight off the index rather than paged
+    // out of everyone's: My jobs, a subcontractor, the Technician filter, and
+    // the counts over the title, which were the newest 200 of the business
+    // with everyone else's dropped.
+    .index('by_businessId_and_authorMembershipId_and_updatedAt', [
+      'businessId',
+      'authorMembershipId',
+      'updatedAt',
+    ])
+    .index('by_businessId_and_authorMembershipId_and_createdAt', [
+      'businessId',
+      'authorMembershipId',
+      'createdAt',
+    ])
     // The nightly purge's range scan; undefined sorts below every number.
     .index('by_deletedAt', ['deletedAt'])
     .index('by_binEntryId', ['binEntryId'])
@@ -1794,7 +1811,9 @@ export default defineSchema({
     .index('by_supersedesReportId', ['supersedesReportId'])
     .searchIndex('search', {
       searchField: 'searchText',
-      filterFields: ['businessId'],
+      // The author too: a search in My jobs looks among the person's own,
+      // so everyone else's matches can't crowd theirs out of the forty.
+      filterFields: ['businessId', 'authorMembershipId'],
     }),
 
   /**

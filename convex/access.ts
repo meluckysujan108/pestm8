@@ -1,7 +1,7 @@
 import { v } from 'convex/values'
 import { query } from './_generated/server'
 import { authComponent } from './auth'
-import { listsEverything, requireActor } from './lib/actor'
+import { listsEverything, listsOwnOnly, requireActor } from './lib/actor'
 import { ALL_CAPABILITIES, canChooseView } from './lib/capabilities'
 import type { Capability } from './lib/capabilities'
 
@@ -93,6 +93,13 @@ export const me = query({
        * view that decides it.
        */
       listsEverything: listsEverything(env),
+
+      /**
+       * Whether lists are only this person's own work (`listsOwnOnly`). The
+       * Reports library says so when it asks for a page (`reports.list`'s
+       * `mine`), because it then reads their own index. Added field.
+       */
+      listsOwnOnly: listsOwnOnly(env),
 
       /**
        * When this person was last removed from the business, or null if

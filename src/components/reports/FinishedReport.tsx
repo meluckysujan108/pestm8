@@ -91,7 +91,7 @@ export function FinishedReport({
   view: FinishedView | undefined
   onView: (view: FinishedView) => void
   onCloseView: () => void
-  /** The report is in Deleted: leave the page. */
+  /** The report is in Recently deleted: leave the page. */
   onDeleted: () => void
   renderHeader: (header: FinishedHeader) => ReactNode
 }) {

@@ -383,6 +383,8 @@ function accessMe() {
     // The everyone view, and a technician here sees every schedule too: the
     // Job tab pages the whole business (`jobs.listPage`).
     listsEverything: state.view !== 'mine',
+    // In My jobs, the reader's own: Reports asks for its pages as theirs.
+    listsOwnOnly: state.view === 'mine' && !state.actingAs,
   }
 }
 
@@ -1499,6 +1501,9 @@ function reportRow(
     version?: number
     replaced?: boolean
     emailedAt?: number
+    updatedAt?: number
+    deletedAt?: number
+    finalisedAt?: number
   },
 ) {
   return {
@@ -1506,6 +1511,7 @@ function reportRow(
     template: 'serviceReport',
     propertyId: 'p1',
     createdAt: Date.now() - 3 * 24 * HOUR,
+    updatedAt: Date.now() - 3 * HOUR,
     finalisedAt: row.status === 'finalised' ? Date.now() - 2 * HOUR : undefined,
     ...row,
   }
@@ -1538,6 +1544,7 @@ const REPORTS = [
     suburb: 'Subiaco',
     reportNumber: 4,
     version: 2,
+    finalisedAt: Date.now() - 6 * 24 * HOUR,
   }),
 ]
 
@@ -1551,6 +1558,7 @@ const REPORTS_DELETED = [
     suburb: 'Maylands',
     reportNumber: 9,
     version: 3,
+    deletedAt: Date.now() - 26 * HOUR,
   }),
   reportRow('r_gone_draft', {
     status: 'draft',
@@ -1558,5 +1566,6 @@ const REPORTS_DELETED = [
     legalBasis: 'APVMA',
     clientName: 'Lena Brooks',
     suburb: 'Nedlands',
+    deletedAt: Date.now() - 5 * 24 * HOUR,
   }),
 ]

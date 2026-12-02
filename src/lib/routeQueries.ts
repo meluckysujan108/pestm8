@@ -222,9 +222,19 @@ export const ACTIVITY_PAGE = 30
  * that is a trade worth making; if it ever stops being one, render page one
  * from this copy and mount the paginator only when more is asked for.
  */
-/** The Reports library's Form and Technician filters, each only when
- * chosen: a form's key or a custom form's id, and whoever wrote it. */
-export type ReportNarrowing = { form?: string; staffId?: string }
+/** The Reports library's filters and order, each only when chosen: a
+ * form's key or a custom form's id, whoever wrote it, the first instant of
+ * the "Started" filter, and Newest or Oldest (Last updated is the default,
+ * and never sent, so its first page shares the cache with every list that
+ * never asked). `mine` is `access.me`'s `listsOwnOnly`, which picks the
+ * index the pages come from (see `reports.list`). */
+export type ReportNarrowing = {
+  form?: string
+  staffId?: string
+  since?: number
+  sort?: 'updated' | 'newest' | 'oldest'
+  mine?: boolean
+}
 
 export const reportsListArgs = (
   businessId: B,
@@ -235,6 +245,10 @@ export const reportsListArgs = (
   filter,
   ...(narrow.form !== undefined && { form: narrow.form }),
   ...(narrow.staffId !== undefined && { staffId: narrow.staffId }),
+  ...(narrow.since !== undefined && { since: narrow.since }),
+  ...(narrow.sort !== undefined &&
+    narrow.sort !== 'updated' && { sort: narrow.sort }),
+  ...(narrow.mine === true && { mine: true }),
 })
 
 export const reportsFirstPage = (
