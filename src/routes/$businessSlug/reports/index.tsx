@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   createFileRoute,
-  Link,
   useNavigate,
   useRouter,
   useRouterState,
@@ -19,6 +18,8 @@ import type {
   ReportFilters,
   Segment,
 } from '#/components/reports/ReportsLibrary'
+import { NewReportSheet } from '#/components/reports/NewReport'
+import { useHydrated } from '#/lib/useHydrated'
 import { useAccess } from '#/lib/access'
 import { listsEverythingOf } from '#/lib/jobListView'
 import { todayKey } from '#/lib/format'
@@ -134,6 +135,11 @@ function ReportsPage() {
     sort,
   })
   const { openTrash, leaveTrash } = useTrashEntry()
+  // New report opens over the list, as New client does over Clients: ✕ or
+  // a swipe comes back to the list as it was.
+  const hydrated = useHydrated()
+  const [newOpen, setNewOpen] = useState(false)
+  const addButton = useRef<HTMLButtonElement>(null)
 
   // Counted rather than paginated: a count that says twelve has to have
   // looked at all twelve. Suspense-loaded because the header reads it.
@@ -164,14 +170,16 @@ function ReportsPage() {
           // Nothing to start from Recently deleted. The templates are
           // reached from Settings → Reports, and from the picker.
           !inTrash && (
-            <Link
-              to="/$businessSlug/reports/new"
-              params={{ businessSlug: business.slug }}
+            <button
+              ref={addButton}
+              type="button"
               aria-label="New report"
+              disabled={!hydrated}
+              onClick={() => setNewOpen(true)}
               className={HEADER_ADD_BUTTON}
             >
               <Plus size={20} strokeWidth={2} />
-            </Link>
+            </button>
           )
         }
       />
@@ -220,6 +228,24 @@ function ReportsPage() {
           })
         }
         onOpenTrash={openTrash}
+        onNewReport={() => setNewOpen(true)}
+      />
+
+      <NewReportSheet
+        open={newOpen}
+        onClose={() => setNewOpen(false)}
+        returnFocusRef={addButton}
+        businessId={business._id}
+        businessSlug={business.slug}
+        timezone={business.timezone}
+        // Nobody to write a report about yet: New report's own page has
+        // New client on it.
+        onAddClient={() =>
+          void navigate({
+            to: '/$businessSlug/reports/new',
+            params: { businessSlug: business.slug },
+          })
+        }
       />
     </>
   )

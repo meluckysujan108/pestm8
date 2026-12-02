@@ -13,13 +13,19 @@ import type { Id } from '../../convex/_generated/dataModel'
  * before anything asks. Until it is — a phone with no signal — the built-in
  * nine stand in, so New Job never opens on an empty picker; `loaded` says
  * which, for anything that must not act on a guess (the report buttons).
- * Not suspended on: the picker and the report buttons are inside sheets that
- * are already on screen.
+ * `failed` says the list could not be read, so that nothing waits on it for
+ * good. Not suspended on: the picker and the report buttons are inside
+ * sheets that are already on screen.
  */
 export function useJobTypes(businessId: Id<'businesses'>): {
   entries: ReadonlyArray<JobTypeEntry>
   loaded: boolean
+  failed: boolean
 } {
-  const data = useQuery(rq.jobTypes(businessId)).data
-  return { entries: data ?? DEFAULT_JOB_TYPES, loaded: data !== undefined }
+  const { data, isError } = useQuery(rq.jobTypes(businessId))
+  return {
+    entries: data ?? DEFAULT_JOB_TYPES,
+    loaded: data !== undefined,
+    failed: data === undefined && isError,
+  }
 }

@@ -45,6 +45,8 @@ import { isWet, isWindy, useWeather } from '#/lib/weather'
 import { useHydrated } from '#/lib/useHydrated'
 import { propertyOptions } from '#/lib/propertyOptions'
 import type { PickableProperty } from '#/lib/propertyOptions'
+// A type only: the reports code itself stays in its own chunk (`loadReports`).
+import type { FixedVisit } from '#/components/reports/NewReport'
 import { sitesWithClients } from '#/lib/directory'
 import { rq } from '#/lib/routeQueries'
 import { prepareUpload } from '#/lib/images/prepareUpload'
@@ -975,9 +977,15 @@ function JobDetailBody({
           <JobReports
             businessId={businessId}
             businessSlug={businessSlug}
-            propertyId={job.propertyId}
-            jobId={job._id}
-            jobType={job.jobType}
+            visit={{
+              propertyId: job.propertyId,
+              jobId: job._id,
+              jobType: job.jobType,
+              clientName: job.property?.client?.name ?? '',
+              suburb: job.property?.suburb ?? '',
+              scheduledAt: job.scheduledAt,
+              jobNumber: job.jobNumber,
+            }}
             timezone={timezone}
             photos={
               <JobPhotos
@@ -2141,20 +2149,18 @@ function TechnicianName({
 function JobReports({
   businessId,
   businessSlug,
-  propertyId,
-  jobId,
-  jobType,
+  visit,
   timezone,
   photos,
 }: {
   businessId: Id<'businesses'>
   businessSlug: string
-  propertyId: Id<'properties'>
-  jobId: Id<'jobs'>
-  jobType: string
+  /** The job, as the report picker shows it (`FixedVisit`). */
+  visit: FixedVisit
   timezone: string
   photos: React.ReactNode
 }) {
+  const { propertyId, jobId } = visit
   const reportsQuery = useQuery(
     convexQuery(api.reports.listByProperty, { businessId, propertyId }),
   )
@@ -2180,9 +2186,13 @@ function JobReports({
           <StartReportButtons
             businessId={businessId}
             businessSlug={businessSlug}
-            propertyId={propertyId}
-            jobId={jobId}
-            jobType={jobType}
+            timezone={timezone}
+            visit={visit}
+            // Reports that could not be read still leave the visit's forms
+            // a tap away; the section says what failed.
+            reportCount={
+              forThisJob?.length ?? (reportsQuery.isError ? 0 : undefined)
+            }
           />
         }
         footer={photos}

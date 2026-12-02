@@ -13,7 +13,7 @@
  *   Share, View PDF. The reports builder drew this distinction first, keeping
  *   red for the lock.
  * - SECONDARY (grey, ink label): the alternatives beside those — Cancel, Back,
- *   Clear, Other…
+ *   Clear, Choose another template
  * - LINK_BUTTON (grey, blue label): goes somewhere else — Start from the top,
  *   an empty screen's "Add a product". Blue is for links; no button is filled
  *   blue.

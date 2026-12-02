@@ -260,6 +260,46 @@ export const state = {
   oneMethodLeft: false,
   /** The view menu's view (`access:me`); null is someone with no menu. */
   view: 'everyone' as 'everyone' | 'mine' | null,
+  /** New report's picker at Harriet Cole's (`reportPicker*` specimens): a
+   * Rodents visit today, and a bait-station check finished there last
+   * visit. */
+  reportPicker: false,
+}
+
+/** The visit and the last report New report's picker reads at the address. */
+export function reportPickerVisit() {
+  return {
+    _id: 'j_rodents',
+    scheduledAt: perthToday(8, 30),
+    jobType: 'Rodents',
+    jobNumber: 412,
+    status: 'booked',
+  }
+}
+
+function reportsAtPicked() {
+  const finishedAt = perthToday(10) - 30 * 24 * 60 * 60 * 1000
+  return [
+    {
+      _id: 'r_last_visit',
+      template: 'custom',
+      customTemplateId: 'ct_rodent',
+      legalBasis: 'APVMA',
+      status: 'finalised',
+      propertyId: 'p_j1',
+      jobId: 'j_last_visit',
+      finalisedAt: finishedAt,
+      createdAt: finishedAt - 2 * 60 * 60 * 1000,
+      updatedAt: finishedAt,
+      reportNumber: 1038,
+      version: 1,
+      replaced: false,
+      clientName: 'Harriet Cole',
+      suburb: 'Crawley',
+      templateName: 'Rodent Bait Station Check',
+      correcting: null,
+    },
+  ]
 }
 
 /**
@@ -1156,14 +1196,15 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
     horizonDays: 180,
   }),
   'jobs:photos': () => [],
-  'properties:jobHistory': () => [],
+  'properties:jobHistory': () =>
+    state.reportPicker ? [reportPickerVisit()] : [],
   'jobActivity:list': (args: { jobId: string }) =>
     jobActivityFixture(args.jobId),
   'jobActivity:feed': (args: { businessId: string; staffId?: string }) =>
     jobActivityFeedFixture(args),
   'jobActivity:feedStart': (args: { businessId: string }) =>
     jobActivityFeedStartFixture(args.businessId),
-  'reports:listByProperty': () => [],
+  'reports:listByProperty': () => (state.reportPicker ? reportsAtPicked() : []),
   // A finished report's photos: none on the sample.
   'reports:galleryPhotos': () => [],
   // A saved signature, for the technician's own pad.
@@ -1321,12 +1362,36 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
     continueCursor: '',
   }),
   'reports:staleDrafts': () => ({ count: 0, oldest: null }),
-  // The business's own forms, for the library's Form filter.
+  // The business's own forms, for the library's Form filter and New
+  // report's picker (which leaves the archived one out).
   'customTemplates:list': () => [
     {
       _id: 'ct_birds',
       name: 'Bird proofing',
       shortName: 'Birds',
+      legalBasis: 'APVMA',
+      hasUnpublishedChanges: false,
+    },
+    {
+      _id: 'ct_rodent',
+      name: 'Rodent Bait Station Check',
+      shortName: 'Bait stations',
+      legalBasis: 'APVMA',
+      hasUnpublishedChanges: false,
+    },
+    {
+      _id: 'ct_swan',
+      name: 'Swan River Service Report — Residential & Strata',
+      shortName: 'Swan River',
+      legalBasis: 'APVMA · AEPMA',
+      hasUnpublishedChanges: false,
+    },
+    {
+      _id: 'ct_possum',
+      name: 'Possum Exclusion Check',
+      shortName: 'Possums',
+      legalBasis: 'APVMA',
+      archivedAt: Date.now() - 60 * 24 * 60 * 60 * 1000,
       hasUnpublishedChanges: false,
     },
   ],

@@ -977,6 +977,9 @@ export function summarise(r: Doc<'reports'>) {
   return {
     _id: r._id,
     template: r.template,
+    // Which of the business's own templates, for a custom one: the picker
+    // offers the one last finished at an address ("Used here last visit").
+    customTemplateId: r.customTemplateId,
     legalBasis: r.legalBasis,
     status: r.status,
     propertyId: r.propertyId,
