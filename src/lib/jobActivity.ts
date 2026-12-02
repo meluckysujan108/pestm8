@@ -9,6 +9,7 @@ import {
 import { jobStatusStyle } from './statusColours'
 import { namesOf } from './jobPeople'
 import { PAYMENT_METHOD } from './payments'
+import { mergeNames } from './clientMergeCopy'
 import type {
   ActivityEntry,
   ActivityPerson,
@@ -60,6 +61,12 @@ function saidBy(entry: ActivityEntry, change: ShownChange): boolean {
   if (entry.action === 'recurrence.stop') return change.field === 'status'
   if (entry.action === 'membership.handOn') return change.field === 'lead'
   if (entry.action === 'membership.takeOff') return change.field === 'alsoGoing'
+  // Put on a new site of the new client's at the same address: the address
+  // reads the same both ways, and the sentence says where it went. One
+  // that reads differently is still said.
+  if (entry.action === 'job.unmatch') {
+    return change.field === 'property' && change.from === change.to
+  }
   return false
 }
 
@@ -111,7 +118,24 @@ function actionLine(entry: ActivityEntry): string | null {
       return deletedLine(entry.binRoot)
     case 'bin.restore':
       return 'Restored it from the Recycle bin'
+    case 'job.unmatch':
+      return unmatchedLine(entry.unmatched)
   }
+}
+
+/**
+ * "Booked it on Tom Nguyen, a new client, instead of Jane Nguyen": Book as
+ * a new client instead, for a booking the outbox moved onto a client already
+ * in the book. Where the two are called the same, as they usually are, each
+ * carries its number, as a merge names them ("Jane Nguyen #31 … Jane Nguyen
+ * #12"); plainly where either can't be named.
+ */
+function unmatchedLine(unmatched: ActivityEntry['unmatched']): string {
+  if (!unmatched?.from || !unmatched.to) {
+    return 'Booked it on a new client instead'
+  }
+  const names = mergeNames(unmatched.from, unmatched.to)
+  return `Booked it on ${names.into}, a new client, instead of ${names.from}`
 }
 
 function deletedLine(root: ActivityEntry['binRoot']): string {

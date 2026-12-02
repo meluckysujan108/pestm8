@@ -6,6 +6,10 @@
  *   card shows at first.
  * - `ja2`: the same job as Kevin reads it: no figures.
  * - `ja3`: a job changed more often than the fifty lines it reads.
+ * - `ja4`: a booking the outbox moved onto Jane Nguyen #31, put back with
+ *   "Book as a new client instead" onto a new Jane Nguyen #87 (same name,
+ *   so each carries its number), at a new site at the same address (not
+ *   said again).
  * - anything else: a job booked before the business's history began, with
  *   nothing done to it since.
  */
@@ -44,6 +48,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         },
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act5',
@@ -55,6 +60,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act4',
@@ -77,6 +83,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act3',
@@ -95,6 +102,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act2',
@@ -112,6 +120,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
       {
         _id: 'act1',
@@ -123,6 +132,7 @@ function busyJob(reader: 'owner' | 'kevin') {
         payment: null,
         interval: null,
         binRoot: null,
+        unmatched: null,
       },
     ],
     more: false,
@@ -152,8 +162,55 @@ function longHistory() {
       payment: null,
       interval: null,
       binRoot: null,
+      unmatched: null,
     })),
     more: true,
+    origin: null,
+    recordedSince: null,
+    bookedBefore: false,
+  }
+}
+
+function putBack() {
+  const now = Date.now()
+  const line = {
+    payment: null,
+    interval: null,
+    binRoot: null,
+  }
+  return {
+    entries: [
+      {
+        _id: 'un2',
+        at: now - 10 * 60 * 1000,
+        action: 'job.unmatch',
+        by: { ...terence, you: true },
+        inAccountOf: null,
+        changes: [
+          {
+            field: 'property',
+            from: '12 Wattle St, Bayswater',
+            to: '12 Wattle St, Bayswater',
+          },
+        ],
+        ...line,
+        unmatched: {
+          from: { name: 'Jane Nguyen', clientNumber: 31 },
+          to: { name: 'Jane Nguyen', clientNumber: 87 },
+        },
+      },
+      {
+        _id: 'un0',
+        at: now - DAY,
+        action: 'job.create',
+        by: kevin,
+        inAccountOf: null,
+        changes: [],
+        ...line,
+        unmatched: null,
+      },
+    ],
+    more: false,
     origin: null,
     recordedSince: null,
     bookedBefore: false,
@@ -164,6 +221,7 @@ export function jobActivityFixture(jobId: string) {
   if (jobId === 'ja1') return busyJob('owner')
   if (jobId === 'ja2') return busyJob('kevin')
   if (jobId === 'ja3') return longHistory()
+  if (jobId === 'ja4') return putBack()
   const now = Date.now()
   return {
     entries: [],
@@ -224,6 +282,7 @@ export function jobActivityFeedFixture(args: {
     payment: null,
     interval: null,
     binRoot: null,
+    unmatched: null,
     jobId: `jf_${id}`,
     job,
     ...over,

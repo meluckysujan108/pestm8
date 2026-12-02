@@ -255,6 +255,8 @@ const PLAN = {
   },
   'activity-older': { before: async (p) => p.waitForTimeout(500) },
   'activity-more': { before: async (p) => p.waitForTimeout(500) },
+  // A booking put back with Book as a new client instead (2c-J's undo).
+  'activity-unmatch': { before: async (p) => p.waitForTimeout(500) },
   // The view menu, opened: the owner's, then Kevin's (Overview and My jobs).
   'view-menu': {
     before: async (p) => {

@@ -351,12 +351,16 @@ export const newClientFields = v.object({
 
 type NewClient = Infer<typeof newClientFields>
 
-async function insertClientAndProperty(
+/**
+ * The client a new-client form makes, and its primary contact person: all
+ * of `insertClientAndProperty` but the site. Refuses an ABN, email or phone
+ * that can't be right before anything is written.
+ */
+async function insertClient(
   ctx: MutationCtx,
   businessId: Id<'businesses'>,
   input: NewClient,
-  requestId?: string,
-): Promise<Id<'properties'>> {
+): Promise<{ clientId: Id<'clients'>; isBusiness: boolean }> {
   const kind = input.kind ?? 'person'
   const isBusiness = kind === 'business'
   // Refused before anything is written, though a throw would roll it all back
@@ -371,6 +375,7 @@ async function insertClientAndProperty(
   const tags = normaliseTags(input.tags ?? [])
 
   const now = Date.now()
+  // xero: exempt — both callers queue the client once its site is in
   const clientId = await ctx.db.insert('clients', {
     businessId,
     kind,
@@ -385,6 +390,7 @@ async function insertClientAndProperty(
     updatedAt: now,
   })
   if (contactPerson) {
+    // xero: exempt — both callers queue the client once its site is in
     await ctx.db.insert('clientContacts', {
       businessId,
       clientId,
@@ -393,6 +399,16 @@ async function insertClientAndProperty(
       createdAt: now,
     })
   }
+  return { clientId, isBusiness }
+}
+
+async function insertClientAndProperty(
+  ctx: MutationCtx,
+  businessId: Id<'businesses'>,
+  input: NewClient,
+  requestId?: string,
+): Promise<Id<'properties'>> {
+  const { clientId, isBusiness } = await insertClient(ctx, businessId, input)
   // A person client has no site contact: the client IS who is on site.
   const propertyId = await insertPropertyForClient(
     ctx,
@@ -417,6 +433,41 @@ async function insertClientAndProperty(
   // judged here.
   await markClientForXero(ctx, clientId)
   return propertyId
+}
+
+/**
+ * A new client made from what was typed, given a site that already exists
+ * instead of a second one at the same address: "Book as a new client
+ * instead" (`jobs.update`), when the site the job is at was made by the
+ * outbox's moves onto the client the automatic rule wrongly chose, and holds
+ * nothing else. The site goes to the new client with everything at it; the
+ * client it leaves no longer holds an address that was never theirs.
+ *
+ * The site contact is what was typed, as for a new client's site: none for
+ * a person, who is who is on site; for a business, the typed one, or none.
+ * Both clients are queued for Xero: one gained a site, one lost it.
+ */
+export async function moveSiteToNewClient(
+  ctx: MutationCtx,
+  businessId: Id<'businesses'>,
+  input: NewClient,
+  site: Doc<'properties'>,
+): Promise<Id<'properties'>> {
+  const { clientId, isBusiness } = await insertClient(ctx, businessId, input)
+  const siteContactName = isBusiness
+    ? siteContactField(input.siteContactName)
+    : undefined
+  const siteContactPhone = isBusiness
+    ? normalisePhone(input.siteContactPhone)
+    : undefined
+  await ctx.db.patch('properties', site._id, {
+    clientId,
+    siteContactName,
+    siteContactPhone,
+  })
+  await markClientForXero(ctx, site.clientId)
+  await markClientForXero(ctx, clientId)
+  return site._id
 }
 
 /**
