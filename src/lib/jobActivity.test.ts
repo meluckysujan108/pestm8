@@ -212,9 +212,7 @@ describe('an action, said once', () => {
         unmatched: { from: jane, to: tom },
         changes: [atWattle],
       }).lines,
-    ).toEqual([
-      'Booked it on Tom Nguyen, a new client, instead of Jane Nguyen',
-    ])
+    ).toEqual(['Booked it on Tom Nguyen, a new client, instead of Jane Nguyen'])
     // Typed as her name, as the automatic rule needs: their numbers.
     expect(
       words({

@@ -3663,9 +3663,7 @@ describe('the record of a move (`meta.matched`), for 2c-J', () => {
     const followUp = await dependant([
       { propertyId: s.jane.siteId, at: on(10), jobId: parent },
     ])
-    expect(await s.t.run((ctx) => automaticMoveOf(ctx, followUp))).toEqual(
-      move,
-    )
+    expect(await s.t.run((ctx) => automaticMoveOf(ctx, followUp))).toEqual(move)
   })
 
   test('a Recurring Job moved onto her is on its own record, and its visits carry none', async () => {
@@ -3928,11 +3926,7 @@ function othersJobs(
 /** Billed (a status the office sets), or paid in full at the door, which
  * finishes it and settles it: either way what it says is locked
  * (`detailsLocked`). */
-async function lockJob(
-  s: Setup,
-  jobId: Id<'jobs'>,
-  lock: 'invoiced' | 'paid',
-) {
+async function lockJob(s: Setup, jobId: Id<'jobs'>, lock: 'invoiced' | 'paid') {
   if (lock === 'invoiced') {
     await s.owner.as.mutation(api.jobs.update, {
       businessId: s.businessId,
@@ -4499,15 +4493,17 @@ describe('jobs.update with newClient: Book as a new client instead', () => {
       jobId,
     })
     // A one-off again, by its own fields: the series is still at the site.
-    const job = await s.t.run(async (ctx) => ctx.db.get(jobId))
-    expect(job?.recurrenceId).toBeUndefined()
-    const series = await s.t.run(async (ctx) =>
+    const stopped = await s.t.run(async (ctx) => ctx.db.get(jobId))
+    expect(stopped?.recurrenceId).toBeUndefined()
+    const seriesThere = await s.t.run(async (ctx) =>
       ctx.db
         .query('recurrences')
-        .withIndex('by_property', (q) => q.eq('propertyId', job!.propertyId))
+        .withIndex('by_property', (q) =>
+          q.eq('propertyId', stopped!.propertyId),
+        )
         .collect(),
     )
-    expect(series).toHaveLength(1)
+    expect(seriesThere).toHaveLength(1)
     const before = await everything(s)
     expect(
       await refusalOf(
