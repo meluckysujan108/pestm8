@@ -569,6 +569,16 @@ describe('put back from the client the outbox moved it onto', () => {
         postcode: '6053',
       },
     })
+    // Made as any new client is, with the next number: what tells two
+    // clients called the same apart in the line. J. Nguyen, written here
+    // without one, reads as none.
+    const tom = await s.t.run(async (ctx) => {
+      const job = (await ctx.db.get(jobId))!
+      const site = (await ctx.db.get(job.propertyId))!
+      return (await ctx.db.get(site.clientId))!
+    })
+    expect(tom.name).toBe('Tom Nguyen')
+    expect(tom.clientNumber).toBeTypeOf('number')
 
     const read = await history(s, s.terence, jobId)
     expect(read?.entries.map((entry) => entry.action)).toEqual([
@@ -590,7 +600,7 @@ describe('put back from the client the outbox moved it onto', () => {
       ],
       unmatched: {
         from: { name: 'J. Nguyen', clientNumber: null },
-        to: { name: 'Tom Nguyen' },
+        to: { name: 'Tom Nguyen', clientNumber: tom.clientNumber },
       },
     })
 
@@ -604,18 +614,14 @@ describe('put back from the client the outbox moved it onto', () => {
       action: 'job.unmatch',
       jobId,
       unmatched: {
-        from: { name: 'J. Nguyen' },
-        to: { name: 'Tom Nguyen' },
+        from: { name: 'J. Nguyen', clientNumber: null },
+        to: { name: 'Tom Nguyen', clientNumber: tom.clientNumber },
       },
       job: { state: 'open', client: 'Tom Nguyen', suburb: 'Bayswater' },
     })
 
     // A client in the Recycle bin isn't named, as a site there isn't.
-    const tom = await s.t.run(async (ctx) => {
-      const job = (await ctx.db.get(jobId))!
-      return (await ctx.db.get(job.propertyId))!.clientId
-    })
-    await s.t.run((ctx) => ctx.db.patch(tom, { deletedAt: Date.now() }))
+    await s.t.run((ctx) => ctx.db.patch(tom._id, { deletedAt: Date.now() }))
     expect((await latest(s, s.terence, jobId)).unmatched).toEqual({
       from: { name: 'J. Nguyen', clientNumber: null },
       to: null,
