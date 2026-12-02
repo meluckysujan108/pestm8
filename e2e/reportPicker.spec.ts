@@ -113,3 +113,55 @@ test('a job’s own template is one sheet away, and Reports’ + opens the same 
     )
     .toEqual([null])
 })
+
+test('a service set to the business’s own template starts it from the job in one tap', async ({
+  page,
+}) => {
+  // Which visit is today's is by the page's own clock.
+  skipNearPerthMidnight('past Perth midnight the fixture’s job is yesterday’s')
+  const s = await setupBusinessWithSub('report-jobtype-template')
+  const templateId = await s.owner.client.mutation(api.customTemplates.create, {
+    businessId: s.businessId,
+    ...customTemplateArgs({ name: BAIT }),
+  })
+
+  await signInViaUi(page, s.owner.email)
+
+  // Settings → Job types: the owner's templates come first in the choice.
+  await page.goto(`/${s.slug}/settings/job-types`)
+  await page.getByRole('button', { name: /^Termite Inspection Timber/ }).click()
+  const sheet = page.getByRole('dialog', { name: 'Termite Inspection' })
+  await expect(
+    sheet.getByRole('heading', { name: 'Your templates' }),
+  ).toBeVisible()
+  await sheet.getByRole('radio', { name: BAIT }).click()
+  await sheet.getByRole('button', { name: 'Save' }).click()
+  await expect(sheet).toBeHidden()
+  await expect(
+    page.getByRole('button', {
+      name: new RegExp(`^Termite Inspection ${BAIT}`),
+    }),
+  ).toBeVisible()
+
+  // The job's section offers it by its short name, and one tap starts it.
+  const job = await openJob(page, s.slug, s.ownerJobDay)
+  await expect(
+    job.getByRole('button', { name: 'Start Inspection' }),
+  ).toHaveCount(0)
+  await job.getByRole('button', { name: 'Start Walkthrough' }).click()
+
+  await expect(page).toHaveURL(/\/reports\/(?!new\b)[^/?]+/)
+  await expect
+    .poll(async () =>
+      (
+        await s.owner.client.query(api.reports.listByProperty, {
+          businessId: s.businessId,
+          propertyId: s.propertyId,
+        })
+      ).map((report) => ({
+        jobId: report.jobId,
+        customTemplateId: report.customTemplateId,
+      })),
+    )
+    .toEqual([{ jobId: s.ownerJobId, customTemplateId: templateId }])
+})

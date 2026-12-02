@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useConvexMutation } from '@convex-dev/react-query'
+import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
 import { Check, Plus, RotateCcw } from 'lucide-react'
 import { Sheet, SheetLock } from '#/components/primitives/Sheet'
 import { LoadFailed } from '#/components/primitives/EmptyState'
@@ -12,7 +12,7 @@ import {
 import { FormField } from '#/components/forms/FormField'
 import { FormAlert } from '#/components/forms/FormAlert'
 import { describeError } from '#/components/forms/describeError'
-import { ListPending } from '#/components/shell/Pending'
+import { ListPending, RowPending } from '#/components/shell/Pending'
 import { CREATABLE_TEMPLATES } from '#/lib/reportTemplates'
 import { suggestTemplate } from '#/lib/reportTemplates/suggest'
 import { rq } from '#/lib/routeQueries'
@@ -52,6 +52,27 @@ import type { Id } from '../../../convex/_generated/dataModel'
 type Manage = FunctionReturnType<typeof api.jobTypes.manage>
 type TypeRow = Manage['types'][number]
 type TypedIn = Manage['typedIn'][number]
+/** The business's own templates, archived ones included; undefined while
+ * they are being read, or when they could not be. */
+type Templates = FunctionReturnType<typeof api.customTemplates.list> | undefined
+
+/**
+ * The form a service produces: a standard one, none, or one of the
+ * business's own templates.
+ */
+type Choice = {
+  report: JobTypeReport
+  customTemplateId?: Id<'customReportTemplates'>
+}
+
+const choiceOf = (row: TypeRow): Choice => ({
+  report: row.report,
+  ...(row.report === 'custom' && { customTemplateId: row.customTemplateId }),
+})
+
+const sameChoice = (a: Choice, b: Choice) =>
+  a.report === b.report &&
+  (a.report !== 'custom' || a.customTemplateId === b.customTemplateId)
 
 /**
  * The sheet open, with the row as it was when it was opened: found again by
@@ -81,6 +102,8 @@ function copyFor(what: string): ErrorCopy {
     JOB_TYPE_NOT_FOUND: `Could not ${what}: this job type was changed on another device. Look at the list again, then try again.`,
     LAST_JOB_TYPE: `Could not ${what}: New Job needs at least one job type. Add another first.`,
     NO_ACCESS: `Could not ${what}: only the business owner can change job types.`,
+    TEMPLATE_NOT_FOUND: `Could not ${what}: that template was deleted on another device. Choose another report.`,
+    TEMPLATE_ARCHIVED: `Could not ${what}: that template was archived on another device. Choose another report.`,
     default: `Could not ${what}. Check your signal and try again.`,
   }
 }
@@ -95,24 +118,42 @@ const NAME_PROBLEM: Record<
     'A comma separates services, so a name can’t have one. Add each service on its own.',
 }
 
-/** A form's name as the list shows it. */
-function reportName(report: JobTypeReport): string {
-  if (report === 'none') return 'No report'
-  return CREATABLE_TEMPLATES.find((t) => t.id === report)?.name ?? 'No report'
+/**
+ * A form's name as the list shows it. One of the business's own says so when
+ * it is archived — a service on it suggests nothing until it is back — and a
+ * template that is gone is No report, which is what it now produces.
+ */
+function reportName(choice: Choice, templates: Templates): string {
+  if (choice.report === 'custom') {
+    if (templates === undefined) return 'Your template'
+    const template = templates.find((t) => t._id === choice.customTemplateId)
+    if (!template) return 'No report'
+    return template.archivedAt === undefined
+      ? template.name
+      : `Archived: ${template.name}`
+  }
+  if (choice.report === 'none') return 'No report'
+  return (
+    CREATABLE_TEMPLATES.find((t) => t.id === choice.report)?.name ?? 'No report'
+  )
 }
 
-/** The forms a service can produce, as offered here: those still startable. */
+/** The standard forms a service can produce, as offered here: those still
+ * startable, then No report. */
 const REPORT_CHOICES = JOB_TYPE_REPORTS.filter(
   (report) =>
     report === 'none' || CREATABLE_TEMPLATES.some((t) => t.id === report),
 )
 
 /** A new service's form, guessed from its name until the owner picks one. */
-function guessedReport(name: string): JobTypeReport {
+function guessedReport(name: string): Choice {
   const guess = suggestTemplate(name)
-  return guess && (REPORT_CHOICES as ReadonlyArray<string>).includes(guess)
-    ? (guess as JobTypeReport)
-    : 'none'
+  return {
+    report:
+      guess && (REPORT_CHOICES as ReadonlyArray<string>).includes(guess)
+        ? (guess as JobTypeReport)
+        : 'none',
+  }
 }
 
 const plural = (n: number, one: string, many: string) =>
@@ -142,6 +183,12 @@ export function JobTypesSection({
   const [open, setOpen] = useState<Open>(null)
   // The row that opened a sheet, for focus to go back to when it shuts.
   const opener = useRef<HTMLElement | null>(null)
+
+  // The business's own templates: a service's report can be one of them.
+  // Not waited for: until they are in, a row on one reads "Your template".
+  const templatesQuery = useQuery(
+    convexQuery(api.customTemplates.list, { businessId }),
+  )
 
   const convexRestore = useConvexMutation(api.jobTypes.restore)
   const restore = useMutation({
@@ -199,7 +246,7 @@ export function JobTypesSection({
           >
             <RowBody
               title={type.name}
-              subtitle={reportName(type.report)}
+              subtitle={reportName(choiceOf(type), templatesQuery.data)}
               value={
                 type.jobs > 0
                   ? plural(type.jobs, 'job', 'jobs')
@@ -309,6 +356,11 @@ export function JobTypesSection({
           editing={editing}
           from={open?.kind === 'new' ? open.from : undefined}
           types={data.types}
+          templates={templatesQuery.data}
+          templatesFailed={
+            templatesQuery.data === undefined && templatesQuery.isError
+          }
+          onRetryTemplates={() => void templatesQuery.refetch()}
           offeredCount={offered.length}
           returnFocusRef={opener}
           onClose={close}
@@ -336,6 +388,9 @@ function JobTypeSheet({
   editing,
   from,
   types,
+  templates,
+  templatesFailed,
+  onRetryTemplates,
   offeredCount,
   returnFocusRef,
   onClose,
@@ -346,6 +401,9 @@ function JobTypeSheet({
   /** A service typed into jobs, being put on the list. */
   from?: TypedIn
   types: ReadonlyArray<TypeRow>
+  templates: Templates
+  templatesFailed: boolean
+  onRetryTemplates: () => void
   offeredCount: number
   returnFocusRef: RefObject<HTMLElement | null>
   onClose: () => void
@@ -354,8 +412,8 @@ function JobTypeSheet({
   const nameRef = useRef<HTMLInputElement>(null)
   const openedName = editing?.name ?? from?.name ?? ''
   const [name, setName] = useState(openedName)
-  const [report, setReport] = useState<JobTypeReport>(
-    editing?.report ?? guessedReport(openedName),
+  const [report, setReport] = useState<Choice>(
+    editing ? choiceOf(editing) : guessedReport(openedName),
   )
   const [reportPicked, setReportPicked] = useState(editing !== undefined)
   const [nameError, setNameError] = useState<string | null>(null)
@@ -373,6 +431,7 @@ function JobTypeSheet({
       businessId: Id<'businesses'>
       name: string
       report: JobTypeReport
+      customTemplateId?: Id<'customReportTemplates'>
       from?: string
     }) => convexCreate(args),
   })
@@ -382,6 +441,7 @@ function JobTypeSheet({
       name: string
       newName?: string
       report?: JobTypeReport
+      customTemplateId?: Id<'customReportTemplates'>
       merge?: boolean
     }) => convexUpdate(args),
   })
@@ -392,8 +452,9 @@ function JobTypeSheet({
 
   const tidy = tidyJobTypeName(name)
   const renamed = editing !== undefined && tidy !== editing.name
+  const reportChanged = editing ? !sameChoice(report, choiceOf(editing)) : false
   const changed = editing
-    ? renamed || report !== editing.report
+    ? renamed || reportChanged
     : from
       ? tidy !== from.name || reportPicked
       : tidy !== ''
@@ -435,7 +496,7 @@ function JobTypeSheet({
           businessId,
           name: editing.name,
           ...(renamed && { newName: tidy }),
-          ...(report !== editing.report && { report }),
+          ...(reportChanged && report),
         },
         { onSuccess: onClose },
       )
@@ -451,7 +512,7 @@ function JobTypeSheet({
       {
         businessId,
         name: tidy,
-        report,
+        ...report,
         ...(from && { from: from.name }),
       },
       { onSuccess: onClose },
@@ -551,43 +612,18 @@ function JobTypeSheet({
         </FormField>
       </form>
 
-      <SettingsGroup
-        title="Report"
-        footer="The form a job of this type suggests. With “Require a finalised report” on, a job whose types have a form waits for a finalised report before it can be completed; No report never holds one up."
-      >
-        <div
-          role="radiogroup"
-          aria-label="Report"
-          className="divide-y divide-hairline"
-        >
-          {REPORT_CHOICES.map((choice) => (
-            <button
-              key={choice}
-              type="button"
-              role="radio"
-              aria-checked={choice === report}
-              disabled={saving}
-              onClick={() => {
-                setReport(choice)
-                setReportPicked(true)
-              }}
-              className={ROW_CLASS}
-            >
-              <span className="min-w-0 flex-1 text-body text-ink">
-                {reportName(choice)}
-              </span>
-              {choice === report && (
-                <Check
-                  aria-hidden
-                  size={18}
-                  strokeWidth={2}
-                  className="shrink-0 text-blue"
-                />
-              )}
-            </button>
-          ))}
-        </div>
-      </SettingsGroup>
+      <ReportChoices
+        report={report}
+        saved={editing ? choiceOf(editing) : undefined}
+        templates={templates}
+        templatesFailed={templatesFailed}
+        onRetryTemplates={onRetryTemplates}
+        disabled={saving}
+        onChoose={(choice) => {
+          setReport(choice)
+          setReportPicked(true)
+        }}
+      />
 
       {/* Not for the only one New Job offers: it has nothing left to offer
           without it, and the server refuses (LAST_JOB_TYPE). */}
@@ -642,7 +678,7 @@ function JobTypeSheet({
             }
           }}
           title={`Merge into ${merging.name}?`}
-          body={mergeBody(editing, merging, report)}
+          body={mergeBody(editing, merging, report, templates)}
           cancel="Keep both"
           confirm="Merge"
           pending={update.isPending}
@@ -665,6 +701,128 @@ function JobTypeSheet({
   )
 }
 
+/**
+ * The Report choice: the business's own templates first (A–Z), then the
+ * standard forms and No report — the order the template picker offers them
+ * in. An archived template is not offered, unless it is the one this
+ * service is saved on: shown, and said to suggest nothing, so keeping it is
+ * a choice the owner can see, and can go back to.
+ */
+function ReportChoices({
+  report,
+  saved,
+  templates,
+  templatesFailed,
+  onRetryTemplates,
+  disabled,
+  onChoose,
+}: {
+  report: Choice
+  /** What the service is on now: an archived template stays listed while
+   * the owner tries the others, so going back to it is a tap away. */
+  saved: Choice | undefined
+  templates: Templates
+  templatesFailed: boolean
+  onRetryTemplates: () => void
+  disabled: boolean
+  onChoose: (choice: Choice) => void
+}) {
+  const yours = (templates ?? [])
+    .filter(
+      (template) =>
+        template.archivedAt === undefined ||
+        (saved?.report === 'custom' && template._id === saved.customTemplateId),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name, 'en-AU'))
+
+  const row = (
+    key: string,
+    choice: Choice,
+    title: string,
+    caption?: string,
+  ) => {
+    const on = sameChoice(choice, report)
+    return (
+      <button
+        key={key}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        disabled={disabled}
+        onClick={() => onChoose(choice)}
+        className={ROW_CLASS}
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block break-words text-body text-ink">{title}</span>
+          {caption && (
+            <span className="block text-caption text-muted">{caption}</span>
+          )}
+        </span>
+        {on && (
+          <Check
+            aria-hidden
+            size={18}
+            strokeWidth={2}
+            className="shrink-0 text-blue"
+          />
+        )}
+      </button>
+    )
+  }
+
+  return (
+    <div role="radiogroup" aria-label="Report" className="mt-6">
+      {templates === undefined ? (
+        <SettingsGroup title="Your templates">
+          {templatesFailed ? (
+            <div className="p-2">
+              <LoadFailed what="your templates" onRetry={onRetryTemplates} />
+            </div>
+          ) : (
+            <RowPending label="Loading your templates" />
+          )}
+        </SettingsGroup>
+      ) : (
+        yours.length > 0 && (
+          <SettingsGroup title="Your templates">
+            {yours.map((template) =>
+              row(
+                template._id,
+                { report: 'custom', customTemplateId: template._id },
+                template.name,
+                template.archivedAt === undefined
+                  ? undefined
+                  : 'Archived, so it suggests nothing until it’s back.',
+              ),
+            )}
+          </SettingsGroup>
+        )
+      )}
+      <SettingsGroup
+        title={yours.length > 0 ? 'Standard forms' : 'Report'}
+        footer={
+          <>
+            The form a job of this type suggests. With “Require a finalised
+            report” on, a job whose types have a form waits for a finalised
+            report before it can be completed; No report, or an archived
+            template, never holds one up.
+            {templates?.length === 0 &&
+              ' A form you make in Settings → Reports → Forms can be chosen here too.'}
+          </>
+        }
+      >
+        {REPORT_CHOICES.map((choice) =>
+          row(
+            choice,
+            { report: choice },
+            reportName({ report: choice }, undefined),
+          ),
+        )}
+      </SettingsGroup>
+    </div>
+  )
+}
+
 function deleteBody(type: TypeRow): string {
   const back = 'you can offer it again from this page.'
   if (type.jobs === 0 && type.series === 0) {
@@ -684,13 +842,13 @@ function deleteBody(type: TypeRow): string {
 function mergeBody(
   from: TypeRow,
   into: TypeRow,
-  report: JobTypeReport,
+  report: Choice,
+  templates: Templates,
 ): string {
   const back = into.offered ? '' : ' It’s offered again.'
-  const keeps =
-    report !== into.report
-      ? ` It keeps its own report, ${reportName(into.report)}.`
-      : ''
+  const keeps = !sameChoice(report, choiceOf(into))
+    ? ` It keeps its own report, ${reportName(choiceOf(into), templates)}.`
+    : ''
   return `You already have ${into.name}. Every job and repeating service that says ${from.name} will say ${into.name}, and ${from.name} leaves your list.${back}${keeps}`
 }
 

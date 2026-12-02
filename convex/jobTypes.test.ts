@@ -612,6 +612,323 @@ describe('the report each job type produces', () => {
   })
 })
 
+describe('a service on one of the business’s own templates', () => {
+  async function template(
+    s: Setup,
+    name = 'Rodent Bait Station Check',
+    businessId = s.businessId,
+    membershipId = s.ownerMembershipId,
+  ) {
+    return s.t.run(async (ctx) => {
+      const now = Date.now()
+      return ctx.db.insert('customReportTemplates', {
+        businessId,
+        name,
+        shortName: 'Bait Station Check',
+        legalBasis: '',
+        blurb: '',
+        sections: [],
+        boilerplate: '',
+        createdByMembershipId: membershipId,
+        createdAt: now,
+        updatedAt: now,
+      })
+    })
+  }
+
+  const entry = async (s: Setup, name: string) =>
+    (await list(s)).find((e) => e.name === name)
+
+  async function policyOn(s: Setup) {
+    await s.t.run((ctx) =>
+      ctx.db.patch(s.businessId, { requireReportToComplete: true }),
+    )
+  }
+
+  test('it produces that template, and the job waits for its report', async () => {
+    const s = await setup()
+    await policyOn(s)
+    const customTemplateId = await template(s)
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'custom',
+      customTemplateId,
+    })
+    expect(await entry(s, 'Rodents')).toMatchObject({
+      report: 'custom',
+      customTemplateId,
+    })
+    const jobId = await book(s, 'Rodents', -1)
+    await expect(
+      s.owner.as.mutation(api.jobs.complete, {
+        businessId: s.businessId,
+        jobId,
+      }),
+    ).rejects.toThrow(/REPORT_REQUIRED/)
+
+    // A new service can start on one too.
+    await s.owner.as.mutation(api.jobTypes.create, {
+      businessId: s.businessId,
+      name: 'Bait Stations',
+      report: 'custom',
+      customTemplateId,
+    })
+    expect(await entry(s, 'Bait Stations')).toMatchObject({
+      report: 'custom',
+      customTemplateId,
+    })
+  })
+
+  test('back on a standard form, it forgets the template', async () => {
+    const s = await setup()
+    const customTemplateId = await template(s)
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'custom',
+      customTemplateId,
+    })
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'serviceReport',
+    })
+    const row = await s.t.run((ctx) =>
+      ctx.db
+        .query('jobTypes')
+        .withIndex('by_business_key', (q) =>
+          q.eq('businessId', s.businessId).eq('key', 'rodents'),
+        )
+        .unique(),
+    )
+    expect(row?.report).toBe('serviceReport')
+    expect(row?.customTemplateId).toBeUndefined()
+  })
+
+  test('archived, it holds nothing up, and the service keeps it', async () => {
+    const s = await setup()
+    await policyOn(s)
+    const customTemplateId = await template(s)
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'custom',
+      customTemplateId,
+    })
+    await s.owner.as.mutation(api.customTemplates.archive, {
+      businessId: s.businessId,
+      templateId: customTemplateId,
+    })
+
+    const jobId = await book(s, 'Rodents', -1)
+    await s.owner.as.mutation(api.jobs.complete, {
+      businessId: s.businessId,
+      jobId,
+    })
+    expect((await s.t.run((ctx) => ctx.db.get(jobId)))?.status).toBe(
+      'completed',
+    )
+
+    // Renamed, with its report sent as it was, it stays on the archived one.
+    await andRewrite(s, () =>
+      s.owner.as.mutation(api.jobTypes.update, {
+        businessId: s.businessId,
+        name: 'Rodents',
+        newName: 'Rodent Baiting',
+        report: 'custom',
+      }),
+    )
+    expect(await entry(s, 'Rodent Baiting')).toMatchObject({
+      report: 'custom',
+      customTemplateId,
+    })
+
+    // But no other service is put on it while it is archived.
+    await expect(
+      s.owner.as.mutation(api.jobTypes.update, {
+        businessId: s.businessId,
+        name: 'Ants',
+        report: 'custom',
+        customTemplateId,
+      }),
+    ).rejects.toThrow(/TEMPLATE_ARCHIVED/)
+  })
+
+  test('only a template of this business’s own, and only one that is named', async () => {
+    const s = await setup()
+    const other = await createActor(s.t, { email: 'someone@else.test' })
+    const elsewhere = await createBusiness(s.t, other)
+    const theirs = await template(
+      s,
+      'Their form',
+      elsewhere.businessId,
+      elsewhere.ownerMembershipId,
+    )
+    await expect(
+      s.owner.as.mutation(api.jobTypes.update, {
+        businessId: s.businessId,
+        name: 'Rodents',
+        report: 'custom',
+        customTemplateId: theirs,
+      }),
+    ).rejects.toThrow(/TEMPLATE_NOT_FOUND/)
+    await expect(
+      s.owner.as.mutation(api.jobTypes.create, {
+        businessId: s.businessId,
+        name: 'Bait Stations',
+        report: 'custom',
+      }),
+    ).rejects.toThrow(/TEMPLATE_NOT_FOUND/)
+    expect(await entry(s, 'Bait Stations')).toBeUndefined()
+  })
+
+  test('a job with another service that has a form is still held up', async () => {
+    const s = await setup()
+    await policyOn(s)
+    const customTemplateId = await template(s)
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'custom',
+      customTemplateId,
+    })
+    await s.owner.as.mutation(api.customTemplates.archive, {
+      businessId: s.businessId,
+      templateId: customTemplateId,
+    })
+    const jobId = await book(s, 'Rodents, Ants', -1)
+    await expect(
+      s.owner.as.mutation(api.jobs.complete, {
+        businessId: s.businessId,
+        jobId,
+      }),
+    ).rejects.toThrow(/REPORT_REQUIRED/)
+  })
+
+  test('offered again, a deleted service takes the form it is given', async () => {
+    const s = await setup()
+    const customTemplateId = await template(s)
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'custom',
+      customTemplateId,
+    })
+    await s.owner.as.mutation(api.jobTypes.remove, {
+      businessId: s.businessId,
+      name: 'Rodents',
+    })
+    await s.owner.as.mutation(api.customTemplates.archive, {
+      businessId: s.businessId,
+      templateId: customTemplateId,
+    })
+    // Not back onto a template that is archived since.
+    await expect(
+      s.owner.as.mutation(api.jobTypes.create, {
+        businessId: s.businessId,
+        name: 'Rodents',
+        report: 'custom',
+        customTemplateId,
+      }),
+    ).rejects.toThrow(/TEMPLATE_ARCHIVED/)
+    await s.owner.as.mutation(api.jobTypes.create, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'serviceReport',
+    })
+    const rodents = await entry(s, 'Rodents')
+    expect(rodents).toMatchObject({ report: 'serviceReport', offered: true })
+    expect(rodents).not.toHaveProperty('customTemplateId')
+  })
+
+  test('merged into one on a template, the service keeps it', async () => {
+    const s = await setup()
+    const customTemplateId = await template(s)
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'custom',
+      customTemplateId,
+    })
+    await andRewrite(s, () =>
+      s.owner.as.mutation(api.jobTypes.update, {
+        businessId: s.businessId,
+        name: 'Spiders',
+        newName: 'Rodents',
+        merge: true,
+      }),
+    )
+    expect(await entry(s, 'Spiders')).toBeUndefined()
+    expect(await entry(s, 'Rodents')).toMatchObject({
+      report: 'custom',
+      customTemplateId,
+    })
+  })
+
+  test('a template a report uses is not deleted, and its services keep it', async () => {
+    const s = await setup()
+    const customTemplateId = await template(s)
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'custom',
+      customTemplateId,
+    })
+    await s.t.run((ctx) =>
+      ctx.db.insert('reports', {
+        businessId: s.businessId,
+        propertyId: s.propertyId,
+        authorMembershipId: s.ownerMembershipId,
+        template: 'custom',
+        customTemplateId,
+        legalBasis: '',
+        templateVersion: 1,
+        data: {},
+        photoIds: [],
+        status: 'draft',
+        createdAt: 0,
+        updatedAt: 0,
+      }),
+    )
+    await expect(
+      s.owner.as.mutation(api.customTemplates.remove, {
+        businessId: s.businessId,
+        templateId: customTemplateId,
+      }),
+    ).rejects.toThrow(/TEMPLATE_IN_USE/)
+    expect(await entry(s, 'Rodents')).toMatchObject({
+      report: 'custom',
+      customTemplateId,
+    })
+  })
+
+  test('deleted, the service goes back to No report', async () => {
+    const s = await setup()
+    await policyOn(s)
+    const customTemplateId = await template(s)
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'custom',
+      customTemplateId,
+    })
+    await s.owner.as.mutation(api.customTemplates.remove, {
+      businessId: s.businessId,
+      templateId: customTemplateId,
+    })
+    const rodents = await entry(s, 'Rodents')
+    expect(rodents?.report).toBe('none')
+    expect(rodents).not.toHaveProperty('customTemplateId')
+
+    const jobId = await book(s, 'Rodents', -1)
+    await s.owner.as.mutation(api.jobs.complete, {
+      businessId: s.businessId,
+      jobId,
+    })
+  })
+})
+
 describe('what the reviews found', () => {
   test('an old name is not handed on while its jobs are still being rewritten', async () => {
     const s = await setup()

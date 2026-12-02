@@ -533,6 +533,57 @@ describe('paperwork', () => {
   })
 })
 
+describe('paperwork for the business’s own templates', () => {
+  test('a service on one is due while it can be started, not once archived', async () => {
+    const s = await setup()
+    await s.t.run(async (ctx) => {
+      const form = (name: string, archivedAt?: number) =>
+        ctx.db.insert('customReportTemplates', {
+          businessId: s.businessId,
+          name,
+          shortName: name,
+          legalBasis: '',
+          blurb: '',
+          sections: [],
+          boilerplate: '',
+          createdByMembershipId: s.ownerMembershipId,
+          createdAt: 0,
+          updatedAt: 0,
+          ...(archivedAt !== undefined && { archivedAt }),
+        })
+      const live = await form('Bait station check')
+      const archived = await form('Bird proofing', 1)
+      for (const [name, customTemplateId] of [
+        ['Bait Stations', live],
+        ['Bird Proofing', archived],
+      ] as const) {
+        await ctx.db.insert('jobTypes', {
+          businessId: s.businessId,
+          name,
+          key: name.toLowerCase(),
+          report: 'custom',
+          customTemplateId,
+          formerNames: [],
+          createdAt: 0,
+        })
+      }
+    })
+    const due = await job(s, '2026-11-01', 'completed', 20000, {
+      jobType: 'Bait Stations',
+    })
+    await job(s, '2026-11-02', 'completed', 20000, {
+      jobType: 'Bird Proofing',
+    })
+
+    const r = await s.owner.as.query(api.analytics.paperwork, {
+      businessId: s.businessId,
+      ...RANGE,
+    })
+    expect(r).toMatchObject({ checked: 1, missing: 1 })
+    expect(r?.jobs.map((j) => j.jobId)).toEqual([due])
+  })
+})
+
 describe('how you were paid', () => {
   function paid(
     s: Setup,

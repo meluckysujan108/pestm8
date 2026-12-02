@@ -2,6 +2,7 @@ import { findJobType, splitJobTypes } from '../../../convex/lib/jobTypes'
 import type { JobTypeEntry } from '../../../convex/lib/jobTypes'
 import { CREATABLE_TEMPLATES } from './index'
 import type { TemplateId } from './types'
+import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
  * What the app knows about a job before the technician types anything.
@@ -42,28 +43,65 @@ const TEMPLATE_BY_JOB_TYPE: Partial<Record<string, TemplateId>> = {
  * Left out, every service is read against the built-in table below.
  */
 export type JobTypeList = ReadonlyArray<
-  Pick<JobTypeEntry, 'name' | 'report' | 'formerNames'>
+  Pick<JobTypeEntry, 'name' | 'report' | 'customTemplateId' | 'formerNames'>
 >
+
+/**
+ * A form a service produces: one of the standard forms, or one of the
+ * business's own templates (Settings → Job types).
+ */
+export type SuggestedForm =
+  | { templateId: TemplateId }
+  | { templateId: 'custom'; customTemplateId: Id<'customReportTemplates'> }
+
+export const builtinKey = (templateId: string) => `builtin:${templateId}`
+export const customKey = (customTemplateId: string) =>
+  `custom:${customTemplateId}`
+
+/** One handle for a form of either kind: the picker's row keys. */
+export function formKey(form: SuggestedForm): string {
+  return form.templateId === 'custom'
+    ? customKey(form.customTemplateId)
+    : builtinKey(form.templateId)
+}
 
 /**
  * One service's form, or null when it has none.
  *
  * The business's own list answers first — the owner chose each service's
- * form there, "No report" included. A service the list does not have (typed
- * into a job, or read with no list at hand) falls back to the table and the
- * wording rules below, as every service always did.
+ * form there, "No report" included, or one of its own templates. A service
+ * the list does not have (typed into a job, or read with no list at hand)
+ * falls back to the table and the wording rules below, as every service
+ * always did.
+ *
+ * One of the business's own templates is suggested whatever state it is in:
+ * whether it can still be started (archived, deleted) is for whoever has the
+ * business's templates at hand to say (`pickerSections`, `StartReportButtons`,
+ * `jobFormDue` on the server).
  */
-function templateForService(
+function formForService(
   service: string,
   jobTypes?: JobTypeList,
-): TemplateId | null {
+): SuggestedForm | null {
   const entry = jobTypes ? findJobType(jobTypes, service) : undefined
   if (entry) {
     if (entry.report === 'none') return null
-    return CREATABLE_TEMPLATES.some((t) => t.id === entry.report)
-      ? entry.report
+    if (entry.report === 'custom') {
+      return entry.customTemplateId === undefined
+        ? null
+        : { templateId: 'custom', customTemplateId: entry.customTemplateId }
+    }
+    const templateId = entry.report
+    return CREATABLE_TEMPLATES.some((t) => t.id === templateId)
+      ? { templateId }
       : null
   }
+  const templateId = standardFormFor(service)
+  return templateId ? { templateId } : null
+}
+
+/** The standard form a service's name points to, when the list has no say. */
+function standardFormFor(service: string): TemplateId | null {
   const direct = lookUp(TEMPLATE_BY_JOB_TYPE, service)
   // Never suggest a form that can no longer be started — a retired template
   // would send the technician into a picker that refuses them.
@@ -80,10 +118,7 @@ function templateForService(
 }
 
 /** A form a job produces, and which of the job's services it is for. */
-export type ReportSuggestion = {
-  templateId: TemplateId
-  services: Array<string>
-}
+export type ReportSuggestion = SuggestedForm & { services: Array<string> }
 
 /**
  * Every form a job's services produce, each once, in the order the services
@@ -95,21 +130,29 @@ export function suggestReports(
 ): Array<ReportSuggestion> {
   const suggestions: Array<ReportSuggestion> = []
   for (const service of splitJobTypes(jobType)) {
-    const templateId = templateForService(service, jobTypes)
-    if (!templateId) continue
-    const known = suggestions.find((s) => s.templateId === templateId)
+    const form = formForService(service, jobTypes)
+    if (!form) continue
+    const known = suggestions.find((s) => formKey(s) === formKey(form))
     if (known) known.services.push(service)
-    else suggestions.push({ templateId, services: [service] })
+    else suggestions.push({ ...form, services: [service] })
   }
   return suggestions
 }
 
-/** The forms alone, in the same order. Empty when no service has a form. */
+/**
+ * The standard forms alone, in the same order: what a service's name
+ * produces where a business's own templates are not in play (a new
+ * service's guessed form in Settings, the tests). Whether a job is held up
+ * for a report reads every form, the business's own included
+ * (`jobFormDue` in convex/lib/jobForms.ts).
+ */
 export function suggestTemplates(
   jobType: string | undefined,
   jobTypes?: JobTypeList,
 ): Array<TemplateId> {
-  return suggestReports(jobType, jobTypes).map((s) => s.templateId)
+  return suggestReports(jobType, jobTypes).flatMap((s) =>
+    s.templateId === 'custom' ? [] : [s.templateId],
+  )
 }
 
 /** The first of them: the form a job of one service produces. */

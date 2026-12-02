@@ -152,6 +152,10 @@ import type {
 } from '#/components/reports/FinishedReport'
 import { ReportsLibrary } from '#/components/reports/ReportsLibrary'
 import { NewReportSheet } from '#/components/reports/NewReport'
+import {
+  InlineReportsSection,
+  StartReportButtons,
+} from '#/components/reports/InlineReports'
 import { JobListFilterButton } from '#/components/schedule/JobListFilterButton'
 import type { JobListFilterChange } from '#/components/schedule/JobListFilterButton'
 import type {
@@ -3811,6 +3815,49 @@ function ReportPickerJob() {
   )
 }
 
+/**
+ * A job's report section when one of its services is on the business's own
+ * template (Settings → Job types): Bait Stations starts the bait-station
+ * check in one tap, beside the Pest Service Report its other service needs.
+ */
+function ReportStartCustom() {
+  state.reportPicker = true
+  const visit = reportPickerVisit()
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <Header title="Schedule" />
+        <div className="px-4">
+          <InlineReportsSection
+            businessSlug="demo"
+            timezone={TZ}
+            label="Reports"
+            reports={[]}
+            empty="No reports for this visit yet."
+            action={
+              <StartReportButtons
+                businessId={bizId}
+                businessSlug="demo"
+                timezone={TZ}
+                visit={{
+                  propertyId: 'p_j1' as never,
+                  jobId: visit._id as never,
+                  jobType: 'General Pest Control, Bait Stations',
+                  clientName: 'Harriet Cole',
+                  suburb: 'Crawley',
+                  scheduledAt: visit.scheduledAt,
+                  jobNumber: visit.jobNumber,
+                }}
+                reportCount={0}
+              />
+            }
+          />
+        </div>
+      </AccessProvider>
+    </Phone>
+  )
+}
+
 /** Opened with nobody chosen yet: the templates wait, and say why. */
 function ReportPickerChoose() {
   state.reportPicker = false
@@ -5164,6 +5211,7 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'reports-mine': ReportsMine,
   'report-picker': ReportPicker,
   'report-picker-job': ReportPickerJob,
+  'report-start-custom': ReportStartCustom,
   'report-picker-choose': ReportPickerChoose,
   'jobs-filtered': JobsFiltered,
   'reports-deleted': reportsList('trash'),
