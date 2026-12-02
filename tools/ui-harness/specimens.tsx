@@ -151,6 +151,7 @@ import type {
   FinishedView,
 } from '#/components/reports/FinishedReport'
 import { ReportsLibrary } from '#/components/reports/ReportsLibrary'
+import { NewReportSheet } from '#/components/reports/NewReport'
 import { JobListFilterButton } from '#/components/schedule/JobListFilterButton'
 import type { JobListFilterChange } from '#/components/schedule/JobListFilterButton'
 import type {
@@ -251,6 +252,7 @@ import {
   addDays,
   finishedReport,
   perthTodayKey,
+  reportPickerVisit,
   resolveFixture,
   scheduleWeek,
   state,
@@ -3732,6 +3734,7 @@ function ReportsPageMock({
           onQuery={setQuery}
           onFilters={setFilters}
           onOpenTrash={() => setSegment('trash')}
+          onNewReport={() => {}}
         />
       </AccessProvider>
     </Phone>
@@ -3754,6 +3757,79 @@ function ReportsFiltered() {
 
 /** The owner in My jobs: the line that says whose these are, with the way
  * back to everyone's. */
+/**
+ * New report over Reports, at Harriet Cole's: a Rodents visit today, so the
+ * Pest Service Report is suggested for it, and the bait-station check
+ * finished there last visit; then the business's own templates, then the
+ * standard forms.
+ */
+function ReportPicker() {
+  state.reportPicker = true
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <Header kicker="12 reports" title="Reports" />
+        <NewReportSheet
+          open
+          onClose={() => {}}
+          businessId={bizId}
+          businessSlug="demo"
+          timezone={TZ}
+          initialPropertyId="p_j1"
+        />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+/** The same picker from a job's sheet: the client and visit fixed. */
+function ReportPickerJob() {
+  state.reportPicker = true
+  const visit = reportPickerVisit()
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <Header title="Schedule" />
+        <NewReportSheet
+          open
+          onClose={() => {}}
+          businessId={bizId}
+          businessSlug="demo"
+          timezone={TZ}
+          fixed={{
+            propertyId: 'p_j1' as never,
+            jobId: visit._id as never,
+            jobType: visit.jobType,
+            clientName: 'Harriet Cole',
+            suburb: 'Crawley',
+            scheduledAt: visit.scheduledAt,
+            jobNumber: visit.jobNumber,
+          }}
+        />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+/** Opened with nobody chosen yet: the templates wait, and say why. */
+function ReportPickerChoose() {
+  state.reportPicker = false
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <Header kicker="12 reports" title="Reports" />
+        <NewReportSheet
+          open
+          onClose={() => {}}
+          businessId={bizId}
+          businessSlug="demo"
+          timezone={TZ}
+        />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
 function ReportsMine() {
   state.technician = false
   state.view = 'mine'
@@ -5086,6 +5162,9 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   reports: reportsList('all'),
   'reports-filtered': ReportsFiltered,
   'reports-mine': ReportsMine,
+  'report-picker': ReportPicker,
+  'report-picker-job': ReportPickerJob,
+  'report-picker-choose': ReportPickerChoose,
   'jobs-filtered': JobsFiltered,
   'reports-deleted': reportsList('trash'),
   'reports-deleted-tech': reportsList('trash', true),

@@ -1077,6 +1077,10 @@ const PLAN = {
   },
   // The owner in My jobs: whose these are, and Switch to Overview.
   'reports-mine': { before: async (p) => p.waitForTimeout(600) },
+  // New report's picker: over Reports, from a job, and with nobody chosen.
+  'report-picker': { before: async (p) => p.waitForTimeout(900) },
+  'report-picker-job': { before: async (p) => p.waitForTimeout(900) },
+  'report-picker-choose': { before: async (p) => p.waitForTimeout(900) },
   'jobs-filtered-open': {
     spec: 'jobs-filtered',
     before: async (p) => {

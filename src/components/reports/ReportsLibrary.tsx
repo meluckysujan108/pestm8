@@ -6,8 +6,8 @@ import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
 import { ChevronRight, Clock, Lock, RotateCcw, Trash2 } from 'lucide-react'
 import { api } from '../../../convex/_generated/api'
 import {
-  EMPTY_ACTION_CLASS,
   EmptyState,
+  EmptyStateButton,
   LoadFailed,
   NoMatches,
 } from '#/components/primitives/EmptyState'
@@ -102,6 +102,7 @@ export function ReportsLibrary({
   onQuery,
   onFilters,
   onOpenTrash,
+  onNewReport,
 }: {
   businessId: Id<'businesses'>
   businessSlug: string
@@ -117,6 +118,8 @@ export function ReportsLibrary({
   onQuery: (term: string) => void
   onFilters: (next: ReportFilters) => void
   onOpenTrash: () => void
+  /** Opens New report over the list (`NewReportSheet`). */
+  onNewReport: () => void
 }) {
   // The list is server-rendered; a tab tapped before hydration would do
   // nothing, so the tabs wait until they work.
@@ -258,13 +261,9 @@ export function ReportsLibrary({
               // Only the true empty — every report — has nothing to do but
               // start one.
               segment === 'all' && (
-                <Link
-                  to="/$businessSlug/reports/new"
-                  params={{ businessSlug }}
-                  className={EMPTY_ACTION_CLASS}
-                >
+                <EmptyStateButton onClick={onNewReport} disabled={!hydrated}>
                   Start a report
-                </Link>
+                </EmptyStateButton>
               )
             }
           />
