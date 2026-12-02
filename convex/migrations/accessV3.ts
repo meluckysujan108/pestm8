@@ -2,10 +2,14 @@ import { v } from 'convex/values'
 import { internal } from '../_generated/api'
 import { internalMutation } from '../_generated/server'
 import { authComponent } from '../auth'
-import { grantsFromMembership } from '../lib/membershipFacts'
 
 /**
  * One-off: make the access model the stored truth rather than a derivation.
+ *
+ * DONE, and now only the `displayName` half: `grants` has been required since
+ * the old view settings were retired (schema.ts; migrations/viewSettingsV1
+ * in #184 wrote the last ones), so there is no row left for the grants half
+ * to fill, and nothing to fill it from. What follows is how it read then.
  *
  * Every membership row predates `grants`, so `grantsFromMembership` reads the
  * legacy `canViewAllJobs` column and fills in the rest — deliberately, so that
@@ -66,16 +70,8 @@ export const backfillMemberships = internalMutation({
 
     let written = 0
     for (const member of page.page) {
-      const patch: {
-        grants?: ReturnType<typeof grantsFromMembership>
-        displayName?: string
-      } = {}
+      const patch: { displayName?: string } = {}
 
-      // Only where absent. A row the owner has already set through the UI is
-      // somebody's decision, and this is not entitled to revisit it.
-      if (member.grants === undefined) {
-        patch.grants = grantsFromMembership(member)
-      }
       if (member.displayName === undefined) {
         const user = await authComponent.getAnyUserById(ctx, member.userId)
         // Only when there is a real name to freeze. Writing an empty string

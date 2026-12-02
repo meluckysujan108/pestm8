@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { api, internal } from './_generated/api'
-import { createActor, createBusiness, testApp } from '../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../test/harness'
 import { getTemplate } from '../src/lib/reportTemplates'
 import { CLAIM_WINDOW_MS } from './lib/products'
 import { RENDER_VERSION } from './reports'
@@ -247,7 +252,7 @@ describe('what may become a logo', () => {
         userId: sub.userId,
         businessId: s.businessId,
         role: 'subcontractor',
-        canViewAllJobs: false,
+        grants: handGrants('subcontractor'),
         colour: '#34C759',
         status: 'active',
         createdAt: Date.now(),

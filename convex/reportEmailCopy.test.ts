@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { api, internal } from './_generated/api'
-import { createActor, createBusiness, testApp } from '../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../test/harness'
 import { getTemplate } from '../src/lib/reportTemplates'
 import { deliveryAddressing } from './lib/reportEmail'
 import { RENDER_VERSION } from './reports'
@@ -121,7 +126,7 @@ async function technician(s: Setup) {
       userId: person.userId,
       businessId: s.businessId,
       role: 'subcontractor',
-      canViewAllJobs: false,
+      grants: handGrants('subcontractor'),
       colour: '#34C759',
       status: 'active',
       createdAt: Date.now(),

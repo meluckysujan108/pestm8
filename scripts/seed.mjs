@@ -5,7 +5,7 @@
  *
  * PestM8 only has two roles (`owner`, `subcontractor` — see `convex/schema.ts`'s
  * `role` union): there is no "manager" role to seed. The closest real-world
- * equivalent this data models is a senior technician with `canViewAllJobs`
+ * equivalent this data models is a senior technician with Other people's jobs
  * set, which is exactly what Kevin gets below.
  *
  * Not part of the build — run it by hand:
@@ -204,10 +204,15 @@ await owner.mutation(api.memberships.setLicence, {
 // Kevin is the senior tech — sees the whole schedule, the closest thing to a
 // "manager" this app's two-role model has. Priya stays scoped to her own day,
 // the more common subcontractor case.
-await owner.mutation(api.memberships.setCanViewAllJobs, {
+// View only, set as the Team row sets it: what he holds, with Other people's
+// jobs on.
+const kevinGrants = (
+  await owner.query(api.team.roster, { businessId })
+).find((m) => m._id === kevinMembership._id).grants
+await owner.mutation(api.memberships.setGrants, {
   businessId,
   membershipId: kevinMembership._id,
-  canViewAllJobs: true,
+  grants: { ...kevinGrants, otherSchedules: true },
 })
 await owner.mutation(api.memberships.setLicence, {
   businessId,

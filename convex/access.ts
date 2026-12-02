@@ -106,9 +106,14 @@ export const me = query({
        */
       lastRemovedAt: (await ctx.db.get(env.actor.real._id))?.removedAt ?? null,
 
-      /** The old read-only "view as", retired (schema.ts): always null now.
-       * Kept for phones on a build that still reads it, which treat anything
-       * else as looking through someone's eyes. */
+      /**
+       * Always null: the old read-only "view as" is gone, column and all.
+       * Kept for phones on a build from before #184 (24 Nov 2026), which
+       * read anything but null as looking through someone else's eyes and
+       * would then stop keeping the schedule offline, hide their own unsent
+       * bookings and lose Everyone's notes (`lensOf`, `NotesRail`). Nothing
+       * is behind it, so it costs nothing to keep.
+       */
       viewingAs: null,
     }
   },

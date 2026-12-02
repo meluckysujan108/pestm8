@@ -132,7 +132,7 @@ Before editing Convex code, read `convex/_generated/ai/guidelines.md`. CLAUDE.md
   - `grants {switchInto, clientDirectory, prices, otherSchedules}`.
   - `parentMembershipId` links a subcontractor to their contractor's team.
   - `joinSeenAt` supports join notices.
-  - Retired fields, written only to clear them and being dropped: `canViewAllJobs`, `canViewOtherAccounts`, `viewingAsMembershipId` (`convex/migrations/viewSettingsV1.ts` has the sequence).
+  - `grants` is required on every row. The old view fields (`canViewAllJobs`, `canViewOtherAccounts`, `viewingAsMembershipId`) were dropped in November 2026 (docs/deploy-access-v3.md).
 - **Invites:** `invitations` (team links, stored as token hashes) and `businessInvites` (start-a-business links, issued from the CLI).
 - **Clients:** `clients` → `clientContacts` and `properties` (sites, site contact, address check).
 - **Jobs:** `jobs` (status `recurring|pending|booked|completed|invoiced|cancelled`, price in cents, job number, work order) and `recurrences` (`intervalCount`/`intervalUnit`).
@@ -267,8 +267,8 @@ The repo is about 5 weeks old, from 2026-08-19 to 2026-09-26. 50 PRs are merged.
 
 **Contract steps still owed:**
 
-- Access v3's contract step is under way for the three old view fields: they are no longer read (bar `canViewAllJobs` as the fallback for a row with no `grants`) and are cleared by `migrations/viewSettingsV1`; dropping them from the schema, with `setCanViewAllJobs`, `setCanViewOtherAccounts` and `setViewingAs`, is the next release. `lib/access.ts` and `grants.clientDirectory` remain.
-- The "can see all clients" toggle stays inert until then.
+- Access v3's contract step is done for the three old view fields: they are dropped, with their setters, and `grants` is required. `lib/access.ts` and `grants.clientDirectory` remain.
+- The "can see all clients" toggle stays inert until `grants.clientDirectory`'s own contract step.
 - `recurringIntervalV1`'s contract step (dropping the legacy `frequency`) has no PR.
 
 **Deploy state not recorded:**

@@ -968,7 +968,6 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
       membershipId: 'm_owner',
       role: 'owner',
       colour: '#0A84FF',
-      canViewAllJobs: true,
       businessId: BIZ,
       name: 'Swan River Pest Co',
       slug: 'demo',
@@ -978,7 +977,6 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
       membershipId: 'm_hills',
       role: 'subcontractor',
       colour: '#FF9F0A',
-      canViewAllJobs: false,
       businessId: 'biz_hills',
       name: 'Hills Pest & Termite',
       slug: 'hills',
@@ -1008,7 +1006,6 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
     membership: {
       _id: 'm_owner',
       role: 'owner',
-      canViewAllJobs: true,
       colour: '#0A84FF',
     },
   }),

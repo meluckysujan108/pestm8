@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { describe, expect, test } from 'vitest'
 import { api } from './_generated/api'
-import { createActor, createBusiness, testApp } from '../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../test/harness'
 import type { Doc, Id } from './_generated/dataModel'
 
 /**
@@ -32,7 +37,7 @@ async function subcontractor(s: Setup) {
       userId: kev.userId,
       businessId: s.businessId,
       role: 'subcontractor',
-      canViewAllJobs: false,
+      grants: handGrants('subcontractor'),
       colour: '#34C759',
       status: 'active',
       createdAt: Date.now(),

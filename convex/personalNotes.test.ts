@@ -4,6 +4,7 @@ import { api } from './_generated/api'
 import {
   createActor,
   createBusiness,
+  handGrants,
   inOverview,
   testApp,
 } from '../test/harness'
@@ -42,17 +43,17 @@ async function setup() {
       userId: jo.userId,
       businessId,
       role: 'contractor',
-      canViewAllJobs: false,
+      grants: handGrants('contractor'),
       colour: '#0ea5e9',
       status: 'active',
       createdAt: now,
     })
-    const member = (userId: string, canViewAllJobs: boolean, team?: boolean) =>
+    const member = (userId: string, otherSchedules: boolean, team?: boolean) =>
       ctx.db.insert('memberships', {
         userId,
         businessId,
         role: 'subcontractor',
-        canViewAllJobs,
+        grants: handGrants('subcontractor', otherSchedules),
         colour: '#0ea5e9',
         status: 'active',
         createdAt: now,
@@ -536,14 +537,10 @@ describe('decided on who is really asking', () => {
     expect(await folder(s, s.terence, 'everyone')).toEqual([])
     expect(await folder(s, s.terence, 'trash')).not.toContain(binned)
 
-    // Back as himself, it is all there again; a leftover selection in the
-    // retired "view as" column (schema.ts) changes nothing.
+    // Back as himself, it is all there again.
     await s.terence.as.mutation(api.accountSwitches.stop, {
       businessId: s.businessId,
     })
-    await s.t.run((ctx) =>
-      ctx.db.patch(s.ownerMembershipId, { viewingAsMembershipId: s.kevinId }),
-    )
     expect(await folder(s, s.terence, 'trash')).toContain(binned)
   })
 

@@ -686,7 +686,6 @@ async function setRoleContractor(
     role: 'contractor',
     parentMembershipId: undefined,
     grants: roleGrants,
-    canViewAllJobs: undefined,
   })
   await recordAudit(ctx, forSelf(owner), {
     businessId: row.businessId,
@@ -724,7 +723,6 @@ async function assignTo(
   await ctx.db.patch(target, {
     parentMembershipId: parent._id,
     grants: nextGrants,
-    canViewAllJobs: undefined,
   })
   await recordAudit(ctx, forSelf(by), {
     businessId: row.businessId,
@@ -757,7 +755,6 @@ async function setGrants(
   const clamped = clampGrants(env.actor, facts, { ...facts.grants, ...change })
   await ctx.db.patch(target, {
     grants: clamped,
-    canViewAllJobs: undefined,
   })
   await recordAudit(ctx, forSelf(by), {
     businessId: row.businessId,
@@ -790,9 +787,6 @@ async function remove(
     status: 'removed',
     removedAt: now,
     removedByMembershipId: owner,
-    canViewAllJobs: undefined,
-    canViewOtherAccounts: undefined,
-    viewingAsMembershipId: undefined,
     parentMembershipId: undefined,
     grants: NO_GRANTS,
   })

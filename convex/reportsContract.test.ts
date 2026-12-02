@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test'
+import { handGrants } from '../test/harness'
 import { describe, expect, test } from 'vitest'
 import schema from './schema'
 import { internal } from './_generated/api'
@@ -26,7 +27,7 @@ async function seed(ctx: MutationCtx) {
     userId: 'user_1',
     businessId,
     role: 'owner',
-    canViewAllJobs: true,
+    grants: handGrants('owner'),
     colour: '#C8102E',
     status: 'active',
     createdAt: now,

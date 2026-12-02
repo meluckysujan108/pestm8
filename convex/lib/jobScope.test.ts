@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { describe, expect, test } from 'vitest'
 import { jobsInScope, visibleJob, wireScope } from './jobScope'
-import { createActor, createBusiness, testApp } from '../../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../../test/harness'
 import type { Id } from '../_generated/dataModel'
 import type { RowScope } from './capabilities'
 
@@ -24,7 +29,7 @@ async function fixture() {
         userId,
         businessId,
         role: 'subcontractor',
-        canViewAllJobs: false,
+        grants: handGrants('subcontractor'),
         colour: '#0ea5e9',
         status: 'active',
         createdAt: 0,

@@ -15,7 +15,7 @@ import {
   addSession,
   createActor,
   createBusiness,
-  inOverview,
+  handGrants,
   testApp,
   daysAroundNow,
 } from '../../test/harness'
@@ -82,8 +82,6 @@ async function addMember(
   extra: {
     parentMembershipId?: Id<'memberships'>
     grants?: Grants
-    canViewAllJobs?: boolean
-    canViewOtherAccounts?: boolean
   } = {},
 ) {
   return t.run(async (ctx) =>
@@ -91,10 +89,8 @@ async function addMember(
       userId: actor.userId,
       businessId,
       role,
-      canViewAllJobs: extra.canViewAllJobs ?? false,
-      canViewOtherAccounts: extra.canViewOtherAccounts,
       parentMembershipId: extra.parentMembershipId,
-      grants: extra.grants,
+      grants: extra.grants ?? handGrants(role),
       colour: '#0ea5e9',
       status: 'active',
       createdAt: Date.now(),
@@ -187,105 +183,6 @@ describe('who is calling', () => {
       return a.actor.real === b.actor.real
     })
     expect(shared).toBe(true)
-  })
-})
-
-describe('the retired read-only view-as', () => {
-  /**
-   * Retired (schema.ts): nothing can start one, and a selection still stored
-   * on a row (left from before, or written straight into the database) must
-   * not take effect, for the owner or for a holder of the old grant. It was
-   * only ever leave to look, and it never becomes `acting` either.
-   */
-  test('a stored selection is ignored, even with the old grant', async () => {
-    const f = await scenario()
-    await f.t.run(async (ctx) => {
-      await ctx.db.patch(f.ownerMembershipId, {
-        viewingAsMembershipId: f.kevinId,
-      })
-      await ctx.db.patch(f.priyaId, {
-        canViewOtherAccounts: true,
-        viewingAsMembershipId: f.kevinId,
-      })
-      // Kevin with business-wide sight (and Jo, whose ceiling his is), so
-      // looking through him would widen what Priya sees.
-      await ctx.db.patch(f.joId, { grants: ALL_ON })
-      await ctx.db.patch(f.kevinId, { grants: ALL_ON })
-    })
-    await inOverview(f.t, f.terence, f.businessId)
-
-    const owner = await read(f, f.terence)
-    expect(owner.readScope._id).toBe(f.ownerMembershipId)
-    expect(owner.actor.acting._id).toBe(f.ownerMembershipId)
-    expect(owner.scope).toEqual({ kind: 'business' })
-
-    const priya = await read(f, f.priya)
-    expect(priya.readScope._id).toBe(f.priyaId)
-    expect(priya.scope).toEqual({ kind: 'own', membershipId: f.priyaId })
-
-    const w = await write(f, f.priya)
-    expect(w.actor.acting._id).toBe(f.priyaId)
-    expect(w.readScope._id).toBe(f.priyaId)
-    expect(w.scope).toEqual({ kind: 'own', membershipId: f.priyaId })
-  })
-
-  /** A phone on an older build reads anything but null as looking through
-   * someone, so the field stays, always null. */
-  test('access.me never reports one', async () => {
-    const f = await scenario()
-    await f.t.run((ctx) =>
-      ctx.db.patch(f.ownerMembershipId, { viewingAsMembershipId: f.kevinId }),
-    )
-    await inOverview(f.t, f.terence, f.businessId)
-    const me = await f.terence.as.query(api.access.me, {
-      businessId: f.businessId,
-    })
-    expect(me.viewingAs).toBeNull()
-  })
-
-  test('setViewingAs clears your own selection and refuses to start one', async () => {
-    const f = await scenario()
-    await f.t.run((ctx) =>
-      ctx.db.patch(f.priyaId, {
-        canViewOtherAccounts: true,
-        viewingAsMembershipId: f.kevinId,
-      }),
-    )
-    await expect(
-      f.priya.as.mutation(api.memberships.setViewingAs, {
-        businessId: f.businessId,
-        targetMembershipId: f.kevinId,
-      }),
-    ).rejects.toThrow('NO_ACCESS')
-    await f.priya.as.mutation(api.memberships.setViewingAs, {
-      businessId: f.businessId,
-    })
-    const row = await f.t.run((ctx) => ctx.db.get(f.priyaId))
-    expect(row?.viewingAsMembershipId).toBeUndefined()
-  })
-
-  /** For a phone on an older build, which still shows the switch: it comes
-   * back off, whatever was asked, and whoever was refused still is. */
-  test('the old switch only ever clears the grant', async () => {
-    const f = await scenario()
-    await f.t.run((ctx) =>
-      ctx.db.patch(f.priyaId, { canViewOtherAccounts: true }),
-    )
-    await f.terence.as.mutation(api.memberships.setCanViewOtherAccounts, {
-      businessId: f.businessId,
-      membershipId: f.priyaId,
-      canViewOtherAccounts: true,
-    })
-    const row = await f.t.run((ctx) => ctx.db.get(f.priyaId))
-    expect(row?.canViewOtherAccounts).toBeUndefined()
-
-    await expect(
-      f.priya.as.mutation(api.memberships.setCanViewOtherAccounts, {
-        businessId: f.businessId,
-        membershipId: f.kevinId,
-        canViewOtherAccounts: false,
-      }),
-    ).rejects.toThrow('NO_ACCESS')
   })
 })
 
@@ -418,18 +315,6 @@ describe('switching into an account', () => {
     )
     expect(env.actor.acting._id).toBe(other.ownerMembershipId)
     expect(env.actor.degraded).toBeNull()
-  })
-
-  /** A selection left in the retired view-as column changes nothing. */
-  test('reads as its account, whatever a stale view-as selection says', async () => {
-    const f = await scenario()
-    await f.t.run((ctx) =>
-      ctx.db.patch(f.ownerMembershipId, { viewingAsMembershipId: f.priyaId }),
-    )
-    await openSwitch(f, f.terence, f.ownerMembershipId, f.kevinId)
-
-    const env = await read(f, f.terence)
-    expect(env.readScope._id).toBe(f.kevinId)
   })
 
   /** A switch must not launder a toggle: intersecting is what stops someone
@@ -574,23 +459,17 @@ describe('a contractor is a ceiling on their own team', () => {
 })
 
 describe('when a switch stops being valid', () => {
-  /**
-   * The banner would have said "your switch ended, you are back in your own
-   * account" while the server served a third person's rows — the one left over
-   * in the legacy column from some earlier session.
-   */
-  test('a write returns you to yourself, not to a stale view-as selection', async () => {
+  /** The banner says "your switch ended, you are back in your own account",
+   * and the server must agree: yourself, not the account that expired. */
+  test('an expired switch reads as yourself, and refuses a write', async () => {
     const f = await scenario()
-    await f.t.run((ctx) =>
-      ctx.db.patch(f.ownerMembershipId, { viewingAsMembershipId: f.priyaId }),
-    )
     await openSwitch(f, f.terence, f.ownerMembershipId, f.kevinId, {
       expiresAt: Date.now() - 1,
     })
 
     const env = await read(f, f.terence)
     expect(env.actor.degraded).toBe('SWITCH_EXPIRED')
-    // Back to Terence — NOT to Priya, whom the legacy column still names.
+    // Back to Terence, not Kevin.
     expect(env.readScope._id).toBe(f.ownerMembershipId)
 
     await expect(write(f, f.terence)).rejects.toThrow('SWITCH_EXPIRED')
@@ -729,7 +608,7 @@ describe('which roles may be handed out', () => {
     })
 
     const row = await f.t.run((ctx) => ctx.db.get(f.kevinId))
-    expect(row?.grants?.switchInto).toBeNull()
+    expect(row?.grants.switchInto).toBeNull()
     expect(row?.parentMembershipId).toBeUndefined()
   })
 
@@ -1588,18 +1467,18 @@ describe('removing someone ends their switches', () => {
       await f.t.run((ctx) => ctx.db.query('accountSwitches').collect()),
     ).toEqual([])
     expect(
-      (await f.t.run((ctx) => ctx.db.get(f.kevinId)))?.grants?.switchInto,
+      (await f.t.run((ctx) => ctx.db.get(f.kevinId)))?.grants.switchInto,
     ).toBeNull()
   })
 })
 
 describe('someone who cannot see prices', () => {
   /**
-   * Every membership in production is legacy-shaped, and
-   * `grantsFromMembership` resolves those to `prices: true` — deliberately, so
-   * nobody loses access on deploy. Which means a test that forgets to write an
-   * explicit grants object asserts redaction against someone who can see
-   * prices, and passes because nothing was hidden from anyone.
+   * A membership a test inserts by hand gets `handGrants`, which has
+   * `prices: true`, as the old fallback for a row with no grants did. Which
+   * means a test that forgets to write an explicit grants object asserts
+   * redaction against someone who can see prices, and passes because nothing
+   * was hidden from anyone.
    */
   async function priced() {
     const f = await scenario()
@@ -1778,28 +1657,6 @@ describe('setting someone’s toggles', () => {
       }),
     ).rejects.toThrow('NO_ACCESS')
   })
-
-  /**
-   * The first write is what makes `grantsFromMembership` stop falling back to
-   * the legacy column, so anything missing from it silently becomes false.
-   * The legacy column itself is retired (schema.ts), and goes with the write.
-   */
-  test('materialising grants clears the retired column', async () => {
-    const f = await scenario()
-    await f.terence.as.mutation(api.memberships.setGrants, {
-      businessId: f.businessId,
-      membershipId: f.priyaId,
-      grants: {
-        switchInto: null,
-        clientDirectory: true,
-        prices: true,
-        otherSchedules: false,
-      },
-    })
-    const row = await f.t.run((ctx) => ctx.db.get(f.priyaId))
-    expect(row?.grants?.otherSchedules).toBe(false)
-    expect(row?.canViewAllJobs).toBeUndefined()
-  })
 })
 
 describe('a contractor and their team', () => {
@@ -1936,7 +1793,7 @@ describe('a contractor and their team', () => {
       parentMembershipId: null,
     })
     const row = await f.t.run((ctx) => ctx.db.get(f.kevinId))
-    expect(row?.grants?.switchInto).toBeNull()
+    expect(row?.grants.switchInto).toBeNull()
     expect(row?.parentMembershipId).toBeUndefined()
   })
 
@@ -1962,9 +1819,9 @@ describe('a contractor and their team', () => {
       membershipId: f.priyaId,
       parentMembershipId: null,
     })
-    expect(
-      (await f.t.run((ctx) => ctx.db.get(f.priyaId)))?.grants?.prices,
-    ).toBe(true)
+    expect((await f.t.run((ctx) => ctx.db.get(f.priyaId)))?.grants.prices).toBe(
+      true,
+    )
   })
 
   test('only a subcontractor belongs to a team', async () => {
@@ -2133,52 +1990,6 @@ describe('making the model the stored truth', () => {
     f.t.mutation(internal.migrations.accessV3.backfillMemberships, {
       cursor: null,
     })
-
-  /**
-   * It writes exactly what the fallback already computed, so nobody's access
-   * changes — the answer stops being derived and starts being a row. That is
-   * what lets the legacy column be dropped later: `grantsFromMembership` is
-   * its last reader.
-   */
-  test('a legacy row keeps the access it already had', async () => {
-    const f = await scenario()
-    await f.t.run((ctx) =>
-      ctx.db.patch(f.priyaId, { canViewAllJobs: true, grants: undefined }),
-    )
-    const before = (await read(f, f.priya)).caps
-
-    await run(f)
-
-    const row = await f.t.run((ctx) => ctx.db.get(f.priyaId))
-    expect(row?.grants?.otherSchedules).toBe(true)
-    expect((await read(f, f.priya)).caps).toEqual(before)
-  })
-
-  /**
-   * The property that makes it safe to re-run, and safe to run late. A row
-   * somebody has since changed through Settings → Team is a decision, and this
-   * is not entitled to revisit it.
-   */
-  test('never overwrites a decision made since', async () => {
-    const f = await scenario()
-    await f.terence.as.mutation(api.memberships.setGrants, {
-      businessId: f.businessId,
-      membershipId: f.priyaId,
-      grants: {
-        switchInto: null,
-        clientDirectory: false,
-        prices: false,
-        otherSchedules: false,
-      },
-    })
-
-    await run(f)
-    await run(f)
-
-    const row = await f.t.run((ctx) => ctx.db.get(f.priyaId))
-    expect(row?.grants?.prices).toBe(false)
-    expect(row?.grants?.clientDirectory).toBe(false)
-  })
 
   /** Frozen so that leaving and renaming the login cannot rewrite a name on a
    * report already signed. */
@@ -2930,5 +2741,17 @@ describe('reports written inside someone else’s account', () => {
       expect(row.actorMembershipId).toBe(f.ownerMembershipId)
       expect(row.onBehalfOfMembershipId).toBe(f.kevinId)
     }
+  })
+})
+
+describe('phones on a build from before #184', () => {
+  /** They read anything but null as looking through someone, and would stop
+   * keeping the schedule offline (`lensOf`): the field stays, always null. */
+  test('access.me still answers viewingAs: null', async () => {
+    const f = await scenario()
+    const me = await f.priya.as.query(api.access.me, {
+      businessId: f.businessId,
+    })
+    expect(me.viewingAs).toBeNull()
   })
 })

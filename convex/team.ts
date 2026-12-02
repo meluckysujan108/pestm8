@@ -313,10 +313,6 @@ async function offboard(
     status: 'removed',
     removedAt: now,
     removedByMembershipId: actor._id,
-    // The retired columns (schema.ts) go with them.
-    canViewAllJobs: undefined,
-    canViewOtherAccounts: undefined,
-    viewingAsMembershipId: undefined,
     // And their place on a team. Left behind, it came back with them: a rejoin
     // landed them under their old contractor whoever re-invited them.
     parentMembershipId: undefined,
@@ -537,16 +533,11 @@ export const roster = query({
             colour: m.colour,
             licenceNumber: m.licenceNumber,
             /**
-             * What is in effect right now, which for a row that has never been
-             * written is derived from the legacy column rather than stored.
-             * The toggle sends this object back with one field changed, so
-             * that first write cannot silently zero the others.
+             * What is in effect right now. The toggle sends this object back
+             * with one field changed (`memberships.setGrants`).
              */
             grants: facts.grants,
             parentMembershipId: m.parentMembershipId ?? null,
-            /** The old read-only "view as", retired (schema.ts): nobody has
-             * it. Only for a phone still on a build that shows its switch. */
-            canViewOtherAccounts: false,
             /** Whether this caller may change any of it — an owner may manage
              * anyone but themselves; a contractor, only their own team. */
             canManage: canManageMember(env.actor, facts),
@@ -664,8 +655,6 @@ export const assignTo = mutation({
     await ctx.db.patch(membershipId, {
       parentMembershipId: parent?._id ?? undefined,
       grants: nextGrants,
-      // The retired column goes as the row is touched (schema.ts).
-      canViewAllJobs: undefined,
     })
 
     await recordAudit(ctx, forSelf(env.actor.real._id), {

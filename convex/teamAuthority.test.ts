@@ -370,20 +370,6 @@ describe('access toggles', () => {
           grants,
         }),
       ).rejects.toThrow(/NO_ACCESS/)
-      await expect(
-        s.jo.as.mutation(api.memberships.setCanViewOtherAccounts, {
-          businessId: s.businessId,
-          membershipId,
-          canViewOtherAccounts: true,
-        }),
-      ).rejects.toThrow(/NO_ACCESS/)
-      await expect(
-        s.jo.as.mutation(api.memberships.setCanViewAllJobs, {
-          businessId: s.businessId,
-          membershipId,
-          canViewAllJobs: true,
-        }),
-      ).rejects.toThrow(/NO_ACCESS/)
     }
 
     await expect(

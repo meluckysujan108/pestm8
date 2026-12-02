@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { describe, expect, test } from 'vitest'
 import { forSelf, recordAudit } from './audit'
-import { createActor, createBusiness, testApp } from '../../test/harness'
+import {
+  createActor,
+  createBusiness,
+  handGrants,
+  testApp,
+} from '../../test/harness'
 
 /**
  * The audit trail, and the one rule that keeps it honest: every row is written
@@ -81,7 +86,7 @@ describe('what a row says about who did it', () => {
         userId: 'u_kevin',
         businessId: f.businessId,
         role: 'subcontractor',
-        canViewAllJobs: false,
+        grants: handGrants('subcontractor'),
         colour: '#0ea5e9',
         status: 'active',
         createdAt: 0,
