@@ -1,3 +1,5 @@
+import type { Id } from '../_generated/dataModel'
+
 /**
  * A job can be for several services at once — a general pest treatment with a
  * termite inspection and a rodent baiting is one visit, one price, one person
@@ -63,21 +65,32 @@ export function joinJobTypes(types: ReadonlyArray<string>): string {
 // checked against: which spelling is the business's own, which report each
 // service produces, and — after a rename — which old name means which new one.
 
-/** The form a service produces, or none. The built-in forms a report is started on. */
+/**
+ * The form a service produces, or none: one of the standard forms, or one of
+ * the business's own templates (`'custom'`, with `customTemplateId`).
+ *
+ * `'custom'` came later (Reports R3, Dec 2026). A phone on an older build
+ * reads it as no suggestion, and its Settings page as "No report": both
+ * look for it among the standard forms and do not find it.
+ */
 export type JobTypeReport =
-  'serviceReport' | 'timberPestInspection' | 'termiteManagementCert' | 'none'
+  | 'serviceReport'
+  | 'timberPestInspection'
+  | 'termiteManagementCert'
+  | 'custom'
+  | 'none'
 
-export const JOB_TYPE_REPORTS: ReadonlyArray<JobTypeReport> = [
-  'serviceReport',
-  'timberPestInspection',
-  'termiteManagementCert',
-  'none',
-]
+/** The standard forms and No report, as Settings offers them. A business's
+ * own templates are offered beside them from its own list. */
+export const JOB_TYPE_REPORTS: ReadonlyArray<Exclude<JobTypeReport, 'custom'>> =
+  ['serviceReport', 'timberPestInspection', 'termiteManagementCert', 'none']
 
 /** One service on the list, as everything that reads the list sees it. */
 export type JobTypeEntry = {
   name: string
   report: JobTypeReport
+  /** The business's own template it produces, when `report` is 'custom'. */
+  customTemplateId?: Id<'customReportTemplates'>
   /** On the list and offered by New Job; false once deleted. */
   offered: boolean
   /** The names it had before a rename or a merge, newest last. */

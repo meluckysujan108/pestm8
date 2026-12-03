@@ -18,7 +18,7 @@ import {
   resolvePropertyId,
   withClient,
 } from './properties'
-import { suggestTemplates } from '../src/lib/reportTemplates/suggest'
+import { jobFormDue } from './lib/jobForms'
 import { canonicalLabelFor, loadJobTypes } from './lib/jobTypeList'
 import { bookedJobStatus, settableJobStatus } from './schema'
 import type { Doc, Id } from './_generated/dataModel'
@@ -2287,9 +2287,11 @@ export async function assertReportIssued(ctx: MutationCtx, job: Doc<'jobs'>) {
   // done alongside a quote visit still leaves a record behind. One finalised
   // report answers it, as it always has — not one per form.
   // Each service's form as the business's own list says (Settings → Job
-  // types), so a service it added is held up like the built-in ones are.
+  // types), so a service it added is held up like the built-in ones are,
+  // and one on the business's own template too — while that template can
+  // still be started: an archived one holds nothing up.
   const jobTypes = await loadJobTypes(ctx, job.businessId)
-  if (suggestTemplates(job.jobType, jobTypes).length === 0) return
+  if (!(await jobFormDue(ctx, job.businessId, job.jobType, jobTypes))) return
 
   const reports = await ctx.db
     .query('reports')

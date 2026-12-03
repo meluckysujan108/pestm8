@@ -17,7 +17,7 @@ import {
 } from './lib/payments'
 import { intervalOf } from './lib/recurrence'
 import { loadJobTypes } from './lib/jobTypeList'
-import { suggestTemplates } from '../src/lib/reportTemplates/suggest'
+import { jobFormDue } from './lib/jobForms'
 import {
   OLD_AFTER_DAYS,
   bucketIndex,
@@ -752,14 +752,22 @@ export const paperwork = query({
         ? await alsoGoingInWindow(ctx, businessId, now.from, now.to)
         : new Map()
     const jobTypes = await loadJobTypes(ctx, businessId)
-    const due = now.jobs
-      .filter(
-        (job) =>
-          DONE_STATUSES.has(job.status) &&
-          isForService(job, service) &&
-          isForPerson(job, staff, people) &&
-          suggestTemplates(job.jobType, jobTypes).length > 0,
-      )
+    const done = now.jobs.filter(
+      (job) =>
+        DONE_STATUSES.has(job.status) &&
+        isForService(job, service) &&
+        isForPerson(job, staff, people),
+    )
+    // Each of the business's own templates is read once, however many jobs
+    // name it.
+    const startable = new Map<Id<'customReportTemplates'>, Promise<boolean>>()
+    const should = await Promise.all(
+      done.map((job) =>
+        jobFormDue(ctx, businessId, job.jobType, jobTypes, startable),
+      ),
+    )
+    const due = done
+      .filter((_, i) => should[i])
       .sort((a, b) => b.scheduledAt - a.scheduledAt)
     const checked = due.slice(0, PAPERWORK_CHECKED)
 

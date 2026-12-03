@@ -763,6 +763,33 @@ const PLAN = {
       await p.waitForTimeout(500)
     },
   },
+  // A service on the business's own template: the Report choice lists
+  // them first, then the standard forms.
+  'jobtypes-custom': {
+    spec: 'jobtypes',
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: /^Bait Stations/ }).click()
+      await p.waitForTimeout(700)
+      await p
+        .getByRole('radiogroup', { name: 'Report' })
+        .scrollIntoViewIfNeeded()
+      await p.waitForTimeout(200)
+    },
+  },
+  // Archived since: the row says so, and the sheet keeps it with a caption.
+  'jobtypes-archived': {
+    spec: 'jobtypes',
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: /^Possum Exclusion/ }).click()
+      await p.waitForTimeout(700)
+      await p
+        .getByRole('radiogroup', { name: 'Report' })
+        .scrollIntoViewIfNeeded()
+      await p.waitForTimeout(200)
+    },
+  },
   'jobtypes-typed': {
     spec: 'jobtypes',
     before: async (p) => {
@@ -1080,6 +1107,7 @@ const PLAN = {
   // New report's picker: over Reports, from a job, and with nobody chosen.
   'report-picker': { before: async (p) => p.waitForTimeout(900) },
   'report-picker-job': { before: async (p) => p.waitForTimeout(900) },
+  'report-start-custom': { before: async (p) => p.waitForTimeout(900) },
   'report-picker-choose': { before: async (p) => p.waitForTimeout(900) },
   'jobs-filtered-open': {
     spec: 'jobs-filtered',

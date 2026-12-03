@@ -10,6 +10,7 @@ import {
   sectionsOf,
 } from '../src/lib/reportTemplates'
 import { hasCapability, requireActor, requireCapability } from './lib/actor'
+import { jobTypeRows } from './lib/jobTypeList'
 
 /** The 4 built-in ids — never `'custom'`, which only ever names a *resolved*
  * template, not a source one to clone from. */
@@ -446,6 +447,17 @@ export const remove = mutation({
     if (inUse) throw new ConvexError('TEMPLATE_IN_USE')
 
     await ctx.db.delete(templateId)
+    // A service that produced it goes back to No report (Settings → Job
+    // types), rather than naming a template that is gone. Archived, it is
+    // kept: back from the archive, the service suggests it again.
+    for (const row of await jobTypeRows(ctx, businessId)) {
+      if (row.customTemplateId === templateId) {
+        await ctx.db.patch(row._id, {
+          report: 'none',
+          customTemplateId: undefined,
+        })
+      }
+    }
   },
 })
 

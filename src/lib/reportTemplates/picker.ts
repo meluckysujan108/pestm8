@@ -1,4 +1,5 @@
 import { matchesAllWords } from '../searchMatch'
+import { builtinKey, customKey, formKey } from './suggest'
 import type { ReportSuggestion } from './suggest'
 import type { TemplateId } from './types'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -39,9 +40,7 @@ export type PickerSections = {
   standard: Array<PickerRow>
 }
 
-export const builtinKey = (templateId: string) => `builtin:${templateId}`
-export const customKey = (customTemplateId: string) =>
-  `custom:${customTemplateId}`
+export { builtinKey, customKey }
 
 /** Past this many templates in all, the picker offers a search. */
 export const PICKER_SEARCH_AFTER = 6
@@ -131,7 +130,9 @@ export function pickerSections({
   )
   const suggested: Array<PickerRow> = []
   for (const suggestion of forServices) {
-    const template = offered.get(builtinKey(suggestion.templateId))
+    // One of the business's own that is archived or gone is not offered,
+    // so not suggested either.
+    const template = offered.get(formKey(suggestion))
     if (!template) continue
     suggested.push({
       ...template,

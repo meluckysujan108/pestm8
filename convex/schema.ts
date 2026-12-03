@@ -1479,13 +1479,24 @@ export default defineSchema({
     name: v.string(),
     /** `jobTypeKey(name)`: how two names are found to be the same service. */
     key: v.string(),
-    /** The form a job of this type suggests, and the report policy asks for. */
+    /**
+     * The form a job of this type suggests, and the report policy asks for:
+     * a standard form, one of the business's own templates ('custom', with
+     * `customTemplateId`), or none.
+     */
     report: v.union(
       v.literal('serviceReport'),
       v.literal('timberPestInspection'),
       v.literal('termiteManagementCert'),
+      v.literal('custom'),
       v.literal('none'),
     ),
+    /**
+     * The business's own template, when `report` is 'custom'; never set
+     * otherwise. Archived, it suggests nothing until it is back; deleted
+     * (`customTemplates.remove`), the service goes back to No report.
+     */
+    customTemplateId: v.optional(v.id('customReportTemplates')),
     /**
      * Names it had before a rename or a merge, newest last, at most
      * MAX_FORMER_NAMES. A label still carrying one — a phone on last week's

@@ -137,6 +137,29 @@ describe('Suggested', () => {
     expect(names(sections.yours)).toContain('Swan River Service Report')
   })
 
+  test('lifts the business’s own template a service produces', () => {
+    const sections = pickerSections({
+      standard,
+      yours,
+      forServices: [
+        {
+          templateId: 'custom',
+          customTemplateId: id('t_rodent'),
+          services: ['Rodents'],
+        },
+      ],
+      lastHere: null,
+    })
+    expect(sections.suggested).toMatchObject([
+      {
+        kind: 'custom',
+        name: 'rodent Bait Station Check',
+        reasons: ['For Rodents'],
+      },
+    ])
+    expect(names(sections.yours)).toEqual(['Swan River Service Report'])
+  })
+
   test('never suggests a form that isn’t offered', () => {
     const sections = pickerSections({
       standard,
@@ -150,6 +173,21 @@ describe('Suggested', () => {
       lastHere: { key: customKey('t_possum'), reason: 'Last used here' },
     })
     expect(sections.suggested).toEqual([])
+    // Archived, a service's own template is not suggested either.
+    expect(
+      pickerSections({
+        standard,
+        yours,
+        forServices: [
+          {
+            templateId: 'custom',
+            customTemplateId: id('t_possum'),
+            services: ['Possums'],
+          },
+        ],
+        lastHere: null,
+      }).suggested,
+    ).toEqual([])
   })
 })
 
