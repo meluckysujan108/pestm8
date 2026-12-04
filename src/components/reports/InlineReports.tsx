@@ -1,10 +1,11 @@
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useMutation } from '@tanstack/react-query'
-import { useConvexMutation } from '@convex-dev/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
 import { Plus } from 'lucide-react'
 import { api } from '../../../convex/_generated/api'
 import { CREATABLE_TEMPLATES } from '#/lib/reportTemplates'
-import { suggestTemplates } from '#/lib/reportTemplates/suggest'
+import { formKey, suggestReports } from '#/lib/reportTemplates/suggest'
 import { useJobTypes } from '#/lib/useJobTypes'
 import { useHydrated } from '#/lib/useHydrated'
 import type { ReactNode } from 'react'
@@ -18,6 +19,8 @@ import { Bone, RowPending } from '#/components/shell/Pending'
 import { LoadFailed } from '#/components/primitives/EmptyState'
 import { ReportLine } from './ReportRows'
 import type { InlineReport } from './ReportRows'
+import { NewReportSheet } from './NewReport'
+import type { FixedVisit } from './NewReport'
 
 export type { InlineReport } from './ReportRows'
 
@@ -95,40 +98,70 @@ export function InlineReportsSection({
   )
 }
 
+/** A form a job's report section starts in one tap. */
+type StartForm = {
+  key: string
+  /** "Start {label}": the form's short name, or its whole name where two
+   * forms on the job share one. */
+  label: string
+  name: string
+  legalBasis: string
+} & (
+  | { template: TemplateId }
+  | { template: 'custom'; customTemplateId: Id<'customReportTemplates'> }
+)
+
 /**
  * Starting the report this job produces, in one tap.
  *
  * A termite inspection produces a Timber Pest Inspection; a general pest job
- * a Service Report. Offering that directly skips the picker entirely, and the
- * picker stays one tap away for the times the guess is wrong. A job for both
- * offers both, in the order its services are listed.
+ * a Service Report; a service the business set to one of its own templates
+ * (Settings → Job types), that template. Offering that directly skips the
+ * picker entirely, and "Choose another template" opens it over the job for
+ * the times the guess is wrong: the business's own templates first, the
+ * job's client and visit already filled in. A job for several services
+ * offers each form, in the order its services are listed. Once the visit
+ * has a report, the one button is "Add another report".
  */
 export function StartReportButtons({
   businessId,
   businessSlug,
-  propertyId,
-  jobId,
-  jobType,
+  timezone,
+  visit,
+  reportCount,
 }: {
   businessId: Id<'businesses'>
   businessSlug: string
-  propertyId: Id<'properties'>
-  jobId: Id<'jobs'>
-  jobType: string
+  timezone: string
+  visit: FixedVisit
+  /** This visit's reports, or undefined while they are being read. */
+  reportCount: number | undefined
 }) {
   const navigate = useNavigate()
   const hydrated = useHydrated()
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
   const convexCreate = useConvexMutation(api.reports.create)
   const create = useMutation({
-    mutationFn: (args: {
-      businessId: Id<'businesses'>
-      propertyId: Id<'properties'>
-      jobId: Id<'jobs'>
-      template: TemplateId
-      legalBasis: string
-      data: unknown
-      // This build shows a suggestion as one and asks for it to be confirmed.
-    }) => convexCreate({ ...args, suggestions: true }),
+    mutationFn: (form: StartForm) =>
+      convexCreate({
+        businessId,
+        propertyId: visit.propertyId,
+        jobId: visit.jobId,
+        ...(form.template === 'custom'
+          ? {
+              template: 'custom' as const,
+              customTemplateId: form.customTemplateId,
+            }
+          : { template: form.template }),
+        legalBasis: form.legalBasis,
+        // Seeded on the server from the job and the client record; an empty
+        // object is the caller saying it has nothing to add.
+        data: {},
+        // This build shows a suggestion as one and asks for it to be
+        // confirmed.
+        suggestions: true,
+      }),
     onSuccess: (reportId: Id<'reports'>) =>
       navigate({
         to: '/$businessSlug/reports/$reportId',
@@ -137,81 +170,138 @@ export function StartReportButtons({
   })
 
   const jobTypes = useJobTypes(businessId)
-  const suggested = suggestTemplates(jobType, jobTypes.entries).flatMap(
-    (id) => CREATABLE_TEMPLATES.find((template) => template.id === id) ?? [],
+  const forms = jobTypes.loaded
+    ? suggestReports(visit.jobType, jobTypes.entries)
+    : []
+  // The business's own templates only for a job one of whose services
+  // produces one: most jobs never need the list.
+  const needsYours = forms.some((form) => form.templateId === 'custom')
+  const yours = useQuery(
+    convexQuery(api.customTemplates.list, needsYours ? { businessId } : 'skip'),
+  )
+  const offered = forms.flatMap((form): Array<StartForm> => {
+    if (form.templateId !== 'custom') {
+      const template = CREATABLE_TEMPLATES.find((t) => t.id === form.templateId)
+      return template
+        ? [
+            {
+              key: formKey(form),
+              label: template.shortName,
+              name: template.name,
+              legalBasis: template.legalBasis,
+              template: form.templateId,
+            },
+          ]
+        : []
+    }
+    // Archived, or gone, it cannot be started: the picker still offers
+    // everything that can.
+    const template = yours.data?.find((t) => t._id === form.customTemplateId)
+    if (!template || template.archivedAt !== undefined) return []
+    return [
+      {
+        key: formKey(form),
+        label: template.shortName.trim() || template.name,
+        name: template.name,
+        legalBasis: template.legalBasis,
+        template: 'custom',
+        customTemplateId: template._id,
+      },
+    ]
+  })
+  // A copy of a standard form keeps its short name, so a job for both would
+  // offer "Start Service" twice for two different forms: there, each says
+  // its whole name.
+  const suggested = offered.map((form) =>
+    offered.some((other) => other !== form && other.label === form.label)
+      ? { ...form, label: form.name }
+      : form,
+  )
+
+  const picker = (
+    <NewReportSheet
+      open={pickerOpen}
+      onClose={() => setPickerOpen(false)}
+      returnFocusRef={opener}
+      businessId={businessId}
+      businessSlug={businessSlug}
+      timezone={timezone}
+      fixed={visit}
+    />
+  )
+  // A + where it adds a report; "Choose another template" only opens the
+  // picker, beside the buttons that do.
+  const openPicker = (words: string, plus: boolean) => (
+    <button
+      ref={opener}
+      type="button"
+      // Not while a report it already started is opening.
+      disabled={!hydrated || create.isPending || create.isSuccess}
+      onClick={() => setPickerOpen(true)}
+      className={`${SECONDARY_BUTTON_COMPACT} flex w-full items-center justify-center gap-2`}
+    >
+      {plus && <Plus size={16} strokeWidth={2.2} />}
+      {words}
+    </button>
   )
 
   // Which form a service produces is the business's to say (Settings → Job
   // types), so nothing is offered on the built-in list's guess: a button
   // that turned into another under the thumb could start the wrong form.
-  // The layout warms the list, so this is rarely seen.
-  if (!jobTypes.loaded) return <Bone className="h-11 w-full rounded-xl" />
+  // Nor before the visit's reports are in, which decide whether the one
+  // button is "Add another report", nor before the business's own templates
+  // are, when a service names one. The layout warms the list, and the job
+  // sheet the reports, so this is rarely seen. A list that could not be
+  // read suggests nothing, and the picker offers every form.
+  const waiting =
+    (!jobTypes.loaded && !jobTypes.failed) ||
+    (needsYours && yours.data === undefined && !yours.isError) ||
+    reportCount === undefined
+  // Held as it was while a report is being started, here or in the picker:
+  // the new report reaches this visit's list before the report opens, and
+  // the buttons turning into "Add another report" under a thumb would offer
+  // a second one.
+  const [heldAdding, setHeldAdding] = useState<boolean | null>(null)
+  const busy = pickerOpen || create.isPending || create.isSuccess
+  const adding =
+    heldAdding ??
+    ((reportCount ?? 0) > 0 || !jobTypes.loaded || suggested.length === 0)
+  if (busy && heldAdding === null && !waiting) setHeldAdding(adding)
+  if (!busy && heldAdding !== null) setHeldAdding(null)
 
-  if (suggested.length === 0) {
-    return (
-      <Link
-        to="/$businessSlug/reports/new"
-        params={{ businessSlug }}
-        search={{ propertyId, jobId }}
-        className={`${SECONDARY_BUTTON_COMPACT} flex w-full items-center justify-center gap-2`}
-      >
-        <Plus size={16} strokeWidth={2.2} />
-        New report
-      </Link>
-    )
-  }
-
-  const start = (template: (typeof suggested)[number], width: string) => (
-    <button
-      key={template.id}
-      type="button"
-      disabled={create.isPending || !hydrated}
-      onClick={() =>
-        create.mutate({
-          businessId,
-          propertyId,
-          jobId,
-          template: template.id as TemplateId,
-          legalBasis: template.legalBasis,
-          // Seeded on the server from the job and the client record; an
-          // empty object is the caller saying it has nothing to add.
-          data: {},
-        })
-      }
-      className={`${NEUTRAL_BUTTON_COMPACT} flex items-center justify-center gap-2 ${width}`}
-    >
-      <Plus size={16} strokeWidth={2.2} />
-      {create.isPending && create.variables.template === template.id
-        ? 'Starting…'
-        : `Start ${template.shortName}`}
-    </button>
-  )
-  const other = (className: string) => (
-    <Link
-      to="/$businessSlug/reports/new"
-      params={{ businessSlug }}
-      search={{ propertyId, jobId }}
-      className={`${SECONDARY_BUTTON_COMPACT} flex items-center justify-center ${className}`}
-    >
-      Other…
-    </Link>
-  )
-
-  // One form, as it has always been: the form and Other… side by side.
-  if (suggested.length === 1) {
-    return (
-      <div className="flex gap-2">
-        {start(suggested[0], 'flex-1')}
-        {other('px-3')}
-      </div>
-    )
-  }
-
-  // One for each form the job's services produce, then Other… under them.
+  // One wrapper whatever it shows, with the picker in the same place: a
+  // sheet moved to another parent would be drawn afresh, open, its tap
+  // forgotten.
   return (
     <div className="flex flex-col gap-2">
-      {suggested.map((template) => start(template, 'w-full'))}
-      {other('w-full')}
+      {waiting ? (
+        <Bone className="h-11 w-full rounded-xl" />
+      ) : adding ? (
+        openPicker(reportCount > 0 ? 'Add another report' : 'New report', true)
+      ) : (
+        <>
+          {suggested.map((form) => (
+            <button
+              key={form.key}
+              type="button"
+              disabled={create.isPending || create.isSuccess || !hydrated}
+              onClick={() => create.mutate(form)}
+              className={`${NEUTRAL_BUTTON_COMPACT} flex w-full min-w-0 items-center justify-center gap-2`}
+            >
+              <Plus size={16} strokeWidth={2.2} className="shrink-0" />
+              {/* A business's own short name can run long. */}
+              <span className="truncate">
+                {(create.isPending || create.isSuccess) &&
+                create.variables.key === form.key
+                  ? 'Starting…'
+                  : `Start ${form.label}`}
+              </span>
+            </button>
+          ))}
+          {openPicker('Choose another template', false)}
+        </>
+      )}
+      {picker}
     </div>
   )
 }

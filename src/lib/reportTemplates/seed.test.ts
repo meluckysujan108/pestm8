@@ -9,6 +9,7 @@ import {
   treatmentsForJobType,
 } from './suggest'
 import { weatherAnswerFrom } from './weatherAnswer'
+import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
  * The promise under test: a report started from a job asks for nothing the
@@ -285,6 +286,39 @@ describe('which form a job suggests', () => {
     expect(treatmentsForJobType('constructor, Ants')).toEqual([
       'Ant Full Block Spray',
     ])
+  })
+
+  test('a service on one of the business’s own templates suggests it', () => {
+    const bait = 'bait-form' as Id<'customReportTemplates'>
+    const list = [
+      {
+        name: 'Rodents',
+        report: 'custom' as const,
+        customTemplateId: bait,
+        formerNames: [],
+      },
+      {
+        name: 'Bait Stations',
+        report: 'custom' as const,
+        customTemplateId: bait,
+        formerNames: [],
+      },
+      { name: 'Ants', report: 'serviceReport' as const, formerNames: [] },
+      // Never saved like this, but read like this: no template, no form.
+      { name: 'Wasps', report: 'custom' as const, formerNames: [] },
+    ]
+    expect(suggestReports('Ants, Rodents, Bait Stations, Wasps', list)).toEqual(
+      [
+        { templateId: 'serviceReport', services: ['Ants'] },
+        {
+          templateId: 'custom',
+          customTemplateId: bait,
+          services: ['Rodents', 'Bait Stations'],
+        },
+      ],
+    )
+    // The standard forms alone leave it out.
+    expect(suggestTemplates('Rodents, Ants', list)).toEqual(['serviceReport'])
   })
 
   test('a service is found whatever its case', () => {

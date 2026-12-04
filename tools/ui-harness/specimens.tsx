@@ -158,10 +158,17 @@ import type {
   FinishedView,
 } from '#/components/reports/FinishedReport'
 import { ReportsLibrary } from '#/components/reports/ReportsLibrary'
+import { NewReportSheet } from '#/components/reports/NewReport'
+import {
+  InlineReportsSection,
+  StartReportButtons,
+} from '#/components/reports/InlineReports'
 import { JobListFilterButton } from '#/components/schedule/JobListFilterButton'
 import type { JobListFilterChange } from '#/components/schedule/JobListFilterButton'
-import type { ReportNarrowing } from '#/lib/routeQueries'
-import type { Segment } from '#/components/reports/ReportsLibrary'
+import type {
+  ReportFilters,
+  Segment,
+} from '#/components/reports/ReportsLibrary'
 import { getTemplate } from '#/lib/reportTemplates'
 import { resolveReportTemplate } from '#/lib/reportTemplates/resolve'
 import { SHEET_BODY, Sheet, SheetShell } from '#/components/primitives/Sheet'
@@ -256,6 +263,7 @@ import {
   addDays,
   finishedReport,
   perthTodayKey,
+  reportPickerVisit,
   resolveFixture,
   scheduleWeek,
   state,
@@ -3712,33 +3720,213 @@ function ClientsList() {
   )
 }
 
-/** The Reports list, as the owner sees it: a bin on every report. */
+/** What `reports.counts` answers for the harness's three reports and two
+ * deleted ones. */
+const REPORT_COUNTS = {
+  all: 3,
+  draft: 1,
+  finalised: 1,
+  sent: 1,
+  trash: 2,
+  capped: false,
+  scope: 'business' as 'business' | 'team' | 'own',
+}
+
 /**
- * The Reports library with its Form and Technician filters live: a form
- * chosen, so the icon is blue with its count.
+ * The Reports page as the route draws it, minus the router: the count over
+ * the title, the library, and Recently deleted as a page of its own.
  */
-function ReportsFiltered() {
-  state.technician = false
-  const [narrow, setNarrow] = useState<ReportNarrowing>({
-    form: 'serviceReport',
-  })
+function ReportsPageMock({
+  initialSegment = 'all',
+  initialFilters = { sort: 'updated' },
+  counts = REPORT_COUNTS,
+}: {
+  initialSegment?: Segment
+  initialFilters?: ReportFilters
+  counts?: typeof REPORT_COUNTS
+}) {
+  const [segment, setSegment] = useState<Segment>(initialSegment)
+  const [filters, setFilters] = useState<ReportFilters>(initialFilters)
+  const [query, setQuery] = useState('')
+  const inTrash = segment === 'trash'
   return (
     <Phone>
       <AccessProvider businessId={bizId}>
-        <Header title="Reports" />
+        {inTrash ? (
+          <FinishedHeaderMock
+            title="Recently deleted"
+            back={
+              <button
+                type="button"
+                onClick={() => setSegment('all')}
+                className="relative tap-target -ml-1.5 mb-0.5 inline-flex min-h-7 items-center gap-0.5 text-body font-medium text-blue"
+              >
+                ‹ Reports
+              </button>
+            }
+          />
+        ) : (
+          <Header
+            kicker={`${counts.all} ${counts.all === 1 ? 'report' : 'reports'}`}
+            title="Reports"
+          />
+        )}
         <ReportsLibrary
           businessId={bizId}
           businessSlug="demo"
-          segment="all"
-          query=""
-          narrow={narrow}
-          onSegment={() => {}}
-          onQuery={() => {}}
-          onNarrow={setNarrow}
+          timezone="Australia/Perth"
+          today={perthTodayKey()}
+          segment={segment}
+          query={query}
+          filters={filters}
+          counts={counts}
+          onSegment={setSegment}
+          onQuery={setQuery}
+          onFilters={setFilters}
+          onOpenTrash={() => setSegment('trash')}
+          onNewReport={() => {}}
         />
       </AccessProvider>
     </Phone>
   )
+}
+
+/**
+ * The Reports library with its filters live: a form chosen and the newest
+ * first, so the icon is blue with its count and the line says the order.
+ */
+function ReportsFiltered() {
+  state.technician = false
+  state.view = 'everyone'
+  return (
+    <ReportsPageMock
+      initialFilters={{ form: 'serviceReport', sort: 'newest' }}
+    />
+  )
+}
+
+/** The owner in My jobs: the line that says whose these are, with the way
+ * back to everyone's. */
+/**
+ * New report over Reports, at Harriet Cole's: a Rodents visit today, so the
+ * Pest Service Report is suggested for it, and the bait-station check
+ * finished there last visit; then the business's own templates, then the
+ * standard forms.
+ */
+function ReportPicker() {
+  state.reportPicker = true
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <Header kicker="12 reports" title="Reports" />
+        <NewReportSheet
+          open
+          onClose={() => {}}
+          businessId={bizId}
+          businessSlug="demo"
+          timezone={TZ}
+          initialPropertyId="p_j1"
+        />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+/** The same picker from a job's sheet: the client and visit fixed. */
+function ReportPickerJob() {
+  state.reportPicker = true
+  const visit = reportPickerVisit()
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <Header title="Schedule" />
+        <NewReportSheet
+          open
+          onClose={() => {}}
+          businessId={bizId}
+          businessSlug="demo"
+          timezone={TZ}
+          fixed={{
+            propertyId: 'p_j1' as never,
+            jobId: visit._id as never,
+            jobType: visit.jobType,
+            clientName: 'Harriet Cole',
+            suburb: 'Crawley',
+            scheduledAt: visit.scheduledAt,
+            jobNumber: visit.jobNumber,
+          }}
+        />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+/**
+ * A job's report section when one of its services is on the business's own
+ * template (Settings → Job types): Bait Stations starts the bait-station
+ * check in one tap, beside the Pest Service Report its other service needs.
+ */
+function ReportStartCustom() {
+  state.reportPicker = true
+  const visit = reportPickerVisit()
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <Header title="Schedule" />
+        <div className="px-4">
+          <InlineReportsSection
+            businessSlug="demo"
+            timezone={TZ}
+            label="Reports"
+            reports={[]}
+            empty="No reports for this visit yet."
+            action={
+              <StartReportButtons
+                businessId={bizId}
+                businessSlug="demo"
+                timezone={TZ}
+                visit={{
+                  propertyId: 'p_j1' as never,
+                  jobId: visit._id as never,
+                  jobType: 'General Pest Control, Bait Stations',
+                  clientName: 'Harriet Cole',
+                  suburb: 'Crawley',
+                  scheduledAt: visit.scheduledAt,
+                  jobNumber: visit.jobNumber,
+                }}
+                reportCount={0}
+              />
+            }
+          />
+        </div>
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+/** Opened with nobody chosen yet: the templates wait, and say why. */
+function ReportPickerChoose() {
+  state.reportPicker = false
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <Header kicker="12 reports" title="Reports" />
+        <NewReportSheet
+          open
+          onClose={() => {}}
+          businessId={bizId}
+          businessSlug="demo"
+          timezone={TZ}
+        />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+function ReportsMine() {
+  state.technician = false
+  state.view = 'mine'
+  return <ReportsPageMock counts={{ ...REPORT_COUNTS, scope: 'own' }} />
 }
 
 /**
@@ -3791,20 +3979,12 @@ function JobsFiltered() {
 function reportsList(segment: Segment, technician = false) {
   return function ReportsList() {
     state.technician = technician
+    state.view = technician ? null : 'everyone'
     return (
-      <Phone>
-        <AccessProvider businessId={bizId}>
-          <Header title="Reports" />
-          <ReportsLibrary
-            businessId={bizId}
-            businessSlug="demo"
-            segment={segment}
-            query=""
-            onSegment={() => {}}
-            onQuery={() => {}}
-          />
-        </AccessProvider>
-      </Phone>
+      <ReportsPageMock
+        initialSegment={segment}
+        counts={technician ? { ...REPORT_COUNTS, scope: 'own' } : REPORT_COUNTS}
+      />
     )
   }
 }
@@ -5074,6 +5254,11 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'form-settings': FormSettings,
   reports: reportsList('all'),
   'reports-filtered': ReportsFiltered,
+  'reports-mine': ReportsMine,
+  'report-picker': ReportPicker,
+  'report-picker-job': ReportPickerJob,
+  'report-start-custom': ReportStartCustom,
+  'report-picker-choose': ReportPickerChoose,
   'jobs-filtered': JobsFiltered,
   'reports-deleted': reportsList('trash'),
   'reports-deleted-tech': reportsList('trash', true),

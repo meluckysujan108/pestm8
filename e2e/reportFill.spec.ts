@@ -550,9 +550,7 @@ test.describe('starting a report from the job it belongs to', () => {
       `/${slug}/reports/new?propertyId=${propertyId}&jobId=${jobId}`,
     )
 
-    await expect(
-      page.getByText('Suggested for Termite Treatment'),
-    ).toBeVisible()
+    await expect(page.getByText(/^For Termite Treatment/)).toBeVisible()
     // Suggested, not chosen for them: every form is still on the list.
     for (const name of ['Pest Service Report', 'Timber Pest Inspection']) {
       await expect(page.getByText(name, { exact: true })).toBeVisible()

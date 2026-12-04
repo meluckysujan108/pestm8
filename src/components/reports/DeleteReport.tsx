@@ -11,12 +11,14 @@ import type { Id } from '../../../convex/_generated/dataModel'
 import type { DeletableReport } from './deleteWords'
 
 /**
- * Moving a report to Deleted: its trigger, the confirm, and the mutation.
+ * Moving a report to Recently deleted: its trigger, the confirm, and the
+ * mutation.
  *
- * The Reports list's rows draw a bin on each report; a finalised report's own
- * page offers "Delete report" in its header's "⋯". Both ask the same question in the
- * same words (`deleteWords`), so a report is never deleted from one place on
- * terms the other would not state.
+ * Inside the report, never on the list, where a bin was a slip of the thumb
+ * away while scrolling: a draft's overview ends with "Delete draft", and a
+ * finalised report's own page offers "Delete report" in its header's "⋯".
+ * Both ask the same question in the same words (`deleteWords`), so a report
+ * is never deleted from one place on terms the other would not state.
  *
  * `leavesPage`: the report being deleted is the page on screen. Its live
  * query turns null as the delete lands, a moment before `onDeleted` moves on,

@@ -4,7 +4,11 @@
  * Job types (names and counts from prod, read-only, 30 Sept 2026).
  */
 type Report =
-  'serviceReport' | 'timberPestInspection' | 'termiteManagementCert' | 'none'
+  | 'serviceReport'
+  | 'timberPestInspection'
+  | 'termiteManagementCert'
+  | 'custom'
+  | 'none'
 
 const type = (
   name: string,
@@ -12,16 +16,29 @@ const type = (
   jobs: number,
   series = 0,
   offered = true,
-) => ({ name, report, offered, formerNames: [] as Array<string>, jobs, series })
+  customTemplateId?: string,
+) => ({
+  name,
+  report,
+  ...(customTemplateId !== undefined && { customTemplateId }),
+  offered,
+  formerNames: [] as Array<string>,
+  jobs,
+  series,
+})
 
 export const JOB_TYPES_MANAGE = {
   isDefault: true,
   complete: true,
   types: [
     type('Ants', 'serviceReport', 3),
+    // Two on the business's own templates (fixtures.ts, customTemplates:list):
+    // one it uses, and one archived since, which suggests nothing.
+    type('Bait Stations', 'custom', 4, 0, true, 'ct_rodent'),
     type('Bed Bugs', 'none', 0, 0, false),
     type('Cockroaches', 'serviceReport', 21, 2),
     type('General Pest Control', 'serviceReport', 38, 4),
+    type('Possum Exclusion', 'custom', 0, 0, true, 'ct_possum'),
     type('Rodents', 'serviceReport', 0),
     type('Spiders', 'serviceReport', 1),
     type('Termite Inspection', 'timberPestInspection', 1),
@@ -44,10 +61,5 @@ export const JOB_TYPES_MANAGE = {
 }
 
 export const JOB_TYPES_LIST = JOB_TYPES_MANAGE.types.map(
-  ({ name, report, offered, formerNames }) => ({
-    name,
-    report,
-    offered,
-    formerNames,
-  }),
+  ({ jobs: _jobs, series: _series, ...entry }) => entry,
 )

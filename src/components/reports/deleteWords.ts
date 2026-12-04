@@ -1,8 +1,8 @@
 import type { ErrorCopy } from '#/components/forms/describeError'
 
 /**
- * What deleting a report says, in one place for the Reports list, its Deleted
- * tab and the report's own page.
+ * What deleting a report says, in one place for a draft's overview, Recently
+ * deleted and the report's own page.
  *
  * A draft is work in progress, and its words are as they always were. A
  * finalised report is a signed record, which only the owner may delete
@@ -60,12 +60,12 @@ function isDraft(report: DeletableReport): boolean {
 const OWNER_ONLY =
   'only the business owner can delete a finalised report. Ask them to.'
 
-/** Moving a report to Deleted. */
+/** Moving a report to Recently deleted. */
 export function deleteWords(report: DeletableReport): DeleteWords {
   if (isDraft(report)) {
     return {
       title: 'Delete this draft?',
-      body: `${reportName(report)}. It waits in Deleted for 30 days, with its photos, then it is gone.`,
+      body: `${reportName(report)}. It waits in Recently deleted for 30 days, with its photos, then it is gone.`,
       confirm: 'Delete draft',
       cancel: 'Keep draft',
       failed: {
@@ -87,7 +87,7 @@ export function deleteWords(report: DeletableReport): DeleteWords {
     body: [
       `${reportName(report)}.`,
       goesWith,
-      'It waits in Deleted for 30 days, then it’s gone. Anything already emailed stays in the inboxes it went to.',
+      'It waits in Recently deleted for 30 days, then it’s gone. Anything already emailed stays in the inboxes it went to.',
     ]
       .filter(Boolean)
       .join(' '),
@@ -102,7 +102,7 @@ export function deleteWords(report: DeletableReport): DeleteWords {
   }
 }
 
-/** Deleting for good, from Deleted. */
+/** Deleting for good, from Recently deleted. */
 export function purgeWords(report: DeletableReport): DeleteWords {
   if (isDraft(report)) {
     return {
@@ -145,7 +145,7 @@ export function purgeWords(report: DeletableReport): DeleteWords {
   }
 }
 
-/** Bringing one back from Deleted. */
+/** Bringing one back from Recently deleted. */
 export function restoreFailed(report: DeletableReport): ErrorCopy {
   if (isDraft(report)) {
     return {

@@ -35,6 +35,10 @@ export function entriesOf(
       : rows.map((row) => ({
           name: row.name,
           report: row.report,
+          ...(row.report === 'custom' &&
+            row.customTemplateId !== undefined && {
+              customTemplateId: row.customTemplateId,
+            }),
           offered: row.archivedAt === undefined,
           formerNames: row.formerNames,
         }))

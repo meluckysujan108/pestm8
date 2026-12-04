@@ -29,6 +29,7 @@ import {
 } from '#/lib/reportTemplates/progress'
 import { quickAnswersFor } from '#/lib/reportTemplates/quickAnswers'
 import type { LicenceFix } from './LicenceNotice'
+import type { ReactNode } from 'react'
 import type { QuickMode } from '#/lib/reportTemplates/quickAnswers'
 import { ReportOverview, SectionNav } from './ReportOverview'
 import { FinaliseSheet } from './FinaliseSheet'
@@ -105,6 +106,7 @@ export function ReportBuilder({
   licenceFix,
   onFinalised,
   isCorrection = false,
+  overviewFooter,
 }: {
   businessId: Id<'businesses'>
   reportId: Id<'reports'>
@@ -138,6 +140,8 @@ export function ReportBuilder({
   /** A correction of a finalised report (`supersedesReportId`), which changes
    * how to get unstuck when it cannot be finalised. */
   isCorrection?: boolean
+  /** Under the overview, after Finalise: the route's Delete draft. */
+  overviewFooter?: ReactNode
 }) {
   const hydrated = useHydrated()
 
@@ -974,6 +978,10 @@ export function ReportBuilder({
             heading={template.print?.termsHeading}
           />
         )}
+
+        {/* Last on the overview, after the terms: the one destructive act,
+            as far from Finalise as the page allows. */}
+        {!current && overviewFooter}
 
         {autosave.status === 'error' && (
           <FormAlert className="mt-4">

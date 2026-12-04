@@ -1479,13 +1479,24 @@ export default defineSchema({
     name: v.string(),
     /** `jobTypeKey(name)`: how two names are found to be the same service. */
     key: v.string(),
-    /** The form a job of this type suggests, and the report policy asks for. */
+    /**
+     * The form a job of this type suggests, and the report policy asks for:
+     * a standard form, one of the business's own templates ('custom', with
+     * `customTemplateId`), or none.
+     */
     report: v.union(
       v.literal('serviceReport'),
       v.literal('timberPestInspection'),
       v.literal('termiteManagementCert'),
+      v.literal('custom'),
       v.literal('none'),
     ),
+    /**
+     * The business's own template, when `report` is 'custom'; never set
+     * otherwise. Archived, it suggests nothing until it is back; deleted
+     * (`customTemplates.remove`), the service goes back to No report.
+     */
+    customTemplateId: v.optional(v.id('customReportTemplates')),
     /**
      * Names it had before a rename or a merge, newest last, at most
      * MAX_FORMER_NAMES. A label still carrying one — a phone on last week's
@@ -1785,6 +1796,23 @@ export default defineSchema({
     .index('by_business_status_template', ['businessId', 'status', 'template'])
     // The library's own order, paginated.
     .index('by_business_updated', ['businessId', 'updatedAt'])
+    // The library sorted by when each was started (Newest, Oldest), and
+    // the "Started" filter's range.
+    .index('by_businessId_and_createdAt', ['businessId', 'createdAt'])
+    // One person's reports, read straight off the index rather than paged
+    // out of everyone's: My jobs, a subcontractor, the Technician filter, and
+    // the counts over the title, which were the newest 200 of the business
+    // with everyone else's dropped.
+    .index('by_businessId_and_authorMembershipId_and_updatedAt', [
+      'businessId',
+      'authorMembershipId',
+      'updatedAt',
+    ])
+    .index('by_businessId_and_authorMembershipId_and_createdAt', [
+      'businessId',
+      'authorMembershipId',
+      'createdAt',
+    ])
     // The nightly purge's range scan; undefined sorts below every number.
     .index('by_deletedAt', ['deletedAt'])
     .index('by_binEntryId', ['binEntryId'])
@@ -1794,7 +1822,9 @@ export default defineSchema({
     .index('by_supersedesReportId', ['supersedesReportId'])
     .searchIndex('search', {
       searchField: 'searchText',
-      filterFields: ['businessId'],
+      // The author too: a search in My jobs looks among the person's own,
+      // so everyone else's matches can't crowd theirs out of the forty.
+      filterFields: ['businessId', 'authorMembershipId'],
     }),
 
   /**

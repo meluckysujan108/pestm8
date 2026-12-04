@@ -85,6 +85,7 @@ import type * as lib_inviteOnly from "../lib/inviteOnly.js";
 import type * as lib_inviteTokens from "../lib/inviteTokens.js";
 import type * as lib_jobAccess from "../lib/jobAccess.js";
 import type * as lib_jobActivity from "../lib/jobActivity.js";
+import type * as lib_jobForms from "../lib/jobForms.js";
 import type * as lib_jobNotes from "../lib/jobNotes.js";
 import type * as lib_jobPeople from "../lib/jobPeople.js";
 import type * as lib_jobScope from "../lib/jobScope.js";
@@ -257,6 +258,7 @@ declare const fullApi: ApiFromModules<{
   "lib/inviteTokens": typeof lib_inviteTokens;
   "lib/jobAccess": typeof lib_jobAccess;
   "lib/jobActivity": typeof lib_jobActivity;
+  "lib/jobForms": typeof lib_jobForms;
   "lib/jobNotes": typeof lib_jobNotes;
   "lib/jobPeople": typeof lib_jobPeople;
   "lib/jobScope": typeof lib_jobScope;

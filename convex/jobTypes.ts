@@ -45,8 +45,12 @@ const reportArg = v.union(
   v.literal('serviceReport'),
   v.literal('timberPestInspection'),
   v.literal('termiteManagementCert'),
+  v.literal('custom'),
   v.literal('none'),
 )
+
+/** With report 'custom': which of the business's own templates. */
+const customTemplateArg = v.optional(v.id('customReportTemplates'))
 
 /** Most repeating services it reads. */
 const MAX_SERIES_SCANNED = 500
@@ -159,6 +163,7 @@ export const create = mutation({
     businessId: v.id('businesses'),
     name: v.string(),
     report: reportArg,
+    customTemplateId: customTemplateArg,
     /**
      * A service typed into jobs that this one takes the place of: every label
      * carrying it is rewritten to `name`, and it is remembered as a former
@@ -166,11 +171,15 @@ export const create = mutation({
      */
     from: v.optional(v.string()),
   },
-  handler: async (ctx, { businessId, name: raw, report, from: rawFrom }) => {
+  handler: async (
+    ctx,
+    { businessId, name: raw, report, customTemplateId, from: rawFrom },
+  ) => {
     const owner = await requireOwner(ctx, businessId)
     const name = checkedName(raw)
     const key = jobTypeKey(name)
     const from = rawFrom === undefined ? undefined : checkedTypedIn(rawFrom)
+    const form = await checkedForm(ctx, businessId, report, customTemplateId)
 
     const rows = await ensureRows(ctx, businessId)
     // Only a service the list does not have can be adopted: taking one it has
@@ -196,7 +205,7 @@ export const create = mutation({
       id = same._id
       await ctx.db.patch(id, {
         name,
-        report,
+        ...form,
         archivedAt: undefined,
         formerNames: keptFormerNames([...same.formerNames, ...adopted], key),
       })
@@ -208,7 +217,10 @@ export const create = mutation({
         businessId,
         name,
         key,
-        report,
+        report: form.report,
+        ...(form.customTemplateId !== undefined && {
+          customTemplateId: form.customTemplateId,
+        }),
         formerNames: keptFormerNames(adopted, key),
         createdAt: Date.now(),
       })
@@ -223,7 +235,14 @@ export const create = mutation({
       action: 'jobType.create',
       entityType: 'jobTypes',
       entityId: id,
-      meta: { name, report, ...(from !== undefined && { from }) },
+      meta: {
+        name,
+        report,
+        ...(form.customTemplateId !== undefined && {
+          customTemplateId: form.customTemplateId,
+        }),
+        ...(from !== undefined && { from }),
+      },
     })
   },
 })
@@ -241,9 +260,15 @@ export const update = mutation({
     name: v.string(),
     newName: v.optional(v.string()),
     report: v.optional(reportArg),
+    /** With report 'custom': which template. Left out, a service already on
+     * one keeps it. */
+    customTemplateId: customTemplateArg,
     merge: v.optional(v.boolean()),
   },
-  handler: async (ctx, { businessId, name, newName, report, merge }) => {
+  handler: async (
+    ctx,
+    { businessId, name, newName, report, customTemplateId, merge },
+  ) => {
     const owner = await requireOwner(ctx, businessId)
     const rows = await ensureRows(ctx, businessId)
     const row = findRow(rows, name)
@@ -284,14 +309,24 @@ export const update = mutation({
     }
 
     const renamed = next !== row.name
-    if (!renamed && (report === undefined || report === row.report)) {
+    const form =
+      report === undefined
+        ? undefined
+        : await checkedForm(ctx, businessId, report, customTemplateId, row)
+    const reportChanged =
+      form !== undefined &&
+      (form.report !== row.report ||
+        form.customTemplateId !== row.customTemplateId)
+    if (!renamed && !reportChanged) {
       return { merged: false }
     }
     if (renamed && nextKey !== row.key) {
       await forgetFormerName(ctx, rows, nextKey, row._id)
     }
     await ctx.db.patch(row._id, {
-      ...(report !== undefined && { report }),
+      // An unset `customTemplateId` clears it: a service moved off its own
+      // template keeps no stale pointer to it.
+      ...(reportChanged && form),
       ...(renamed && {
         name: next,
         key: nextKey,
@@ -311,7 +346,11 @@ export const update = mutation({
       entityId: row._id,
       meta: {
         ...(renamed && { from: row.name, to: next }),
-        ...(report !== undefined && { report }),
+        ...(reportChanged && { report: form.report }),
+        ...(reportChanged &&
+          form.customTemplateId !== undefined && {
+            customTemplateId: form.customTemplateId,
+          }),
       },
     })
     return { merged: false }
@@ -494,6 +533,41 @@ function checkedTypedIn(raw: string): string {
 
 function offered(rows: ReadonlyArray<Doc<'jobTypes'>>) {
   return rows.filter((row) => row.archivedAt === undefined)
+}
+
+/**
+ * The form a service will produce, checked. One of the business's own
+ * templates only with 'custom', and always with it: its own, and not
+ * archived (an archived one stays on a service that already had it, which
+ * then suggests nothing until it is back). Any other report carries no
+ * template, so moving a service off its template leaves no stale pointer.
+ *
+ * 'custom' without an id keeps the template the service already has: what a
+ * save that changed only something else would send.
+ */
+async function checkedForm(
+  ctx: MutationCtx,
+  businessId: Id<'businesses'>,
+  report: Doc<'jobTypes'>['report'],
+  customTemplateId: Id<'customReportTemplates'> | undefined,
+  current?: Doc<'jobTypes'>,
+): Promise<{
+  report: Doc<'jobTypes'>['report']
+  customTemplateId: Id<'customReportTemplates'> | undefined
+}> {
+  if (report !== 'custom') return { report, customTemplateId: undefined }
+  const kept =
+    current?.report === 'custom' ? current.customTemplateId : undefined
+  const id = customTemplateId ?? kept
+  if (id === undefined) throw new ConvexError('TEMPLATE_NOT_FOUND')
+  const template = await ctx.db.get(id)
+  if (!template || template.businessId !== businessId) {
+    throw new ConvexError('TEMPLATE_NOT_FOUND')
+  }
+  if (template.archivedAt !== undefined && id !== kept) {
+    throw new ConvexError('TEMPLATE_ARCHIVED')
+  }
+  return { report, customTemplateId: id }
 }
 
 function findRow(

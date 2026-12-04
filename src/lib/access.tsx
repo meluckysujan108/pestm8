@@ -48,6 +48,13 @@ export type Access = {
    */
   listsEverything?: boolean
   /**
+   * Whether this person's lists are only their own work (`listsOwnOnly` in
+   * convex/lib/actor.ts): the Reports library then asks for its pages as
+   * theirs (`reports.list`'s `mine`). Absent from an older backend, which
+   * reads every list the business's way.
+   */
+  listsOwnOnly?: boolean
+  /**
    * When this person was last removed from the business, if they ever were
    * (and have since been invited back, or this would not answer): a rejoin
    * makes the same membership active again, so this is all that tells a

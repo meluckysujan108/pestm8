@@ -260,9 +260,10 @@ test('a report started from Reports asks which visit it is for', async ({
   const visit = page.getByLabel('Visit')
   await expect(visit).toBeEnabled()
   // Today's one visit there (the fixture's Termite Inspection) is chosen,
-  // and the form it produces is suggested.
+  // and the form it produces is suggested, saying why.
   await expect(visit).toHaveValue(s.ownerJobId)
-  await expect(page.getByText(/Suggested for Termite Inspection/)).toBeVisible()
+  const suggested = page.getByRole('heading', { name: 'Suggested' })
+  await expect(page.getByText(/^For Termite Inspection/)).toBeVisible()
   await expect(visit.locator('option')).toHaveText([
     'Not for a visit',
     /^Today .* · Termite Inspection/,
@@ -270,12 +271,10 @@ test('a report started from Reports asks which visit it is for', async ({
   ])
 
   await visit.selectOption('')
-  await expect(page.getByText(/^Suggested for/)).toHaveCount(0)
+  await expect(suggested).toHaveCount(0)
 
   await visit.selectOption(past)
-  await expect(
-    page.getByText(/Suggested for General Pest Control/),
-  ).toBeVisible()
+  await expect(page.getByText(/^For General Pest Control/)).toBeVisible()
   await page
     .getByRole('button', { name: /Pest Service Report/ })
     .first()
