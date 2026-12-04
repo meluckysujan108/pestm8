@@ -3,6 +3,8 @@ import { OUTBOX_V } from './outboxItem'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type {
   BookingArgs,
+  CheckRefusal,
+  ItemChecks,
   OutboxDisplay,
   OutboxItem,
   SendableBooking,
@@ -26,6 +28,13 @@ import type {
  * Only what these fixtures hold is seen at run time: a field of the server's
  * client or site arguments that New Job doesn't send (a client's status or
  * tags) is not part of what a phone stores, and is left out.
+ *
+ * Not yet, though: while the outbox is off on Vercel (`OUTBOX_ENABLED`, no
+ * phone outside a test holds an item), a change of shape updates these
+ * lists and leaves OUTBOX_V at 1, as 2c-J's checks did (`checks`,
+ * `problem.refusal`: both optional, a field absent rather than undefined, so
+ * a build from before reads an item as it always did). Bumps resume with
+ * 2c-G, which turns it on.
  */
 
 const CHANGED =
@@ -71,6 +80,15 @@ const ITEM_KEYS: Same<
   | 'result'
   | 'updatedAt'
   | 'sentAt'
+  | 'checks'
+> = true
+const CHECKS_KEYS: Same<
+  keyof ItemChecks,
+  'dismissed' | 'seen' | 'seenSeries' | 'sentPast'
+> = true
+const PROBLEM_KEYS: Same<
+  keyof NonNullable<OutboxItem['problem']>,
+  'code' | 'refusal'
 > = true
 const BOOKING_KEYS: Same<
   keyof BookingArgs,
@@ -219,7 +237,30 @@ const FULL_ITEM = {
   serverFailures: 1,
   retryAt: 1_789_990_160_000,
   holdUntil: 1_789_990_130_000,
-  problem: { code: 'INVALID_ASSIGNEE' },
+  problem: {
+    code: 'SITE_BOOKED',
+    refusal: {
+      code: 'SITE_BOOKED',
+      rows: [
+        {
+          propertyId: 'p2' as Id<'properties'>,
+          at: 1_789_000_000_000,
+          scheduledAt: 1_789_000_000_000,
+          series: 'r2' as Id<'recurrences'>,
+          clientName: 'Arthur Wellard',
+          jobId: 'j2' as Id<'jobs'>,
+          jobNumber: 123,
+        },
+      ],
+      more: [
+        {
+          propertyId: 'p2' as Id<'properties'>,
+          at: 1_789_100_000_000,
+          jobId: 'j3' as Id<'jobs'>,
+        },
+      ],
+    },
+  },
   editing: { tab: 'tab-1', until: 1_789_990_700_000 },
   sessionEndedAt: 1_789_990_200_000,
   confirmedAt: 1_789_990_300_000,
@@ -230,6 +271,18 @@ const FULL_ITEM = {
   },
   updatedAt: 1_789_990_400_000,
   sentAt: 1_789_990_400_000,
+  checks: {
+    dismissed: ['c2' as Id<'clients'>],
+    seen: [
+      {
+        propertyId: 'p2' as Id<'properties'>,
+        at: 1_789_000_000_000,
+        jobId: 'j2' as Id<'jobs'>,
+      },
+    ],
+    seenSeries: ['r2' as Id<'recurrences'>],
+    sentPast: true,
+  },
 } satisfies Required<OutboxItem>
 
 const ITEM_PATHS = [
@@ -264,6 +317,14 @@ const ITEM_PATHS = [
   'booking.workOrder',
   'businessId',
   'businessName',
+  'checks',
+  'checks.dismissed',
+  'checks.seen',
+  'checks.seenSeries',
+  'checks.seen[].at',
+  'checks.seen[].jobId',
+  'checks.seen[].propertyId',
+  'checks.sentPast',
   'confirmedAt',
   'createdAt',
   'dependsOn',
@@ -297,6 +358,20 @@ const ITEM_PATHS = [
   'membershipId',
   'problem',
   'problem.code',
+  'problem.refusal',
+  'problem.refusal.code',
+  'problem.refusal.more',
+  'problem.refusal.more[].at',
+  'problem.refusal.more[].jobId',
+  'problem.refusal.more[].propertyId',
+  'problem.refusal.rows',
+  'problem.refusal.rows[].at',
+  'problem.refusal.rows[].clientName',
+  'problem.refusal.rows[].jobId',
+  'problem.refusal.rows[].jobNumber',
+  'problem.refusal.rows[].propertyId',
+  'problem.refusal.rows[].scheduledAt',
+  'problem.refusal.rows[].series',
   'requestId',
   'result',
   'result.firstJobId',
@@ -338,16 +413,94 @@ const PROPERTY_PATHS: Record<string, [BookingArgs['property'], Array<string>]> =
     'a client or site not sent yet': [{ local: 'local-0' }, ['local']],
   }
 
+/** The other two refusals a booking can keep (`problem.refusal`), every
+ * field the server sends filled. */
+const REFUSAL_PATHS: Record<string, [CheckRefusal, Array<string>]> = {
+  'a client the caller may be': [
+    {
+      code: 'MATCHED_CLIENT',
+      candidates: [
+        {
+          clientId: 'c2' as Id<'clients'>,
+          name: 'Jane Nguyen',
+          kind: 'person',
+          suburb: 'Wellard',
+          status: 'active',
+          archived: true,
+          propertyId: 'p2' as Id<'properties'>,
+          evidence: ['mobile', 'site'],
+          auto: true,
+        },
+      ],
+      more: ['c3' as Id<'clients'>],
+    },
+    [
+      'candidates',
+      'candidates[].archived',
+      'candidates[].auto',
+      'candidates[].clientId',
+      'candidates[].evidence',
+      'candidates[].kind',
+      'candidates[].name',
+      'candidates[].propertyId',
+      'candidates[].status',
+      'candidates[].suburb',
+      'code',
+      'more',
+    ],
+  ],
+  'a Recurring Job at the site': [
+    {
+      code: 'SITE_REPEATS',
+      series: [
+        {
+          recurrenceId: 'r2' as Id<'recurrences'>,
+          propertyId: 'p2' as Id<'properties'>,
+          nextAt: 1_789_000_000_000,
+          intervalCount: 3,
+          intervalUnit: 'month',
+          jobType: 'General Pest Control',
+        },
+      ],
+      more: ['r3' as Id<'recurrences'>],
+    },
+    [
+      'code',
+      'more',
+      'series',
+      'series[].intervalCount',
+      'series[].intervalUnit',
+      'series[].jobType',
+      'series[].nextAt',
+      'series[].propertyId',
+      'series[].recurrenceId',
+    ],
+  ],
+}
+
 describe('the shape of a kept booking', () => {
   test('is the one OUTBOX_V stands for', () => {
     expect(OUTBOX_V, CHANGED).toBe(SHAPE_AT)
     expect(FULL_ITEM.v).toBe(OUTBOX_V)
-    expect([ITEM_KEYS, BOOKING_KEYS, DISPLAY_KEYS]).toEqual([true, true, true])
+    expect([
+      ITEM_KEYS,
+      BOOKING_KEYS,
+      DISPLAY_KEYS,
+      CHECKS_KEYS,
+      PROBLEM_KEYS,
+    ]).toEqual([true, true, true, true, true])
   })
 
   test('a fully filled item has exactly the key paths written at SHAPE_AT', () => {
     expect(sorted(keyPaths(FULL_ITEM)), CHANGED).toEqual(ITEM_PATHS)
   })
+
+  test.each(Object.entries(REFUSAL_PATHS))(
+    'a refusal of %s has exactly the key paths written at SHAPE_AT',
+    (_what, [refusal, paths]) => {
+      expect(sorted(keyPaths(refusal)), CHANGED).toEqual(paths)
+    },
+  )
 
   test.each(Object.entries(PROPERTY_PATHS))(
     'a booking on %s has exactly the key paths written at SHAPE_AT',

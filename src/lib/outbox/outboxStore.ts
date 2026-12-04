@@ -8,10 +8,19 @@ import {
   isStale,
   sessionEndUnanswered,
 } from './outboxSet'
-import { showsSiteOf, waitedOn, withSiteOf } from './outboxItem'
+import { sendsOf } from '#/lib/checkRefusals'
+import {
+  checksAfterEdit,
+  joinPairs,
+  keptForOthers,
+  showsSiteOf,
+  withSiteOf,
+} from './outboxItem'
 import { browserLocks, offeredNow } from './outboxLocks'
 import type {
   BookingArgs,
+  CheckRefusal,
+  ItemChecks,
   OutboxDisplay,
   OutboxItem,
   OutboxState,
@@ -421,14 +430,45 @@ function future(at: number | null, now: number): boolean {
 }
 
 /**
+ * Another booking made on the same one as `item` (2c-I) is being sent, as
+ * `all` reads it: its call out, here or in another tab, or left "Sending…"
+ * by a page since closed. `item` goes once that one is settled, with its
+ * job as seen (2c-J, D7: sender.ts `seenBeside`), never refused for it.
+ */
+function siblingSending(
+  item: OutboxItem,
+  all: ReadonlyArray<OutboxItem>,
+): boolean {
+  return (
+    item.dependsOn !== undefined &&
+    all.some(
+      (other) =>
+        other.localId !== item.localId &&
+        other.dependsOn === item.dependsOn &&
+        other.state === 'sending',
+    )
+  )
+}
+
+/**
  * Holds the lock. A waiting item goes: from here it is locked. Never one
  * that has waited too long or outlived its session (`isStale`), as this
  * transaction reads it: a claim marking it as having outlived its session
  * can land between the sender's look and this, in this tab (the mark is
- * what that claim writes, and this write waits on it) or another.
+ * what that claim writes, and this write waits on it) or another. Nor one
+ * made on the same booking as another being sent (`siblingSending`): one
+ * tab's look at the others can be a moment old, and two tabs, or a sheet's
+ * send and the sender's, can each look before the other marks, so this
+ * transaction is where only one of them goes at a time. `read`, as it goes,
+ * is told every booking as this transaction read them: what it goes beside
+ * is worked out from that (sender.ts `seenBeside`), so one made on the same
+ * booking and sent from another tab since that tab's look goes as seen.
  */
-export function beginSendChange(now: number): (item: OutboxItem) => Change {
-  return (item) => {
+export function beginSendChange(
+  now: number,
+  read?: (all: ReadonlyArray<OutboxItem>) => void,
+): (item: OutboxItem, all?: ReadonlyArray<OutboxItem>) => Change {
+  return (item, all = []) => {
     if (
       !isReadable(item) ||
       tombstoned(item) ||
@@ -436,10 +476,12 @@ export function beginSendChange(now: number): (item: OutboxItem) => Change {
       isStale(item, now) ||
       editedElsewhere(item, now) ||
       future(item.retryAt, now) ||
-      future(item.holdUntil, now)
+      future(item.holdUntil, now) ||
+      siblingSending(item, all)
     ) {
       return 'abort'
     }
+    read?.(all)
     const kind = item.kind as OutboxKind
     return {
       ...item,
@@ -531,23 +573,35 @@ export function endEditChange(
  * it again is the person's own say-so, so it counts as their Send, for that
  * as it stands now (`isStale`). On any other it is not: an edit doesn't put
  * back the clock its three days run on, nor answer a session that ends later.
+ *
+ * Its checks (2c-J): the Book's own, with what the booking was booked past
+ * before that still holds (`checksAfterEdit`): every client, and the work at
+ * the site only while it is at the same site on the same day (`timezone`,
+ * the business's). A refusal goes with the problem it made.
  */
 export function replaceChange(
   tab: string,
-  next: { booking: BookingArgs; display: OutboxDisplay },
+  next: {
+    booking: BookingArgs
+    display: OutboxDisplay
+    checks?: ItemChecks
+    timezone?: string
+  },
   now: number,
 ): (item: OutboxItem) => Change {
   return (item) => {
     if (!isReadable(item) || !open(item.state) || item.editing?.tab !== tab) {
       return 'abort'
     }
-    const { dependsOn: _was, ...rest } = item
+    const { dependsOn: _was, checks: _checks, ...rest } = item
     const parent =
       'local' in next.booking.property ? next.booking.property.local : undefined
     const confirms = item.problem?.code === 'STALE' || isStale(item, now)
+    const checks = checksAfterEdit(item, next)
     return {
       ...rest,
       ...(parent !== undefined && { dependsOn: parent }),
+      ...(checks !== undefined && { checks }),
       booking: next.booking,
       kind: next.booking.repeat === null ? 'job' : 'series',
       display: next.display,
@@ -626,13 +680,14 @@ export function resultChange(
 }
 
 /** A booking sent a while ago, whose card has had time to land: it goes
- * from the phone. Only one that was sent, and never while a booking made on
- * it is still unsent (`waitedOn`), as this transaction reads them: one kept
- * in another tab after this tab last read the phone still asks for the site
- * it made by its request id. */
+ * from the phone. Only one that was sent, and never while another still
+ * unsent needs it (`keptForOthers`), as this transaction reads them: one
+ * made on it, kept in another tab after this tab last read the phone, still
+ * asks for the site it made by its request id; one made beside it on the
+ * same client or site still goes with its job as seen. */
 export function forgetSentChange(): ItemChange {
   return (item, all) =>
-    isReadable(item) && item.state === 'sent' && !waitedOn(item, all)
+    isReadable(item) && item.state === 'sent' && !keptForOthers(item, all)
       ? 'delete'
       : 'abort'
 }
@@ -680,6 +735,138 @@ export function resendChange(now: number): (item: OutboxItem) => Change {
       holdUntil: null,
       confirmedAt: isStale(item, now) ? now : item.confirmedAt,
       updatedAt: now,
+    }
+  }
+}
+
+// ── A refusal of its checks, answered from its sheet (2c-J) ──────────────
+
+/** The two classes of check refusal, by the codes each answers. */
+const MATCH_CODES: ReadonlyArray<string> = ['MATCHED_CLIENT']
+const DOUBLE_BOOKED_CODES: ReadonlyArray<string> = [
+  'SITE_BOOKED',
+  'SITE_REPEATS',
+]
+
+/**
+ * Whether `item` still needs a look for the very refusal its sheet showed
+ * (`refused`): a fix is for that alone. So a second tap, or a tap in a second
+ * tab on the sheet as it was, finds it waiting or refused for something
+ * else, and changes nothing (RK1): it goes once.
+ */
+function stillRefused(
+  item: OutboxItem,
+  codes: ReadonlyArray<string>,
+  refused: CheckRefusal,
+): boolean {
+  const problem = item.problem
+  return (
+    isReadable(item) &&
+    item.state === 'needsLook' &&
+    problem !== null &&
+    codes.includes(problem.code) &&
+    problem.refusal !== undefined &&
+    JSON.stringify(problem.refusal) === JSON.stringify(refused)
+  )
+}
+
+/** Back to waiting, to go again under the same request id: nothing was
+ * made under it. No count of failures changes. The person's say-so, so on
+ * one that has waited too long it counts as their Send too
+ * (`resendChange`). */
+function goesAgain(item: OutboxItem, now: number): OutboxItem {
+  return {
+    ...item,
+    state: 'waiting',
+    problem: null,
+    retryAt: null,
+    holdUntil: null,
+    confirmedAt: isStale(item, now) ? now : item.confirmedAt,
+    updatedAt: now,
+  }
+}
+
+const NO_CHECKS: ItemChecks = { dismissed: [], seen: [], seenSeries: [] }
+
+/**
+ * Send, past a double booking (`SITE_BOOKED`, `SITE_REPEATS`): it goes
+ * again with every job, visit and Recurring Job the refusal named, `more`
+ * included, as seen, each job with its id where the server sent one
+ * (`sendsOf`), and the mark that it was sent past once (`sentPast`), for a
+ * second refusal's words. Only for the refusal its sheet showed (`refused`).
+ */
+export function sendPastChange(
+  refused: CheckRefusal,
+  now: number,
+): (item: OutboxItem) => Change {
+  return (item) => {
+    if (!stillRefused(item, DOUBLE_BOOKED_CODES, refused)) return 'abort'
+    const sends = sendsOf(refused)
+    const checks = item.checks ?? NO_CHECKS
+    return {
+      ...goesAgain(item, now),
+      checks: {
+        ...checks,
+        seen: joinPairs(checks.seen, sends.seen),
+        seenSeries: [...new Set([...checks.seenSeries, ...sends.seenSeries])],
+        sentPast: true,
+      },
+    }
+  }
+}
+
+/**
+ * Book on a client the server found (`MATCHED_CLIENT`): the booking as
+ * `build` makes it of the booking as this transaction reads it
+ * (itemActions.ts `bookOnItem`: at that client's site, or a new site of
+ * theirs at the address typed, with the caller in Notes), never of the one
+ * the sheet drew, so an Edit saved in another tab since, refused the same,
+ * is booked on rather than undone; its card with it, and the bookings made
+ * on it with theirs (`updateDecision`). Nothing where `build` makes nothing.
+ * Nothing is added to `dismissed`: at a site that exists nothing is matched,
+ * and a new site of theirs is matched only against them, so a site of theirs
+ * there by the time it goes is still found. Only for the refusal its sheet
+ * showed (`refused`).
+ */
+export function bookOnChange(
+  refused: CheckRefusal,
+  build: (
+    item: OutboxItem,
+  ) => { booking: BookingArgs; display: OutboxDisplay } | null,
+  now: number,
+): (item: OutboxItem) => Change {
+  return (item) => {
+    if (!stillRefused(item, MATCH_CODES, refused)) return 'abort'
+    const next = build(item)
+    if (next === null) return 'abort'
+    return {
+      ...goesAgain(item, now),
+      booking: next.booking,
+      display: next.display,
+    }
+  }
+}
+
+/**
+ * Book as a new client, past the clients the server found
+ * (`MATCHED_CLIENT`): every one it named, and those in `more`, go as
+ * dismissed. Only for the refusal its sheet showed (`refused`).
+ */
+export function bookAsNewChange(
+  refused: CheckRefusal,
+  now: number,
+): (item: OutboxItem) => Change {
+  return (item) => {
+    if (!stillRefused(item, MATCH_CODES, refused)) return 'abort'
+    const checks = item.checks ?? NO_CHECKS
+    return {
+      ...goesAgain(item, now),
+      checks: {
+        ...checks,
+        dismissed: [
+          ...new Set([...checks.dismissed, ...sendsOf(refused).dismissed]),
+        ],
+      },
     }
   }
 }
@@ -1362,18 +1549,20 @@ function makesSite(item: OutboxItem): boolean {
 
 /**
  * A booking sent before this page load that stays on the phone: one a
- * booking made after it on its client or site still waits on (`waitedOn`),
- * kept for the sender to ask for the site it made. Every other is deleted
- * by the page load's sweep, but one an open New Job in another tab offers
- * (outboxLocks.ts `offerLock`), which that tab's sender forgets once it
- * doesn't. The sender reads it; no screen draws it
- * (`sentBeforeThisLoad`), as its card is the real one by now.
+ * booking made after it on its client or site still waits on, kept for the
+ * sender to ask for the site it made; or one made beside a booking still
+ * unsent on the same client or site, which goes with its job as seen
+ * (`keptForOthers`). Every other is deleted by the page load's sweep, but
+ * one an open New Job in another tab offers (outboxLocks.ts `offerLock`),
+ * which that tab's sender forgets once it doesn't. The sender reads it; no
+ * screen draws it (`sentBeforeThisLoad`), as its card is the real one by
+ * now.
  */
 function sentAndDone(
   item: OutboxItem,
   all: ReadonlyArray<OutboxItem>,
 ): boolean {
-  return item.state === 'sent' && isReadable(item) && !waitedOn(item, all)
+  return item.state === 'sent' && isReadable(item) && !keptForOthers(item, all)
 }
 
 /**

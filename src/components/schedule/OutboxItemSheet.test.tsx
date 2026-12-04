@@ -51,6 +51,7 @@ function draw(
   item: OutboxItem,
   extra: Partial<InsetFacts> = {},
   holdFooter = false,
+  footerHeight: number | null = null,
 ) {
   const facts: InsetFacts = {
     item,
@@ -70,6 +71,7 @@ function draw(
       facts={facts}
       footer={outboxFooter(item, { now: SAVED, mayHaveGone: false })}
       holdFooter={holdFooter}
+      footerHeight={footerHeight}
       roster={undefined}
       down={null}
       seesPrices
@@ -90,6 +92,28 @@ describe('the sheet of a booking on the phone', () => {
     expect(held).not.toContain('>Discard<')
     expect(draw(sent)).not.toContain(`${SHEET_FOOTER} invisible`)
     expect(draw(sent)).not.toContain(SHEET_BODY_ABOVE_FOOTER)
+  })
+
+  test('its footer held at the tallest it has been, its rows at its foot so the bottom row stays where it was; its unseen space once sent as tall; nothing held where nothing was measured', () => {
+    const item = itemFor('u1', {}, SAVED)
+    const footerOf = (html: string) =>
+      /<div tabindex="-1" class="([^"]*)"( style="[^"]*")?>/.exec(html)
+    const held = footerOf(draw(item, {}, false, 236))
+    expect(held?.[1].split(' ')).toEqual(
+      expect.arrayContaining(['flex', 'flex-col', 'justify-end']),
+    )
+    expect(held?.[2]).toBe(' style="min-height:236px"')
+    const unheld = footerOf(draw(item))
+    expect(unheld).not.toBeNull()
+    expect(unheld?.[2]).toBeUndefined()
+    const sent = itemFor(
+      'u1',
+      { state: 'sent', result: { id: 'j1' }, sentAt: SAVED },
+      SAVED,
+    )
+    expect(draw(sent, {}, true, 236)).toContain(
+      `class="${SHEET_FOOTER} invisible" style="min-height:236px"`,
+    )
   })
 
   test('booked on a client with a number: it’s printed beside their name, as the job’s sheet will, so the name wraps there and nothing moves at the hand-over', () => {
@@ -139,6 +163,106 @@ describe('the sheet of a booking on the phone', () => {
     expect(html).toContain(
       'Could not book this job. Nothing was booked — edit it to book it, or discard it.',
     )
+  })
+
+  test('refused for work at its site (2c-J): the server’s words, Send in red with Edit beside it, and Discard', () => {
+    const html = draw(
+      itemFor(
+        'u1',
+        {
+          state: 'needsLook',
+          problem: {
+            code: 'SITE_BOOKED',
+            refusal: {
+              code: 'SITE_BOOKED',
+              rows: [
+                {
+                  propertyId: 'p1' as Id<'properties'>,
+                  at: Date.UTC(2026, 9, 29, 1),
+                  scheduledAt: Date.UTC(2026, 9, 29, 1),
+                  jobId: 'j1' as Id<'jobs'>,
+                  jobNumber: 123,
+                },
+              ],
+            },
+          },
+        },
+        SAVED,
+      ),
+    )
+    expect(html).toContain(
+      `${DISPLAY.addressLine} has a job on Thu 29 Oct (#123). Send this one too, or discard it.`,
+    )
+    expect(html).toMatch(/class="[^"]*bg-red[^"]*"[^>]*>Send</)
+    expect(html).toContain('>Edit<')
+    expect(html).toContain('>Discard<')
+  })
+
+  test('refused for a client the caller may be (2c-J): Book on them and Book as a new client above Discard and Edit, none of them red', () => {
+    const html = draw(
+      itemFor(
+        'u1',
+        {
+          state: 'needsLook',
+          booking: bookingFor({
+            property: {
+              newClient: {
+                clientName: 'Tom Nguyen',
+                kind: 'person',
+                addressLine: '12 Wattle St',
+                suburb: 'Wellard',
+                state: 'WA',
+                postcode: '6170',
+              },
+            },
+          }),
+          problem: {
+            code: 'MATCHED_CLIENT',
+            refusal: {
+              code: 'MATCHED_CLIENT',
+              candidates: [
+                {
+                  clientId: 'c1' as Id<'clients'>,
+                  name: 'Jane Nguyen',
+                  evidence: ['mobile'],
+                  auto: false,
+                },
+              ],
+            },
+          },
+        },
+        SAVED,
+      ),
+    )
+    expect(html).toContain(
+      'Could not book this job: Jane Nguyen looks like the same customer. Book it on Jane Nguyen, or as a new client.',
+    )
+    const order = [
+      '>Book on Jane Nguyen<',
+      '>Book as a new client<',
+      '>Discard<',
+      '>Edit<',
+    ]
+    // The footer's, last: the body above it holds the job's Edit unseen
+    // (`UnseenEdit`).
+    const at = order.map((word) => html.lastIndexOf(word))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(html).not.toMatch(/class="[^"]*bg-red[^"]*"[^>]*>Book/)
+    // A client's name has no length limit: each choice grows past 44 with
+    // its words, never a fixed 44 a third line spills out of.
+    const choices = [
+      ...html.matchAll(/<button[^>]*class="([^"]*)"[^>]*>(Book [^<]*)</g),
+    ]
+    expect(choices.map(([, , word]) => word)).toEqual([
+      'Book on Jane Nguyen',
+      'Book as a new client',
+    ])
+    for (const [, classes] of choices) {
+      expect(classes.split(' ')).toEqual(
+        expect.arrayContaining(['h-auto', 'min-h-11', 'py-2', 'w-full']),
+      )
+    }
   })
 
   test('sending: says not to book it again, with both buttons there and locked', () => {

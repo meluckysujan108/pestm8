@@ -1,7 +1,13 @@
+import { dayKeyOf } from '../../../convex/lib/dates'
 import { OUTBOX_V } from './outboxSet'
 import type { FunctionArgs } from 'convex/server'
 import type { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
+import type {
+  MatchedClient,
+  SiteBooked,
+  SiteRepeats,
+} from '../../../convex/lib/findSame'
 import type { IntervalUnit } from '../../../convex/lib/recurrence'
 import type {
   NewClientArgs,
@@ -13,8 +19,11 @@ import type { OutboxKind } from './outboxSet'
  * A booking kept on the phone (the outbox), and the one mapping from what
  * New Job holds to the mutation that books it.
  *
- * Type imports only, beside outboxSet.ts, so outboxStore.ts and the root
- * route can name an item without bringing a screen in with it.
+ * No screens: type imports, plus outboxSet.ts and small pure helpers with
+ * no imports of their own (convex/lib/dates' `dayKeyOf`, for
+ * `checksAfterEdit`), so outboxStore.ts and the root route can name an
+ * item without bringing a screen, or anything heavy, in with it. Anything
+ * more goes in the module that needs it, never here.
  */
 
 export { OUTBOX_V } from './outboxSet'
@@ -86,6 +95,37 @@ export type OutboxDisplay = {
   alsoGoing: Array<{ _id: Id<'memberships'>; name: string; colour: string }>
 }
 
+/** `matchCheck` and `siteCheck`, as the server takes them (`jobs.create`,
+ * `recurrences.create`: the same validators). */
+type MatchCheck = NonNullable<
+  FunctionArgs<typeof api.jobs.create>['matchCheck']
+>
+type SiteCheck = NonNullable<FunctionArgs<typeof api.jobs.create>['siteCheck']>
+
+/**
+ * What New Job's checks found at the press that kept the booking (the
+ * matching plan's M7, lib/sheetChecks.ts), kept with it (2c-J), for the
+ * server to check again when it goes: every client the phone's matcher
+ * returned (`dismissed`), and the work at the site shown and booked past
+ * (`seen`, `seenSeries`), each in the server's shape, never a booking's own
+ * `{ local }` key. A fix of a refusal adds to it (itemActions.ts), and an
+ * Edit's Book keeps what still holds (`checksAfterEdit`). Absent on one kept
+ * with none, which goes without them, as every one did before 2c-J.
+ */
+export type ItemChecks = {
+  dismissed: MatchCheck['dismissed']
+  seen: SiteCheck['seen']
+  seenSeries: SiteCheck['seenSeries']
+  /** Send was pressed past a double booking (`SITE_BOOKED`,
+   * `SITE_REPEATS`): a second one is "More at" the site. Kept and dropped
+   * with `seen`. */
+  sentPast?: true
+}
+
+/** A refusal of the checks, as the server sent it (convex/lib/findSame.ts),
+ * kept with the problem it made, for the booking's sheet to word and fix. */
+export type CheckRefusal = MatchedClient | SiteBooked | SiteRepeats
+
 /**
  * Where an item is. `sending`: an attempt went and nothing has been heard
  * back, so it may already be booked, and it is locked until that is known.
@@ -126,8 +166,11 @@ export type OutboxItem = {
   retryAt: number | null
   /** After an answer that says "not now": signed out, switched, paused. */
   holdUntil: number | null
-  /** Why it needs a look: the server's code, or the phone's own. */
-  problem: { code: string } | null
+  /** Why it needs a look: the server's code, or the phone's own; with a
+   * refusal of its checks, what the server named (2c-J). */
+  problem: { code: string; refusal?: CheckRefusal } | null
+  /** What New Job's checks found at the press (2c-J): absent, none go. */
+  checks?: ItemChecks
   /** An Edit open in a tab, held against the others until `until`. */
   editing: { tab: string; until: number } | null
   /** The session it was saved in ended on the server (a password changed
@@ -201,6 +244,33 @@ export function waitedOn(
 }
 
 /**
+ * Whether a booking sent stays on the phone for others still to go (2c-I,
+ * 2c-J's D7): one a booking not sent yet waits on (`waitedOn`); or one made
+ * on another's client or site while another made there too isn't sent yet,
+ * whose job, and what it was booked past, that one goes with as seen
+ * (`Sender.seenBeside`), however long after, and after a reload. Where a
+ * sent one would otherwise go (the page load's sweep, ten minutes after it
+ * was sent); not for a refusal's booking the sheet takes off the phone,
+ * which only `waitedOn` keeps (book.ts `leftDropChange`).
+ */
+export function keptForOthers(
+  item: Pick<OutboxItem, 'localId' | 'dependsOn'>,
+  all: ReadonlyArray<OutboxItem>,
+): boolean {
+  const parent = item.dependsOn
+  return (
+    waitedOn(item, all) ||
+    (parent !== undefined &&
+      all.some(
+        (other) =>
+          other.localId !== item.localId &&
+          other.dependsOn === parent &&
+          other.state !== 'sent',
+      ))
+  )
+}
+
+/**
  * A card's whose and where: what a booking made on a client or site another
  * booking on the phone makes (2c-I) shows of that one's, and is rewritten
  * with whenever that one is changed. Who is going stays its own.
@@ -253,6 +323,8 @@ export function itemFromBooking(
     membershipId: Id<'memberships'>
     display: OutboxDisplay
     now: number
+    /** What the press's checks found (`itemChecksOf`). */
+    checks?: ItemChecks
   },
 ): OutboxItem {
   const parent = parentOf(booking)
@@ -284,6 +356,153 @@ export function itemFromBooking(
     result: null,
     updatedAt: at.now,
     sentAt: null,
+    ...(at.checks !== undefined && { checks: at.checks }),
+  }
+}
+
+// ── The checks it carries (2c-J) ──────────────────────────────────────────
+
+type Pair = SiteCheck['seen'][number]
+
+/** A pair in the validator's shape exactly: the job's id only when there
+ * is one. */
+function pairOf(pair: Pair): Pair {
+  return pair.jobId !== undefined
+    ? { propertyId: pair.propertyId, at: pair.at, jobId: pair.jobId }
+    : { propertyId: pair.propertyId, at: pair.at }
+}
+
+const pairKey = (pair: Pair) =>
+  `${pair.propertyId}|${pair.at}|${pair.jobId ?? ''}`
+
+/** Each pair once, in the validator's shape. */
+export function joinPairs(...lists: ReadonlyArray<ReadonlyArray<Pair>>) {
+  const pairs = new Map<string, Pair>()
+  for (const list of lists) {
+    for (const pair of list) pairs.set(pairKey(pair), pairOf(pair))
+  }
+  return [...pairs.values()]
+}
+
+/**
+ * A press's checks as the booking keeps them (`ItemChecks`): what New Job
+ * would have sent straight (`createPressReads`, M7), its matcher's clients
+ * whether a client or site is made or not, so an Edit onto New client
+ * carries them on. None when the press sent none.
+ */
+export function itemChecksOf(checks: {
+  matchCheck?: MatchCheck
+  siteCheck?: SiteCheck
+}): ItemChecks | undefined {
+  if (checks.matchCheck === undefined && checks.siteCheck === undefined) {
+    return undefined
+  }
+  return {
+    dismissed: [...new Set(checks.matchCheck?.dismissed ?? [])],
+    seen: joinPairs(checks.siteCheck?.seen ?? []),
+    seenSeries: [...new Set(checks.siteCheck?.seenSeries ?? [])],
+  }
+}
+
+/** Whether two bookings go to the same site: the same one, the same one
+ * not sent yet, or one made at the same address (of the same client, for a
+ * new site), as typed. */
+export function sameSite(a: BookingProperty, b: BookingProperty): boolean {
+  const typed = (x: {
+    addressLine: string
+    suburb: string
+    postcode: string
+  }) =>
+    [x.addressLine, x.suburb, x.postcode]
+      .map((part) => part.trim().replace(/\s+/g, ' ').toLowerCase())
+      .join('|')
+  if ('propertyId' in a)
+    return 'propertyId' in b && a.propertyId === b.propertyId
+  if ('local' in a) return 'local' in b && a.local === b.local
+  if ('newProperty' in a) {
+    return (
+      'newProperty' in b &&
+      a.newProperty.clientId === b.newProperty.clientId &&
+      typed(a.newProperty) === typed(b.newProperty)
+    )
+  }
+  return 'newClient' in b && typed(a.newClient) === typed(b.newClient)
+}
+
+/**
+ * What an Edit's Book keeps (plan 2c-J, D2): the new press's checks; every
+ * client the booking was ever booked past (`dismissed`), always; and the
+ * work it was booked past (`seen`, `seenSeries`, a Send's `sentPast`) only
+ * while it is at the same site on the same day (in the business's zone;
+ * without it, at the same time), as nothing else was shown for anywhere
+ * else. A press that sent nothing keeps nothing: it goes without.
+ */
+export function checksAfterEdit(
+  was: Pick<OutboxItem, 'booking' | 'checks'>,
+  next: { booking: BookingArgs; checks?: ItemChecks; timezone?: string },
+): ItemChecks | undefined {
+  const fresh = next.checks
+  if (fresh === undefined) return undefined
+  const kept = was.checks
+  if (kept === undefined) return fresh
+  const day = (at: number) =>
+    next.timezone !== undefined ? dayKeyOf(at, next.timezone) : String(at)
+  const same =
+    sameSite(was.booking.property, next.booking.property) &&
+    day(was.booking.scheduledAt) === day(next.booking.scheduledAt)
+  const { sentPast: _fresh, ...rest } = fresh
+  return {
+    ...rest,
+    dismissed: [...new Set([...fresh.dismissed, ...kept.dismissed])],
+    ...(same && {
+      seen: joinPairs(fresh.seen, kept.seen),
+      seenSeries: [...new Set([...fresh.seenSeries, ...kept.seenSeries])],
+      ...(kept.sentPast && { sentPast: true as const }),
+    }),
+  }
+}
+
+/** Who answers a refusal: the sheet that kept it, waiting for its answer
+ * (`Sender.sendHeld`), or the outbox, which holds it for a look. */
+export type CheckedBy = 'sheet' | 'outbox'
+
+/**
+ * The checks a booking goes with (2c-J, D3): none without stored checks;
+ * else `siteCheck` always, with what is seen besides (`also`: for a booking
+ * made on another's client or site, that one's and its siblings', D7), and
+ * `matchCheck` only with a client or site it makes. Nothing in `local` (the
+ * phone's own keys) ever goes.
+ */
+export function checksToSend(
+  checks: ItemChecks | undefined,
+  property: BookingSite,
+  by: CheckedBy,
+  also: {
+    seen: ReadonlyArray<Pair>
+    seenSeries: ReadonlyArray<Id<'recurrences'>>
+  } = { seen: [], seenSeries: [] },
+  local: ReadonlySet<string> = new Set(),
+): Pick<BookingCallExtra, 'matchCheck' | 'siteCheck'> {
+  if (checks === undefined) return {}
+  const real = (id: string) => !local.has(id)
+  const makes = 'newClient' in property || 'newProperty' in property
+  return {
+    ...(makes && {
+      matchCheck: {
+        by,
+        dismissed: [...new Set(checks.dismissed)].filter(real),
+      },
+    }),
+    siteCheck: {
+      seen: joinPairs(checks.seen, also.seen).filter(
+        (pair) =>
+          real(pair.propertyId) &&
+          (pair.jobId === undefined || real(pair.jobId)),
+      ),
+      seenSeries: [
+        ...new Set([...checks.seenSeries, ...also.seenSeries]),
+      ].filter(real),
+    },
   }
 }
 
@@ -305,12 +524,13 @@ export type BookingCallExtra = {
   /** A Recurring Job's only: refuse it if its first visit has gone by. */
   refuseBackfill?: true
   /**
-   * What New Job open with signal showed and booked past (the matching
-   * plan's M7, lib/sheetChecks.ts): the clients the phone's matcher found,
-   * with a new client or site (`by: 'sheet'`), and the work at the site.
-   * Sent by the sheet's own straight call only: a booking kept on the
-   * phone goes without them until the outbox answers refusals itself
-   * (2c-J), as it always has. Never stored with the booking.
+   * What New Job showed and booked past (the matching plan's M7,
+   * lib/sheetChecks.ts): the clients the phone's matcher found, with a new
+   * client or site, and the work at the site. Sent by the sheet's own
+   * straight call, and, since the outbox answers refusals itself (2c-J),
+   * with a booking kept on the phone, from what it keeps (`ItemChecks`,
+   * `checksToSend`): `by: 'sheet'` while the sheet that kept it waits for
+   * the answer, `by: 'outbox'` after.
    */
   matchCheck?: FunctionArgs<typeof api.jobs.create>['matchCheck']
   siteCheck?: FunctionArgs<typeof api.jobs.create>['siteCheck']

@@ -99,6 +99,46 @@ export function unsentSites(
     .sort((a, b) => b.createdAt - a.createdAt)
 }
 
+/**
+ * Where a booking on a client or site not sent yet is checked at Book
+ * (2c-J's D7): at the address the booking that makes it typed, for the
+ * client that one is for (a new site's; a new client is nobody's yet),
+ * on this booking's own date. Its site isn't on the server to be chosen,
+ * so it is checked as a booking at that address is; changed since to book
+ * at a site in the client list, that site, as if chosen. Null for one that
+ * makes neither, which nothing is booked on.
+ */
+export function unsentSiteAt(parent: OutboxItem):
+  | { mode: 'existing'; propertyId: Id<'properties'> }
+  | {
+      mode: 'new' | 'site'
+      typed: { addressLine: string; suburb: string; postcode: string }
+      clients: Array<Id<'clients'>>
+    }
+  | null {
+  const property = parent.booking.property
+  if ('propertyId' in property) {
+    return { mode: 'existing', propertyId: property.propertyId }
+  }
+  if ('newClient' in property) {
+    const { addressLine, suburb, postcode } = property.newClient
+    return {
+      mode: 'new',
+      typed: { addressLine, suburb, postcode },
+      clients: [],
+    }
+  }
+  if ('newProperty' in property) {
+    const { addressLine, suburb, postcode, clientId } = property.newProperty
+    return {
+      mode: 'site',
+      typed: { addressLine, suburb, postcode },
+      clients: [clientId],
+    }
+  }
+  return null
+}
+
 /** One New Job sent straight and couldn't take off the phone: it may
  * already be booked (book.ts `LEFT_ON_PHONE`). */
 function leftOnPhone(item: OutboxItem): boolean {

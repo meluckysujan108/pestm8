@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { FakeLockManager } from './fakeLocks.fixtures'
+import { bookOnBooking } from './bookOn'
 import {
   beginEdit,
+  bookAsNewItem,
+  bookOnItem,
   discardItem,
   endEdit,
   lapseLeftEdits,
   renewEdit,
   replaceItem,
   sendItem,
+  sendPastItem,
 } from './itemActions'
 import { OutboxModel } from './outbox'
 import { itemLock, takeLock } from './outboxLocks'
@@ -25,9 +29,10 @@ import {
   outboxOf,
   personOf,
 } from './outboxStore.fixtures'
+import type { Id } from '../../../convex/_generated/dataModel'
 import type { ItemDeps } from './itemActions'
 import type { OutboxChannel } from './outbox'
-import type { OutboxItem } from './outboxItem'
+import type { CheckRefusal, ItemChecks, OutboxItem } from './outboxItem'
 import type { MemoryOutboxBackend } from './outboxStore.fixtures'
 
 /**
@@ -773,5 +778,175 @@ describe('Send and Try again', () => {
     const { a, backend } = await twoTabs([item])
     expect(await sendItem(item.localId, a.deps)).toBe('refused')
     expect(backend.items.get(item.localId)?.state).toBe('needsLook')
+  })
+})
+
+describe('a refusal of its checks (2c-J)', () => {
+  const P = (id: string) => id as Id<'properties'>
+  const C = (id: string) => id as Id<'clients'>
+  const J = (id: string) => id as Id<'jobs'>
+  const DAY = Date.UTC(2026, 9, 29, 1)
+  const KEPT: ItemChecks = {
+    dismissed: [C('c-old')],
+    seen: [{ propertyId: P('p1'), at: DAY - 86_400_000 }],
+    seenSeries: [],
+  }
+  const BOOKED: CheckRefusal = {
+    code: 'SITE_BOOKED',
+    rows: [
+      {
+        propertyId: P('p1'),
+        at: DAY,
+        scheduledAt: DAY,
+        jobId: J('j1'),
+        jobNumber: 123,
+      },
+    ],
+    more: [{ propertyId: P('p1'), at: DAY + 3_600_000 }],
+  }
+  const booked = () =>
+    itemFor('u1', {
+      state: 'needsLook',
+      problem: { code: 'SITE_BOOKED', refusal: BOOKED },
+      checks: KEPT,
+      serverFailures: 2,
+    })
+
+  test('Send: it goes again under the same request id, with what the server named as seen, and once only, whichever tab taps it', async () => {
+    const item = booked()
+    const { a, b, backend } = await twoTabs([item])
+    const [first, second] = await Promise.all([
+      sendPastItem(item.localId, BOOKED, a.deps),
+      sendPastItem(item.localId, BOOKED, b.deps),
+    ])
+    expect([first, second].sort()).toEqual(['going', 'taken'])
+    const now = backend.items.get(item.localId)!
+    expect(now).toMatchObject({
+      state: 'waiting',
+      problem: null,
+      requestId: item.requestId,
+      serverFailures: 2,
+    })
+    expect(now.checks).toEqual({
+      dismissed: [C('c-old')],
+      seen: [
+        { propertyId: P('p1'), at: DAY - 86_400_000 },
+        { propertyId: P('p1'), at: DAY, jobId: J('j1') },
+        { propertyId: P('p1'), at: DAY + 3_600_000 },
+      ],
+      seenSeries: [],
+      sentPast: true,
+    })
+    expect(a.deps.sender.kick).toHaveBeenCalled()
+    // Tapped again on the sheet as it was drawn: nothing more is done.
+    expect(await sendPastItem(item.localId, BOOKED, a.deps)).toBe('taken')
+    expect(backend.items.get(item.localId)).toEqual(now)
+  })
+
+  test('Send for a refusal the sheet no longer shows does nothing', async () => {
+    const item = booked()
+    const { a, backend } = await twoTabs([item])
+    const other: CheckRefusal = {
+      ...BOOKED,
+      rows: [{ ...BOOKED.rows[0], jobNumber: 124 }],
+    }
+    expect(await sendPastItem(item.localId, other, a.deps)).toBe('taken')
+    expect(backend.items.get(item.localId)).toEqual(item)
+  })
+
+  const jane = {
+    clientId: C('c-jane'),
+    name: 'Jane Nguyen',
+    suburb: 'Wellard',
+    evidence: ['mobile' as const],
+    auto: false,
+  }
+  const matched = (
+    candidates: Array<typeof jane & { propertyId?: Id<'properties'> }>,
+  ) => {
+    const refusal: CheckRefusal = { code: 'MATCHED_CLIENT', candidates }
+    const item = itemFor('u1', {
+      state: 'needsLook',
+      problem: { code: 'MATCHED_CLIENT', refusal },
+      checks: KEPT,
+      booking: bookingFor({
+        notes: 'Side gate',
+        property: {
+          newClient: {
+            clientName: 'Tom Nguyen',
+            kind: 'person',
+            addressLine: '12 Wattle St',
+            suburb: 'Wellard',
+            state: 'WA',
+            postcode: '6170',
+            phone: '0499 888 777',
+          },
+        },
+      }),
+    })
+    return { refusal, item }
+  }
+
+  test('Book on: at the site of theirs the server found, who rang in Notes, the card theirs, nothing sent as the fix’s own', async () => {
+    const { refusal, item } = matched([{ ...jane, propertyId: P('p-jane') }])
+    const { a, backend } = await twoTabs([item])
+    const next = (stored: OutboxItem) =>
+      bookOnBooking(
+        stored,
+        { ...jane, propertyId: P('p-jane') },
+        { directory: null, businessState: 'WA' },
+      )
+    expect(await bookOnItem(item.localId, refusal, next, a.deps)).toBe('going')
+    const now = backend.items.get(item.localId)!
+    expect(now.state).toBe('waiting')
+    expect(now.problem).toBeNull()
+    expect(now.requestId).toBe(item.requestId)
+    expect(now.booking.property).toEqual({ propertyId: P('p-jane') })
+    // Her mobile, the server found her by, typed under another name.
+    expect(now.booking.notes).toBe('Caller: Tom Nguyen\nSide gate')
+    expect(now.display).toMatchObject({
+      clientName: 'Jane Nguyen',
+      addressLine: '12 Wattle St',
+      suburb: 'Wellard',
+      assigneeName: DISPLAY.assigneeName,
+    })
+    expect(now.booking).not.toHaveProperty('applied')
+    // Nothing of the match is dismissed: at their site it isn't checked.
+    expect(now.checks).toEqual(KEPT)
+    expect(await bookOnItem(item.localId, refusal, next, a.deps)).toBe('taken')
+  })
+
+  test('Book on, where nothing of theirs is at the address: a new site of theirs there', async () => {
+    const { refusal, item } = matched([jane])
+    const { a, backend } = await twoTabs([item])
+    const next = (stored: OutboxItem) =>
+      bookOnBooking(stored, jane, { directory: null, businessState: 'WA' })
+    expect(await bookOnItem(item.localId, refusal, next, a.deps)).toBe('going')
+    expect(backend.items.get(item.localId)!.booking.property).toEqual({
+      newProperty: {
+        clientId: C('c-jane'),
+        addressLine: '12 Wattle St',
+        suburb: 'Wellard',
+        state: 'WA',
+        postcode: '6170',
+      },
+    })
+  })
+
+  test('Book as a new client: every client the server found, and those it only counted, are past', async () => {
+    const { item } = matched([jane])
+    const refusal: CheckRefusal = {
+      code: 'MATCHED_CLIENT',
+      candidates: [jane],
+      more: [C('c-3')],
+    }
+    const shown = { ...item, problem: { code: 'MATCHED_CLIENT', refusal } }
+    const { a, backend } = await twoTabs([shown])
+    expect(await bookAsNewItem(item.localId, refusal, a.deps)).toBe('going')
+    const now = backend.items.get(item.localId)!
+    expect(now.state).toBe('waiting')
+    expect(now.booking).toEqual(item.booking)
+    expect(now.checks?.dismissed).toEqual([C('c-old'), C('c-jane'), C('c-3')])
+    expect(await bookAsNewItem(item.localId, refusal, a.deps)).toBe('taken')
   })
 })

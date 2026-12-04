@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { hookHarness } from '#/lib/offline/hooks.fixtures'
 import { FakeLockManager } from '#/lib/outbox/fakeLocks.fixtures'
+import { FIX_ARM_MS, SUBMIT_ARM_MS } from '#/components/forms/saveWarningRules'
+import { SHEET_RISE_MS } from '#/components/clients/clientSheetOpening'
 import { STORE_OP_MS } from '#/lib/outbox/outboxSet'
-import { itemFor } from '#/lib/outbox/outboxStore.fixtures'
+import { bookingFor, itemFor } from '#/lib/outbox/outboxStore.fixtures'
 import { OutboxItemBody } from './OutboxItemSheet'
 import type * as React from 'react'
 import type { ReactElement } from 'react'
 import type { ItemDeps } from '#/lib/outbox/itemActions'
 import type { OutboxFooter } from '#/lib/outbox/outboxInset'
-import type { OutboxItem } from '#/lib/outbox/outboxItem'
+import type { CheckRefusal, OutboxItem } from '#/lib/outbox/outboxItem'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
@@ -101,13 +103,17 @@ type Measured = { current: unknown }
 type Body = ReactElement<{
   footer: OutboxFooter | null
   holdFooter: boolean
+  footerHeight: number | null
   alert: string | null
   busy: boolean
+  held: { choices: boolean; send: boolean }
   onEdit: () => void
   onDiscard: () => void
-  onFix: (fix: 'send') => void
+  onFix: (fix: 'send' | 'sendPast') => void
+  onChoice: (choice: { kind: 'bookAsNew'; label: string }) => void
   bodyRef: Measured
   footerRef: Measured
+  wordsRef: Measured
   children: [
     ReactElement<{
       open: boolean
@@ -331,6 +337,204 @@ describe('the hand-over to its job', () => {
     await settle()
     expect(onSent).toHaveBeenCalledWith('j1', null)
     sheet.unmount()
+  })
+})
+
+describe('a refusal of its checks landing with the sheet open (2c-J)', () => {
+  const T0 = Date.UTC(2026, 10, 7, 1)
+  const BOOKED: CheckRefusal = {
+    code: 'SITE_BOOKED',
+    rows: [
+      {
+        propertyId: 'p1' as Id<'properties'>,
+        at: T0 + 86_400_000,
+        scheduledAt: T0 + 86_400_000,
+      },
+    ],
+  }
+  const MATCHED: CheckRefusal = {
+    code: 'MATCHED_CLIENT',
+    candidates: [
+      {
+        clientId: 'c-jane' as Id<'clients'>,
+        name: 'Jane Nguyen',
+        evidence: ['mobile'],
+        auto: false,
+      },
+    ],
+  }
+  const refused = (item: OutboxItem, refusal: CheckRefusal): OutboxItem => ({
+    ...item,
+    state: 'needsLook',
+    problem: { code: refusal.code, refusal },
+  })
+
+  test('its Send takes no tap for SUBMIT_ARM_MS, held pressed in, then does', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    const item = itemFor('u1', {}, T0 - 60_000)
+    const fake = fakeDeps(item)
+    const { sheet } = mount(item)
+    expect(sheet.current().props.held).toEqual({ choices: false, send: false })
+    // The server's answer to a Send or Try again tapped here a moment ago.
+    at.item = refused(item, BOOKED)
+    sheet.rerender()
+    expect(sheet.current().props.held).toEqual({ choices: true, send: true })
+    sheet.current().props.onFix('sendPast')
+    await settle()
+    expect(fake.ops).toEqual([])
+    vi.advanceTimersByTime(SUBMIT_ARM_MS)
+    expect(sheet.current().props.held).toEqual({ choices: false, send: false })
+    sheet.current().props.onFix('sendPast')
+    await settle()
+    expect(fake.ops).toEqual(['send-past'])
+    sheet.unmount()
+  })
+
+  test('its choices take no tap for FIX_ARM_MS', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    const item = itemFor('u1', {}, T0 - 60_000)
+    const fake = fakeDeps(item)
+    const { sheet } = mount(item)
+    at.item = refused(item, MATCHED)
+    sheet.rerender()
+    const asNew = { kind: 'bookAsNew', label: 'Book as a new client' } as const
+    sheet.current().props.onChoice(asNew)
+    await settle()
+    expect(fake.ops).toEqual([])
+    vi.advanceTimersByTime(FIX_ARM_MS)
+    expect(sheet.current().props.held.choices).toBe(false)
+    sheet.current().props.onChoice(asNew)
+    await settle()
+    expect(fake.ops).toEqual(['book-as-new'])
+    sheet.unmount()
+  })
+
+  test('one the sheet opened on takes a tap at once', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    const item = refused(itemFor('u1', {}, T0 - 60_000), BOOKED)
+    const fake = fakeDeps(item)
+    const { sheet } = mount(item)
+    expect(sheet.current().props.held).toEqual({ choices: false, send: false })
+    sheet.current().props.onFix('sendPast')
+    await settle()
+    expect(fake.ops).toEqual(['send-past'])
+    sheet.unmount()
+  })
+
+  test('its ways to book it going once one is tapped leave the footer as tall as it was, its bottom row where it was, so the sheet’s top edge, and everything on it, stays put; and its unseen space once sent is as tall', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    const waiting = itemFor(
+      'u1',
+      {
+        booking: bookingFor({
+          property: {
+            newClient: {
+              clientName: 'Tom Nguyen',
+              kind: 'person',
+              addressLine: '12 Wattle St',
+              suburb: 'Wellard',
+              state: 'WA',
+              postcode: '6170',
+            },
+          },
+        }),
+      },
+      T0 - 60_000,
+    )
+    const item = refused(waiting, MATCHED)
+    const fake = fakeDeps(item)
+    const { sheet } = mount(item)
+    expect(sheet.current().props.footer?.choices).toHaveLength(2)
+    // Book on Jane Nguyen and Book as a new client above Discard and Edit.
+    let tall = 236
+    sheet.current().props.footerRef.current = {
+      getBoundingClientRect: () => ({ height: tall }),
+    }
+    sheet.rerender()
+    expect(sheet.current().props.footerHeight).toBe(236)
+    sheet.current().props.onChoice({
+      kind: 'bookAsNew',
+      label: 'Book as a new client',
+    })
+    await settle()
+    expect(fake.ops).toEqual(['book-as-new'])
+    // Waiting again: its one row, 69 tall where nothing held it.
+    at.item = waiting
+    tall = 69
+    sheet.rerender()
+    expect(sheet.current().props.footer?.choices).toBeUndefined()
+    expect(sheet.current().props.footerHeight).toBe(236)
+    // A line coming in taller still: it grows, and is held there.
+    tall = 300
+    sheet.rerender()
+    expect(sheet.current().props.footerHeight).toBe(300)
+    tall = 69
+    at.item = { ...waiting, state: 'sent', result: { id: 'j1' }, sentAt: 1 }
+    sheet.rerender()
+    expect(sheet.current().props.footer).toBeNull()
+    expect(sheet.current().props.holdFooter).toBe(true)
+    expect(sheet.current().props.footerHeight).toBe(300)
+    sheet.unmount()
+    // Opened afresh: nothing held from before.
+    fakeDeps(waiting)
+    const again = mount(waiting)
+    expect(again.sheet.current().props.footerHeight).toBeNull()
+    again.sheet.unmount()
+  })
+
+  /** The words saying why, as far as bringing them into view goes. */
+  const wordsOf = (sheet: { current: () => Body }) => {
+    const words = { scrollIntoView: vi.fn() }
+    sheet.current().props.wordsRef.current = words
+    return words.scrollIntoView
+  }
+
+  test('opened on a client the server found, whose ways to book it fill the footer: the words saying why are brought into view once the sheet has slid up, and only then', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    const item = refused(itemFor('u1', {}, T0 - 60_000), MATCHED)
+    fakeDeps(item)
+    const { sheet } = mount(item)
+    const scrolled = wordsOf(sheet)
+    // Still sliding up: where the words are now isn't where it stops.
+    vi.advanceTimersByTime(SHEET_RISE_MS - 1)
+    expect(scrolled).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    // Nearest: on a phone with room for them, nothing moves.
+    expect(scrolled).toHaveBeenCalledExactlyOnceWith({
+      block: 'nearest',
+      behavior: 'smooth',
+    })
+    sheet.rerender()
+    vi.advanceTimersByTime(SHEET_RISE_MS * 4)
+    expect(scrolled).toHaveBeenCalledOnce()
+    sheet.unmount()
+  })
+
+  test('never for one landing while the sheet is open, under a thumb, nor for work at the site, whose Send and Edit are one row', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    const item = itemFor('u1', {}, T0 - 60_000)
+    fakeDeps(item)
+    const { sheet } = mount(item)
+    const scrolled = wordsOf(sheet)
+    at.item = refused(item, MATCHED)
+    sheet.rerender()
+    vi.advanceTimersByTime(SHEET_RISE_MS * 4)
+    expect(scrolled).not.toHaveBeenCalled()
+    sheet.unmount()
+
+    const booked = refused(itemFor('u1', {}, T0 - 60_000), BOOKED)
+    fakeDeps(booked)
+    const opened = mount(booked).sheet
+    const notScrolled = wordsOf(opened)
+    vi.advanceTimersByTime(SHEET_RISE_MS * 4)
+    expect(notScrolled).not.toHaveBeenCalled()
+    opened.unmount()
   })
 })
 

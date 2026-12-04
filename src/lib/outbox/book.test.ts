@@ -576,7 +576,7 @@ function press(
   session = p.session,
   args: SendableBooking = ARGS,
   checks?: BookingChecks,
-  how?: { straight?: boolean },
+  how?: { again?: boolean },
 ) {
   const outcome: { value?: unknown; error?: unknown; done: boolean } = {
     done: false,
@@ -1000,22 +1000,60 @@ describe('the sheet’s own checks (`matchCheck`, `siteCheck`; the matching plan
     expect(p.sheet.booked).toHaveBeenCalledTimes(1)
   })
 
-  test('a booking kept on the phone goes without them, as it always has, until 2c-J', async () => {
+  test('a booking kept on the phone keeps them, and goes with them, answered by the sheet while it waits (2c-J)', async () => {
     const p = await phone()
-    press(p, draft(), p.session, ARGS, CHECKS)
+    const forNewClient = bookingFor({
+      property: {
+        newClient: {
+          clientName: 'Priya Shah',
+          kind: 'person',
+          addressLine: '88 Marine Parade',
+          suburb: 'Cottesloe',
+          state: 'WA',
+          postcode: '6011',
+          phone: '0412 345 678',
+        },
+      },
+    }) as SendableBooking
+    press(p, draft(), p.session, forNewClient, CHECKS)
     await flush()
     expect(p.convex.calls).toHaveLength(1)
-    expect(p.convex.calls[0].args).toMatchObject({ asMembership: M1 })
-    expect(p.convex.calls[0].args).not.toHaveProperty('matchCheck')
-    expect(p.convex.calls[0].args).not.toHaveProperty('siteCheck')
-    expect(stored(p)).not.toHaveProperty('matchCheck')
-    expect(JSON.stringify(stored(p))).not.toContain('siteCheck')
+    expect(p.convex.calls[0].args).toMatchObject({
+      asMembership: M1,
+      ...CHECKS,
+    })
+    // Kept as what they found, never as the call's arguments.
+    expect(stored(p)?.checks).toStrictEqual({
+      dismissed: ['c-ray'],
+      seen: [{ propertyId: 'p1', at: NOW }],
+      seenSeries: [],
+    })
+    expect(JSON.stringify(stored(p))).not.toContain('matchCheck')
   })
 
-  test('sent again at once after a refusal that named only what was booked past (`straight`): straight, never kept first, so the sheet says nothing of keeping it and it isn’t on the phone even for a moment', async () => {
+  test('…at a site that exists, the site’s check alone goes, as the straight call’s would', async () => {
+    const p = await phone()
+    press(p, draft(), p.session, ARGS, { siteCheck: CHECKS.siteCheck })
+    await flush()
+    expect(p.convex.calls[0].args).toMatchObject({
+      asMembership: M1,
+      siteCheck: CHECKS.siteCheck,
+    })
+    expect(p.convex.calls[0].args).not.toHaveProperty('matchCheck')
+  })
+
+  test('…and a press with none keeps none, and sends none', async () => {
+    const p = await phone()
+    press(p, draft(), p.session, ARGS)
+    await flush()
+    expect(p.convex.calls[0].args).not.toHaveProperty('siteCheck')
+    expect(stored(p)).not.toHaveProperty('checks')
+  })
+
+  test('sent again at once after a refusal of a straight call that named only what was booked past (`again`): straight, never kept first, so the sheet says nothing of keeping it and it isn’t on the phone even for a moment', async () => {
     const p = await phone()
     const { outcome } = press(p, draft(), p.session, ARGS, CHECKS, {
-      straight: true,
+      again: true,
     })
     await flush()
     expect(p.sheet.path.mock.calls).toEqual([['direct']])
@@ -1030,6 +1068,49 @@ describe('the sheet’s own checks (`matchCheck`, `siteCheck`; the matching plan
     await flush()
     expect(outcome.value).toEqual({ outcome: 'sent', id: 'job-1' })
     expect(p.sheet.booked).toHaveBeenCalledTimes(1)
+  })
+
+  test('…but after a refusal of the booking kept, sent by the sender while the sheet waited (2c-J): kept afresh under the draft’s ids and sent so again, never straight, so the phone still has it if the line drops', async () => {
+    const p = await phone()
+    const d = draft()
+    const first = press(p, d, p.session, ARGS, CHECKS)
+    await flush()
+    expect(p.convex.calls).toHaveLength(1)
+    expect(p.convex.calls[0].args).toMatchObject({
+      asMembership: M1,
+      siteCheck: CHECKS.siteCheck,
+    })
+    const row = { propertyId: 'p1', at: NOW + 3_600_000, scheduledAt: NOW }
+    p.convex.calls[0].reject(
+      new ConvexError({ code: 'SITE_BOOKED', rows: [row] }),
+    )
+    await flush()
+    expect(first.outcome.error).toBeInstanceOf(ConvexError)
+    expect(stored(p)).toBeUndefined()
+    p.sheet.path.mockClear()
+    const anyway: BookingChecks = {
+      ...CHECKS,
+      siteCheck: {
+        seen: [
+          ...(CHECKS.siteCheck?.seen ?? []),
+          { propertyId: 'p1' as Id<'properties'>, at: row.at },
+        ],
+        seenSeries: [],
+      },
+    }
+    const again = press(p, d, p.session, ARGS, anyway, { again: true })
+    await flush()
+    expect(p.sheet.path.mock.calls[0]).toEqual(['keeping'])
+    expect(stored(p)?.requestId).toBe(REQUEST)
+    expect(p.convex.calls).toHaveLength(2)
+    expect(p.convex.calls[1].args).toMatchObject({
+      clientRequestId: REQUEST,
+      asMembership: M1,
+      siteCheck: anyway.siteCheck,
+    })
+    p.convex.calls[1].resolve('job-1')
+    await flush()
+    expect(again.outcome.value).toEqual({ outcome: 'sent', id: 'job-1' })
   })
 
   test('the send again says whose booking it is as the call refused did: gone straight as the person’s own after a keep that failed, it goes so again, though the draft handed back is the one the press began with', async () => {
@@ -1050,7 +1131,7 @@ describe('the sheet’s own checks (`matchCheck`, `siteCheck`; the matching plan
       }),
     )
     await flush()
-    const again = press(p, d, p.session, ARGS, CHECKS, { straight: true })
+    const again = press(p, d, p.session, ARGS, CHECKS, { again: true })
     await flush()
     expect(p.convex.calls).toHaveLength(2)
     expect(p.convex.calls[1].args).toMatchObject({
@@ -1076,7 +1157,7 @@ describe('the sheet’s own checks (`matchCheck`, `siteCheck`; the matching plan
       }),
     )
     await flush()
-    press(q, draft(), q.session, ARGS, CHECKS, { straight: true })
+    press(q, draft(), q.session, ARGS, CHECKS, { again: true })
     await flush()
     expect(q.convex.calls[1].args).not.toHaveProperty('asMembership')
   })
@@ -1100,7 +1181,7 @@ describe('the sheet’s own checks (`matchCheck`, `siteCheck`; the matching plan
       // (a Back whose move hasn't landed yet), or the sheet gone.
       if (close === 'discard') p.session.discard()
       else p.session.dispose()
-      const again = press(p, d, p.session, ARGS, CHECKS, { straight: true })
+      const again = press(p, d, p.session, ARGS, CHECKS, { again: true })
       await flush()
       expect(p.convex.calls, close).toHaveLength(1)
       expect(again.outcome.value, close).toEqual({ outcome: 'discarded' })

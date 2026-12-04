@@ -8,16 +8,25 @@ import {
 import { STORE_OP_MS, isReadable } from './outboxSet'
 import {
   beginEditChange,
+  bookAsNewChange,
+  bookOnChange,
   confirmStaleChange,
   discardChange,
   endEditChange,
   renewEditChange,
   replaceChange,
   resendChange,
+  sendPastChange,
   unreplaceChange,
 } from './outboxStore'
 import type { HeldLock, Locks } from './outboxLocks'
-import type { BookingArgs, OutboxDisplay, OutboxItem } from './outboxItem'
+import type {
+  BookingArgs,
+  CheckRefusal,
+  ItemChecks,
+  OutboxDisplay,
+  OutboxItem,
+} from './outboxItem'
 import type { Change, StoreResult } from './outboxStore'
 import type { Sender } from './sender'
 
@@ -244,7 +253,15 @@ function withinStoreOp<T>(landing: Promise<T>): Promise<T | 'late'> {
  */
 export async function replaceItem(
   localId: string,
-  next: { booking: BookingArgs; display: OutboxDisplay },
+  next: {
+    booking: BookingArgs
+    display: OutboxDisplay
+    /** What the Book's own checks found (2c-J), kept with what still holds
+     * of what the booking was booked past (`replaceChange`). */
+    checks?: ItemChecks
+    /** The business's, for whether the day is the same. */
+    timezone?: string
+  },
   deps: ItemDeps,
   replaced?: () => void,
   discarded: () => boolean = () => false,
@@ -419,4 +436,72 @@ export async function sendItem(
   deps.sender.kick()
   if (typeof result === 'object') return 'going'
   return result === 'error' ? 'error' : 'refused'
+}
+
+// ── A refusal of its checks (2c-J) ────────────────────────────────────────
+
+/**
+ * A fix of a refusal of the booking's checks, tapped on its sheet (D5): one
+ * guarded change in the phone's storage (outboxStore.ts `sendPastChange`,
+ * `bookOnChange`, `bookAsNewChange`), for the refusal the sheet showed
+ * (`shown`) alone, putting it back to go under the same request id; then
+ * the sender is woken. `taken`: it no longer needs a look for that refusal
+ * (a second tap, or one in another tab, took it first; or it was changed),
+ * so nothing more was done, and it goes once. `error`: the phone's storage
+ * hadn't answered in time, so it may land yet.
+ */
+async function fixItem(
+  op: string,
+  localId: string,
+  change: (item: OutboxItem) => Change,
+  deps: ItemDeps,
+): Promise<'going' | 'taken' | 'error'> {
+  if (deps.landingHere.has(localId)) return 'error'
+  const result = await deps.change(op, localId, change)
+  deps.sender.kick()
+  if (typeof result === 'object') return 'going'
+  return result === 'error' ? 'error' : 'taken'
+}
+
+/** Send, past work already at the site (`SITE_BOOKED`, `SITE_REPEATS`): it
+ * goes with all of it as seen. */
+export function sendPastItem(
+  localId: string,
+  shown: CheckRefusal,
+  deps: ItemDeps,
+): Promise<'going' | 'taken' | 'error'> {
+  return fixItem('send-past', localId, sendPastChange(shown, deps.now()), deps)
+}
+
+/** Book on a client the server found (`MATCHED_CLIENT`): the booking as
+ * `build` makes it (bookOn.ts `bookOnBooking`) of the booking as the
+ * phone's storage holds it at the change, its card with it. */
+export function bookOnItem(
+  localId: string,
+  shown: CheckRefusal,
+  build: (
+    item: OutboxItem,
+  ) => { booking: BookingArgs; display: OutboxDisplay } | null,
+  deps: ItemDeps,
+): Promise<'going' | 'taken' | 'error'> {
+  return fixItem(
+    'book-on',
+    localId,
+    bookOnChange(shown, build, deps.now()),
+    deps,
+  )
+}
+
+/** Book as a new client, past every client the server found. */
+export function bookAsNewItem(
+  localId: string,
+  shown: CheckRefusal,
+  deps: ItemDeps,
+): Promise<'going' | 'taken' | 'error'> {
+  return fixItem(
+    'book-as-new',
+    localId,
+    bookAsNewChange(shown, deps.now()),
+    deps,
+  )
 }

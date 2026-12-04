@@ -68,6 +68,7 @@ import type {
   OutboxItem,
   SendableBooking,
 } from '#/lib/outbox/outboxItem'
+import { itemChecksOf } from '#/lib/outbox/outboxItem'
 import { bookingDisplay, contactPersonFor } from '#/lib/outbox/outboxRow'
 import {
   pageItemDeps,
@@ -148,6 +149,7 @@ import type {
 } from '#/lib/siteWorkRows'
 import {
   FOUND_WHEN_SAVING,
+  NOTHING_SENT,
   bookingSheetChecks,
   createHoldWait,
   createPressReads,
@@ -214,6 +216,7 @@ import {
   formFromBooking,
   offersNewSite,
   unsentLocalId,
+  unsentSiteAt,
   unsentSites,
   unsentStatus,
   unsentValue,
@@ -916,9 +919,11 @@ function NewJobForm({
       // As it is kept: on a client or site not sent yet, `{ local }`, which
       // is only ever kept, never sent straight (book.ts).
       const kept = asKept(args)
-      // An Edit: in the booking's place, as it is kept (no checks go with
-      // it, as none go with a booking the phone sends), and the form closes
-      // on whatever comes of it, the booking's own sheet saying the rest.
+      // An Edit: in the booking's place, as it is kept, with what this
+      // press's checks found (2c-J), what the booking was sent past before
+      // kept with them while its site and day are the same (outboxStore.ts
+      // `replaceChange`); and the form closes on whatever comes of it, the
+      // booking's own sheet saying the rest.
       if (item !== undefined) {
         const finished = () => {
           onBooked?.()
@@ -926,7 +931,12 @@ function NewJobForm({
         }
         const outcome = await replaceItem(
           item.localId,
-          { booking: kept, display: whoFor(kept).display() },
+          {
+            booking: kept,
+            display: whoFor(kept).display(),
+            checks: itemChecksOf(latestSheetChecks.current(args, NOTHING_SENT)),
+            timezone,
+          },
           pageItemDeps(),
           () => setReplaced(true),
           () => editDiscarded.current,
@@ -942,14 +952,15 @@ function NewJobForm({
         latestSheetChecks.current(args, extra),
       )
       return sendChecked({
-        // Sent again at once, straight, as the send refused went.
+        // Sent again at once as the send refused went: straight after a
+        // straight call, kept afresh after the booking kept.
         send: (extra, again) =>
           booking.session.book(
             kept,
             draft,
             whoFor(kept),
             checks(extra, again),
-            { straight: again },
+            { again },
           ),
         // Only while nothing a check reads was edited since the press.
         asPressed: saveWarnings.asPressed,
@@ -1588,30 +1599,48 @@ function NewJobForm({
       }
     }
     const today = todayKey(timezone)
+    // On a client or site not sent yet (2c-J's D7): at the address the
+    // booking that makes it typed, for that one's client, on this one's
+    // own date, as the server checks it once that one has gone.
+    const unsentAt =
+      mode === 'existing' && unsentPicked !== undefined
+        ? unsentSiteAt(unsentPicked)
+        : null
     const typed =
-      mode === 'site'
-        ? newSite
-        : {
-            addressLine: newClient.addressLine,
-            suburb: newClient.suburb,
-            postcode: newClient.postcode,
-          }
+      unsentAt !== null && unsentAt.mode !== 'existing'
+        ? unsentAt.typed
+        : mode === 'site'
+          ? newSite
+          : {
+              addressLine: newClient.addressLine,
+              suburb: newClient.suburb,
+              postcode: newClient.postcode,
+            }
     const targets =
-      mode === 'existing'
+      unsentAt !== null && unsentAt.mode !== 'existing'
         ? siteTargets(matchIndex, {
-            mode,
-            site: properties.find((p) => p._id === propertyId) ?? null,
-          })
-        : siteTargets(matchIndex, {
-            mode,
+            mode: unsentAt.mode,
             typed,
-            clients:
-              mode === 'site'
-                ? siteClient
-                  ? [siteClient._id]
-                  : []
-                : matchClientsOf(matchRows),
+            clients: unsentAt.clients,
           })
+        : mode === 'existing'
+          ? siteTargets(matchIndex, {
+              mode,
+              site:
+                properties.find(
+                  (p) => p._id === (unsentAt?.propertyId ?? propertyId),
+                ) ?? null,
+            })
+          : siteTargets(matchIndex, {
+              mode,
+              typed,
+              clients:
+                mode === 'site'
+                  ? siteClient
+                    ? [siteClient._id]
+                    : []
+                  : matchClientsOf(matchRows),
+            })
     const work = bookingWork({
       held: openWork.held,
       dayKey: when.dayKey,
@@ -1626,19 +1655,23 @@ function NewJobForm({
         index: matchIndex,
         people,
         typedAddress: typed.addressLine.trim(),
-        // In New site for, booked only ever at the chosen client's site.
-        ...(mode === 'site' ? { bookFor: siteClient?._id ?? null } : {}),
+        // In New site for, booked only ever at the chosen client's site;
+        // on one not sent yet, only ever there (no row books elsewhere).
+        ...(mode === 'site'
+          ? { bookFor: siteClient?._id ?? null }
+          : unsentAt !== null && unsentAt.mode !== 'existing'
+            ? { bookFor: null }
+            : {}),
       },
       uncheckedSeen:
         uncheckedSeen.workDay === workDay ? uncheckedSeen.keys : undefined,
       // A date wholly past the weeks held is the server's to check (M7),
-      // for someone who sees the whole schedule, where the booking goes
-      // straight with `siteCheck`: only with the outbox off, as with it on
-      // whether a press keeps the booking on the phone (which sends none
-      // until 2c-J) is decided at the press itself, not here. The server
-      // checks only work already on its books: a Recurring Job's visits
-      // are made HORIZON_DAYS ahead (`uncheckedRows`).
-      serverChecks: seesEveryJob && !OUTBOX_ENABLED,
+      // for someone who sees the whole schedule: the booking carries
+      // `siteCheck` whether it goes straight or is kept on the phone to go
+      // later (2c-J). The server checks only work already on its books: a
+      // Recurring Job's visits are made HORIZON_DAYS ahead
+      // (`uncheckedRows`).
+      serverChecks: seesEveryJob,
     })
     return {
       matchRows: work.matchRows,
@@ -2147,7 +2180,16 @@ function NewJobForm({
       today: todayKey(timezone),
       at:
         mode === 'existing'
-          ? { mode, site: { addressLine: chosen?.addressLine ?? '' } }
+          ? {
+              mode,
+              // On one not sent yet (2c-J's D7), the address it typed.
+              site: {
+                addressLine:
+                  chosen?.addressLine ??
+                  unsentPicked?.display.addressLine ??
+                  '',
+              },
+            }
           : mode === 'site'
             ? { mode, typed: newSite, bookFor: siteClient?._id ?? null }
             : {

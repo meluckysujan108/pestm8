@@ -43,7 +43,12 @@ export type AnswerContext = {
  * The kinds of answer. Holds: SIGNED_OUT (`Unauthenticated`), TWO_STEP
  * (two-step sign-in not set up), SWITCHED (in someone else's account),
  * PAUSED (the server's kill switch), ACCESS (NO_ACCESS while it can't be
- * told why). Needs a look: ASSIGNEE, SITE_GONE, FIELD. And NEW_ID (the
+ * told why). Needs a look: ASSIGNEE, SITE_GONE, FIELD, and the refusals of
+ * a booking's checks (2c-J): MATCH (a client the caller may be,
+ * `MATCHED_CLIENT`) and DOUBLE_BOOKED (work already at the site,
+ * `SITE_BOOKED`, `SITE_REPEATS`), which the sheet still waiting on it shows
+ * as rows of its panel, and its own sheet otherwise words and fixes
+ * (outboxInset.ts). Nothing moves by itself. And NEW_ID (the
  * request id itself refused), REMOVED (out of the business), SERVER (not a
  * refusal at all), UNSETTLED (heard across a reconnect, so it may follow a
  * commit nobody heard).
@@ -59,6 +64,8 @@ export type AnswerClass =
   | 'ASSIGNEE'
   | 'SITE_GONE'
   | 'FIELD'
+  | 'MATCH'
+  | 'DOUBLE_BOOKED'
   | 'SERVER'
   | 'UNSETTLED'
 
@@ -104,6 +111,10 @@ const SITE_GONE_CODES: ReadonlySet<string> = new Set([
   'NOT_FOUND',
   'MISSING_PROPERTY',
 ])
+const DOUBLE_BOOKED_CODES: ReadonlySet<string> = new Set([
+  'SITE_BOOKED',
+  'SITE_REPEATS',
+])
 
 /**
  * What a refused or failed send means, by its code alone. An answer heard on
@@ -137,6 +148,14 @@ export function classify(error: unknown, ctx: AnswerContext): Classified {
   }
   if (ASSIGNEE_CODES.has(code)) return answer('ASSIGNEE', 'needsLook')
   if (SITE_GONE_CODES.has(code)) return answer('SITE_GONE', 'needsLook')
+  // The server's backstop (convex/lib/findSame.ts), for a booking sent with
+  // its checks: one the server says is booked on an existing client (an
+  // `auto` candidate included: nothing moves without a tap, D4), or beside
+  // work already at the site.
+  if (code === 'MATCHED_CLIENT') return answer('MATCH', 'needsLook')
+  if (DOUBLE_BOOKED_CODES.has(code)) {
+    return answer('DOUBLE_BOOKED', 'needsLook')
+  }
   // INVALID_PHONE, INVALID_EMAIL, INVALID_ABN, INVALID_WORK_ORDER,
   // NOTES_TOO_LONG, INVALID_INTERVAL, TAG_*, FIRST_VISIT_PAST and anything
   // else the server refuses: the booking itself needs changing.

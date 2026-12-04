@@ -41,6 +41,9 @@ import {
   unreplaceChange,
   replaceChange,
   resultChange,
+  bookAsNewChange,
+  bookOnChange,
+  sendPastChange,
   retryOutbox,
   sentBeforeThisLoad,
   setOutboxBackendForTests,
@@ -65,7 +68,7 @@ import {
   personOf,
 } from './outboxStore.fixtures'
 import type { Id } from '../../../convex/_generated/dataModel'
-import type { OutboxItem } from './outboxItem'
+import type { CheckRefusal, ItemChecks, OutboxItem } from './outboxItem'
 import type { OutboxBackend } from './outboxStore'
 
 /**
@@ -897,6 +900,30 @@ describe('a change to an item', () => {
         state: 'sending',
       })
     })
+
+    test('refused on one made on the same booking as another being sent, as this read finds it, whichever tab looked: it goes once that one is answered (2c-J, D7)', async () => {
+      const parent = itemFor('u1')
+      const first = itemFor('u1', {
+        dependsOn: parent.localId,
+        state: 'sending',
+      })
+      const second = itemFor('u1', { dependsOn: parent.localId })
+      const onAnother = itemFor('u1', { dependsOn: 'local-elsewhere' })
+      const backend = await outboxOf('u1', [parent, first, second, onAnother])
+      const epoch = backend.owner?.epoch ?? ''
+      const begin = (item: OutboxItem) =>
+        backend.update(epoch, item.localId, beginSendChange(NOW))
+      expect(await begin(second)).toBe('refused')
+      expect(backend.items.get(second.localId)?.state).toBe('waiting')
+      // Made on another booking: nothing of these holds it.
+      expect(await begin(onAnother)).toMatchObject({ state: 'sending' })
+      await backend.update(
+        epoch,
+        first.localId,
+        answeredChange((item) => ({ ...item, state: 'sent' })),
+      )
+      expect(await begin(second)).toMatchObject({ state: 'sending' })
+    })
   })
 
   test('answered, unlock and a new request id: only on a locked item', async () => {
@@ -1409,6 +1436,328 @@ describe('a change to an item', () => {
       expect([...backend.items.keys()]).toEqual([child.localId])
     })
   })
+
+  describe('its checks (2c-J)', () => {
+    const P = (id: string) => id as Id<'properties'>
+    const C = (id: string) => id as Id<'clients'>
+    const R = (id: string) => id as Id<'recurrences'>
+    const J = (id: string) => id as Id<'jobs'>
+    const DAY = Date.UTC(2026, 9, 27, 1)
+    const KEPT: ItemChecks = {
+      dismissed: [C('c1')],
+      seen: [{ propertyId: P('p1'), at: DAY - 3_600_000, jobId: J('j1') }],
+      seenSeries: [R('r1')],
+      sentPast: true,
+    }
+    const PRESS: ItemChecks = {
+      dismissed: [C('c2')],
+      seen: [{ propertyId: P('p1'), at: DAY + 3_600_000 }],
+      seenSeries: [R('r2')],
+    }
+    const editingOf = (extra: Partial<OutboxItem> = {}) =>
+      itemFor('u1', {
+        checks: KEPT,
+        editing: { tab: 't1', until: NOW + 5 },
+        ...extra,
+      })
+    const edited = (extra: Partial<Parameters<typeof replaceChange>[1]>) => ({
+      booking: bookingFor(),
+      display: DISPLAY,
+      checks: PRESS,
+      timezone: 'Australia/Perth',
+      ...extra,
+    })
+
+    test('an Edit’s Book at the same site on the same day keeps everything it was booked past, with its own', async () => {
+      const phone = await phoneWith(editingOf())
+      const replaced = await phone.change(
+        replaceChange(
+          't1',
+          // Two hours later, the same day in Perth.
+          edited({ booking: bookingFor({ scheduledAt: DAY + 7_200_000 }) }),
+          NOW,
+        ),
+      )
+      expect(replaced).toMatchObject({
+        checks: {
+          dismissed: [C('c2'), C('c1')],
+          seen: [PRESS.seen[0], KEPT.seen[0]],
+          seenSeries: [R('r2'), R('r1')],
+          sentPast: true,
+        },
+      })
+    })
+
+    test.each([
+      ['at another site', { property: { propertyId: P('p2') } }],
+      [
+        'on another day in the business’s zone',
+        // 1am UTC is 9am in Perth; a day on is another day there.
+        { scheduledAt: DAY + 86_400_000 },
+      ],
+    ])(
+      'an Edit’s Book %s keeps its clients, but none of the work: nothing else was shown for there',
+      async (_what, change) => {
+        const phone = await phoneWith(editingOf())
+        const replaced = await phone.change(
+          replaceChange('t1', edited({ booking: bookingFor(change) }), NOW),
+        )
+        expect(replaced).toMatchObject({
+          checks: {
+            dismissed: [C('c2'), C('c1')],
+            seen: PRESS.seen,
+            seenSeries: PRESS.seenSeries,
+          },
+        })
+        expect((replaced as OutboxItem).checks).not.toHaveProperty('sentPast')
+      },
+    )
+
+    test('a day goes by the business’s zone: the same UTC date can be another day there', async () => {
+      // 1am UTC and 5pm UTC the same date: 9am and 1am the next day in Perth.
+      const phone = await phoneWith(editingOf())
+      const replaced = await phone.change(
+        replaceChange(
+          't1',
+          edited({
+            booking: bookingFor({ scheduledAt: DAY + 16 * 3_600_000 }),
+          }),
+          NOW,
+        ),
+      )
+      expect((replaced as OutboxItem).checks?.seen).toEqual(PRESS.seen)
+    })
+
+    test('an Edit’s Book clears a refusal with the problem it made', async () => {
+      const phone = await phoneWith(
+        editingOf({
+          state: 'needsLook',
+          problem: { code: 'SITE_BOOKED', refusal: BOOKED },
+        }),
+      )
+      expect(
+        await phone.change(replaceChange('t1', edited({}), NOW)),
+      ).toMatchObject({ state: 'waiting', problem: null })
+    })
+
+    test('an Edit’s Book on one kept with none keeps the press’s; a press with none keeps none', async () => {
+      const none = await phoneWith(editingOf({ checks: undefined }))
+      expect(
+        await none.change(replaceChange('t1', edited({}), NOW)),
+      ).toMatchObject({ checks: PRESS })
+      const pressed = await phoneWith(editingOf())
+      const replaced = await pressed.change(
+        replaceChange('t1', edited({ checks: undefined }), NOW),
+      )
+      expect(replaced).not.toHaveProperty('checks')
+    })
+
+    const BOOKED: CheckRefusal = {
+      code: 'SITE_BOOKED',
+      rows: [
+        {
+          propertyId: P('p1'),
+          at: DAY,
+          scheduledAt: DAY,
+          series: R('r3'),
+          jobId: J('j3'),
+          jobNumber: 123,
+        },
+      ],
+      more: [{ propertyId: P('p1'), at: DAY + 60_000 }],
+    }
+    const MATCHED: CheckRefusal = {
+      code: 'MATCHED_CLIENT',
+      candidates: [
+        {
+          clientId: C('c5'),
+          name: 'Jane Nguyen',
+          evidence: ['mobile'],
+          auto: false,
+        },
+      ],
+      more: [C('c6')],
+    }
+    const refusedFor = (refusal: CheckRefusal, extra = {}) =>
+      itemFor('u1', {
+        state: 'needsLook',
+        problem: { code: refusal.code, refusal },
+        checks: { dismissed: [C('c1')], seen: [], seenSeries: [] },
+        attempts: 2,
+        serverFailures: 1,
+        ...extra,
+      })
+
+    test('Send past a double booking: it goes again under the same ids, with every row and the rest as seen, and says it was sent past', async () => {
+      const item = refusedFor(BOOKED)
+      const phone = await phoneWith(item)
+      expect(await phone.change(sendPastChange(BOOKED, NOW))).toStrictEqual({
+        ...item,
+        state: 'waiting',
+        problem: null,
+        retryAt: null,
+        holdUntil: null,
+        updatedAt: NOW,
+        checks: {
+          dismissed: [C('c1')],
+          seen: [
+            { propertyId: P('p1'), at: DAY, jobId: J('j3') },
+            { propertyId: P('p1'), at: DAY + 60_000 },
+          ],
+          seenSeries: [R('r3')],
+          sentPast: true,
+        },
+      })
+    })
+
+    test('Send past a Recurring Job: its series and the rest go as seen', async () => {
+      const repeats: CheckRefusal = {
+        code: 'SITE_REPEATS',
+        series: [{ recurrenceId: R('r4'), propertyId: P('p1') }],
+        more: [R('r5')],
+      }
+      const phone = await phoneWith(refusedFor(repeats))
+      expect(await phone.change(sendPastChange(repeats, NOW))).toMatchObject({
+        state: 'waiting',
+        checks: { seenSeries: [R('r4'), R('r5')], sentPast: true },
+      })
+    })
+
+    test('a fix goes once: a second tap, or one in another tab on the sheet as it was, changes nothing', async () => {
+      const phone = await phoneWith(refusedFor(BOOKED))
+      expect(await phone.change(sendPastChange(BOOKED, NOW))).toMatchObject({
+        state: 'waiting',
+      })
+      expect(await phone.change(sendPastChange(BOOKED, NOW + 1))).toBe(
+        'refused',
+      )
+      expect(await phone.change(bookAsNewChange(MATCHED, NOW + 1))).toBe(
+        'refused',
+      )
+    })
+
+    test('a fix is for the refusal shown alone: refused for another since, it changes nothing', async () => {
+      const other: CheckRefusal = {
+        ...BOOKED,
+        rows: [{ ...BOOKED.rows[0], jobNumber: 124 }],
+      }
+      const phone = await phoneWith(refusedFor(other))
+      expect(await phone.change(sendPastChange(BOOKED, NOW))).toBe('refused')
+      // Of another class.
+      const matched = await phoneWith(refusedFor(MATCHED))
+      expect(await matched.change(sendPastChange(MATCHED, NOW))).toBe('refused')
+      const booked = await phoneWith(refusedFor(BOOKED))
+      expect(await booked.change(bookAsNewChange(BOOKED, NOW))).toBe('refused')
+    })
+
+    test('a fix on one that has waited too long counts as the person’s Send', async () => {
+      // Kept at 1,000 (`itemFor`), looked at three days and a moment later.
+      const late = 1_000 + STALE_AFTER_MS + 1
+      const phone = await phoneWith(refusedFor(BOOKED))
+      expect(await phone.change(sendPastChange(BOOKED, late))).toMatchObject({
+        confirmedAt: late,
+      })
+    })
+
+    test('Book as a new client: every client the server named, and the rest, go as dismissed', async () => {
+      const phone = await phoneWith(refusedFor(MATCHED))
+      expect(await phone.change(bookAsNewChange(MATCHED, NOW))).toMatchObject({
+        state: 'waiting',
+        problem: null,
+        checks: { dismissed: [C('c1'), C('c5'), C('c6')] },
+      })
+    })
+
+    test('Book on a client: the booking and its card as given, under the same ids; nothing more dismissed, so a site of theirs there by then is still found', async () => {
+      const item = refusedFor(MATCHED)
+      const phone = await phoneWith(item)
+      const next = {
+        booking: bookingFor({ property: { propertyId: P('p9') } }),
+        display: { ...DISPLAY, clientName: 'Jane Nguyen' },
+      }
+      expect(
+        await phone.change(bookOnChange(MATCHED, () => next, NOW)),
+      ).toStrictEqual({
+        ...item,
+        booking: next.booking,
+        display: next.display,
+        state: 'waiting',
+        problem: null,
+        retryAt: null,
+        holdUntil: null,
+        updatedAt: NOW,
+      })
+      expect(
+        await phone.change(bookOnChange(MATCHED, () => next, NOW + 1)),
+      ).toBe('refused')
+    })
+
+    test('Book on is made of the booking as the phone holds it at the change, never as the sheet drew it: an Edit saved in another tab since, refused the same, is booked on, not undone', async () => {
+      const drawn = refusedFor(MATCHED)
+      // Changed in another tab since (its notes and time), refused again for
+      // the same client, in the same words.
+      const saved = {
+        ...drawn,
+        booking: { ...drawn.booking, notes: 'Dog in yard', scheduledAt: DAY },
+        updatedAt: drawn.updatedAt + 5,
+      }
+      const phone = await phoneWith(saved)
+      const made: Array<OutboxItem> = []
+      const build = (stored: OutboxItem) => {
+        made.push(stored)
+        return {
+          booking: { ...stored.booking, property: { propertyId: P('p9') } },
+          display: { ...stored.display, clientName: 'Jane Nguyen' },
+        }
+      }
+      expect(
+        await phone.change(bookOnChange(MATCHED, build, NOW)),
+      ).toMatchObject({
+        state: 'waiting',
+        booking: {
+          notes: 'Dog in yard',
+          scheduledAt: DAY,
+          property: { propertyId: P('p9') },
+        },
+      })
+      expect(made.map((item) => item.booking.notes)).toEqual(['Dog in yard'])
+      // Nothing made of it: nothing changes.
+      const again = await phoneWith(refusedFor(MATCHED))
+      expect(await again.change(bookOnChange(MATCHED, () => null, NOW))).toBe(
+        'refused',
+      )
+    })
+
+    test('Book on rewrites the cards of the bookings made on it', async () => {
+      const parent = refusedFor(MATCHED)
+      const child = itemFor('u1', {
+        dependsOn: parent.localId,
+        booking: bookingFor({ property: { local: parent.localId } }),
+      })
+      const backend = await outboxOf('u1', [parent, child])
+      const display = {
+        ...DISPLAY,
+        clientName: 'Jane Nguyen',
+        addressLine: '9 Elm St',
+      }
+      await backend.update(
+        backend.owner?.epoch ?? '',
+        parent.localId,
+        bookOnChange(
+          MATCHED,
+          () => ({
+            booking: bookingFor({ property: { propertyId: P('p9') } }),
+            display,
+          }),
+          NOW,
+        ),
+      )
+      expect(backend.items.get(child.localId)?.display).toMatchObject({
+        clientName: 'Jane Nguyen',
+        addressLine: '9 Elm St',
+      })
+    })
+  })
 })
 
 describe('storage that fails', () => {
@@ -1692,6 +2041,23 @@ describe('a page load', () => {
     // One sent in this page load is drawn as it always was.
     const later = itemFor('u1', { state: 'sent' })
     expect(sentBeforeThisLoad(later)).toBe(false)
+  })
+
+  test('keeps one sent made beside another on the same client or site that isn’t yet, for the sender to send its job as seen (2c-J, D7)', async () => {
+    const parent = itemFor('u1', { state: 'sent', result: { id: 'job-1' } })
+    const beside = itemFor('u1', {
+      dependsOn: parent.localId,
+      state: 'sent',
+      result: { id: 'job-2' },
+    })
+    const after = itemFor('u1', { dependsOn: parent.localId })
+    const backend = await outboxOf('u1', [parent, beside, after])
+    await pageFor(backend, 'u1')
+    expect([...backend.items.keys()].sort()).toEqual(
+      [parent.localId, beside.localId, after.localId].sort(),
+    )
+    await peekOutbox()
+    expect(sentBeforeThisLoad(beside)).toBe(true)
   })
 
   test('keeps one sent while an open New Job in another tab offers it, and deletes it as before once none does (2c-I)', async () => {
@@ -2102,6 +2468,28 @@ describe('what the sender adds', () => {
     // Once that one is sent too, it goes.
     phone.backend.items.set(made.localId, { ...made, state: 'sent' })
     expect(await phone.change(sent.localId, forgetSentChange())).toBe('deleted')
+  })
+
+  test('…nor while another made beside it on the same client or site is unsent, which goes with its job as seen (2c-J, D7)', async () => {
+    const parent = itemFor('u1', { state: 'sent', result: { id: 'job-1' } })
+    const beside = itemFor('u1', {
+      booking: bookingFor({ property: { local: parent.localId } }),
+      dependsOn: parent.localId,
+      state: 'sent',
+      result: { id: 'job-2' },
+    })
+    const after = itemFor('u1', {
+      booking: bookingFor({ property: { local: parent.localId } }),
+      dependsOn: parent.localId,
+    })
+    const phone = await phoneWith(parent, beside, after)
+    expect(await phone.change(beside.localId, forgetSentChange())).toBe(
+      'refused',
+    )
+    phone.backend.items.set(after.localId, { ...after, state: 'sent' })
+    expect(await phone.change(beside.localId, forgetSentChange())).toBe(
+      'deleted',
+    )
   })
 
   test('a fresh read has every change since in it, sent ones too, and becomes the page load’s', async () => {
