@@ -18,6 +18,7 @@ import { WeatherCredit } from './WeatherCredit'
 import { OutboxGroup } from './OutboxGroup'
 import {
   outboxDrawn,
+  useBookedOnCards,
   useOutboxDay,
   useOutboxPlaces,
 } from '#/lib/outbox/useOutbox'
@@ -104,6 +105,9 @@ export function DayAgendaPanel({
     mineOnly: mode === 'mine' ? acting.membershipId : null,
   })
   const outboxPlaces = useOutboxPlaces(businessId, selectedKey, timezone)
+  // "Booked on Jane Nguyen" on the cards of jobs the server's rule moved
+  // onto a client the business had (2c-J J3).
+  const bookedOn = useBookedOnCards(businessId, jobs)
   const listedJobs = filteredJobs.filter(
     (job) => !outboxDay.hidden.has(job._id),
   )
@@ -212,6 +216,7 @@ export function DayAgendaPanel({
                   onOpen={onOpenJob}
                   hideTechnician
                   dayShown={selectedKey}
+                  bookedOn={bookedOn?.has(job._id)}
                 />
               ))}
               {!outboxDrawn(outboxDay) &&
@@ -231,6 +236,7 @@ export function DayAgendaPanel({
               weather.cell(row.suburb, row.postcode ?? '', selectedKey)
             }
             grid={AGENDA_GRID}
+            bookedOn={bookedOn}
             className={listedJobs.length > 0 ? 'mt-6' : ''}
           />
           {(outboxDrawn(outboxDay) || listedJobs.length === 0) &&

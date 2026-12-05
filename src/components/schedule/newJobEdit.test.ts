@@ -322,6 +322,41 @@ describe('a client or site not sent yet (2c-I)', () => {
     ])
   })
 
+  test('never one sent that the server moved onto a client the business had (2c-J J3), even sent since the form opened: unless it is the one chosen', () => {
+    const newSite = {
+      newProperty: {
+        clientId: 'c-jane' as Id<'clients'>,
+        addressLine: '12 Wattle St',
+        suburb: 'Bayswater',
+        state: 'WA',
+        postcode: '6053',
+      },
+    }
+    const moved = itemFor(
+      'u1',
+      {
+        booking: { ...booking({}), property: newSite },
+        state: 'sent',
+        sentAt: 5_000,
+        result: { id: 'job-1' },
+        applied: { clientId: 'c-jane' as Id<'clients'>, evidence: ['mobile'] },
+      },
+      1_000,
+    )
+    const plain = { ...moved, localId: 'plain' }
+    delete (plain as { applied?: unknown }).applied
+    // Waiting, moved: still the phone's to make, so still offered.
+    const waiting = { ...moved, localId: 'waiting', state: 'waiting' as const }
+    expect(
+      unsentSites([moved, plain, waiting], undefined, null, 4_000).map(
+        (i) => i.localId,
+      ),
+    ).toEqual(['plain', 'waiting'])
+    expect(unsentSites([moved], undefined, moved.localId, 4_000)).toEqual([
+      moved,
+    ])
+  })
+
   test('the one chosen stays offered whatever has become of it while it is on the phone: an Edit of one made on it opens on it (D-I4)', () => {
     const parent = itemFor(
       'u1',
@@ -368,6 +403,58 @@ describe('a client or site not sent yet (2c-I)', () => {
     // Asked without the form's opening (whether there is anything to pick
     // at all): only those not sent yet.
     expect(unsentSites(all).map((i) => i.localId)).toEqual([waitingOne.localId])
+  })
+
+  test('every row the open form has offered stays where it was, whatever the server’s rule makes of it meanwhile (2c-J J3); a form opened after leaves one sent so moved out', () => {
+    const opened = 10_000
+    const typed = (createdAt: number) =>
+      itemFor(
+        'u1',
+        { booking: { ...booking({}), property: newClient } },
+        createdAt,
+      )
+    // Jane, the newest, is the top row; Tom's under her.
+    const jane = typed(2_000)
+    const tom = typed(1_000)
+    const ids = (items: ReadonlyArray<{ localId: string }>) =>
+      items.map((item) => item.localId)
+    const offered = new Set(ids(unsentSites([jane, tom], undefined, null, 1)))
+    expect([...offered]).toEqual([jane.localId, tom.localId])
+    // Moved onto her site as it went, to be sent again: still her row,
+    // never Tom's sliding into its place.
+    const moved = {
+      ...jane,
+      state: 'waiting' as const,
+      booking: { ...jane.booking, property: { propertyId: 'p-jane' } },
+      applied: { clientId: 'c-jane', evidence: ['name', 'site'] },
+    } as typeof jane
+    expect(
+      ids(unsentSites([moved, tom], undefined, null, opened, offered)),
+    ).toEqual([jane.localId, tom.localId])
+    // Sent so moved while the form is open: still there.
+    const sent = {
+      ...moved,
+      state: 'sent' as const,
+      sentAt: opened + 5,
+      result: { id: 'job-1' },
+    }
+    expect(
+      ids(unsentSites([sent, tom], undefined, null, opened, offered)),
+    ).toEqual([jane.localId, tom.localId])
+    // A form opened after offers only Tom's.
+    expect(ids(unsentSites([sent, tom], undefined, null, opened + 10))).toEqual(
+      [tom.localId],
+    )
+    // Made on another since (another tab's Edit): nothing can be made on
+    // it, offered or not.
+    const onTom = {
+      ...jane,
+      dependsOn: tom.localId,
+      booking: { ...jane.booking, property: { local: tom.localId } },
+    }
+    expect(
+      ids(unsentSites([onTom, tom], undefined, null, opened, offered)),
+    ).toEqual([tom.localId])
   })
 
   test('the one chosen, made on another since (another tab’s Edit), is no longer offered: nothing can be made on it', () => {

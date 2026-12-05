@@ -9,6 +9,7 @@ import { OVERDUE_CHIP } from '#/lib/statusColours'
 import { rq } from '#/lib/routeQueries'
 import {
   outboxDrawn,
+  useBookedOnCards,
   useOutboxDay,
   useOutboxSettled,
 } from '#/lib/outbox/useOutbox'
@@ -22,6 +23,7 @@ import {
 import { HORIZON_DAYS } from '../../../convex/lib/recurrence'
 import { SummaryLine } from './DaySummary'
 import { OutboxChip } from './OutboxChip'
+import { BookedOnLine, useBookedOnShown } from './BookedOn'
 import type { DayPhase } from '#/lib/weekView'
 import type { OutboxDay } from '#/lib/outbox/useOutbox'
 import type { OutboxChip as OutboxChipKind } from '#/lib/outbox/outboxRules'
@@ -297,8 +299,16 @@ function WeekDayWithOutbox({
     mineOnly: outbox.mineOnly,
     inWeek: true,
   })
+  // "Booked on Jane Nguyen" on the blocks of jobs the server's rule moved
+  // onto a client the business had (2c-J J3).
+  const bookedOn = useBookedOnCards(businessId, rows)
   return (
-    <WeekDay {...day} outboxDay={outboxDay} onOpenItem={outbox.onOpenItem} />
+    <WeekDay
+      {...day}
+      outboxDay={outboxDay}
+      onOpenItem={outbox.onOpenItem}
+      bookedOn={bookedOn}
+    />
   )
 }
 
@@ -322,10 +332,13 @@ export function WeekDay({
   onOpenDay,
   outboxDay = null,
   onOpenItem,
+  bookedOn,
 }: WeekDayProps & {
   /** The day's bookings on this phone, as `useOutboxDay` slots them. */
   outboxDay?: OutboxDay | null
   onOpenItem?: (localId: string) => void
+  /** Its jobs flagged "Booked on {client}" (`useBookedOnCards`). */
+  bookedOn?: ReadonlyMap<string, string>
 }) {
   const headingId = `week-day-${dayKey}-heading`
   // A job a booking's slot draws, until the week is drawn afresh, is drawn
@@ -390,6 +403,7 @@ export function WeekDay({
                 timezone={timezone}
                 onOpen={onOpenJob}
                 initial={initials}
+                bookedOn={bookedOn?.has(job._id)}
               />
             </li>
           ))}
@@ -474,6 +488,7 @@ export function WeekDay({
                   timezone={timezone}
                   onOpen={onOpenJob}
                   initial={initials}
+                  bookedOn={bookedOn?.has(slot.row._id)}
                   outbox={
                     slot.chip === null || !onOpenItem
                       ? undefined
@@ -539,14 +554,16 @@ function RecurringToken({
 }
 
 /** A job in the week: the technician's colour as a tint and a rail, the time,
- * who and where, and the status in words. Opens the job. */
-function JobBlock({
+ * who and where, and the status in words. Opens the job. Exported for its
+ * test only. */
+export function JobBlock({
   job,
   timezone,
   onOpen,
   overdue = false,
   initial = false,
   outbox,
+  bookedOn,
 }: {
   job: JobRow
   timezone: string
@@ -560,7 +577,11 @@ function JobBlock({
    * 1.4.1) — some pairs merge for colour-blind readers — so the letter says
    * it too, and the team key above reads the letters. */
   initial?: boolean
+  /** Flagged "Booked on {client}" (2c-J J3), as `JobCard`'s `bookedOn`:
+   * a line under the service and suburb, its words ink on the tint. */
+  bookedOn?: boolean
 }) {
+  const flagShown = useBookedOnShown(outbox ? false : bookedOn)
   const projected = job.status === 'recurring'
   const people = everyoneOnJob(job)
   // Two circles at most, so the client's name keeps its room: past two
@@ -623,6 +644,7 @@ function JobBlock({
         <span className="block truncate text-caption text-ink-2">
           {job.jobType} · {job.suburb}
         </span>
+        {flagShown && <BookedOnLine clientName={job.clientName} onTint />}
         {people.length > 0 && (
           <span className="sr-only">
             , {people.length > 1 ? 'technicians' : 'technician'}{' '}

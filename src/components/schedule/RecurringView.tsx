@@ -110,6 +110,7 @@ export function RecurringView({
   bar = true,
   staffId = 'all',
   sort = 'toBook',
+  first,
   onClearFilters,
 }: {
   business: RecurringBusiness
@@ -125,6 +126,9 @@ export function RecurringView({
   /** Whose services and visits: a membership's id, or 'all'. */
   staffId?: string
   sort?: RecurringSort
+  /** One Recurring Job asked for by its id (the Job section's `?series=`):
+   * by service, its card first and opened. */
+  first?: string
   /** Clear filters, where the person chosen has none of them. */
   onClearFilters?: () => void
 }) {
@@ -201,6 +205,7 @@ export function RecurringView({
             onOpenJob={onOpenJob}
             staffId={staffId}
             sort={sort}
+            first={first}
             onClearFilters={onClearFilters}
           />
         )}
@@ -345,6 +350,7 @@ function ByService({
   onOpenJob,
   staffId,
   sort,
+  first,
   onClearFilters,
 }: {
   business: RecurringBusiness
@@ -353,6 +359,7 @@ function ByService({
   onOpenJob: (jobId: string) => void
   staffId: string
   sort: RecurringSort
+  first?: string
   onClearFilters?: () => void
 }) {
   const { data: services } = useSuspenseQuery(
@@ -396,6 +403,7 @@ function ByService({
       businessSlug={business.slug}
       onOpenJob={onOpenJob}
       sort={sort}
+      first={first}
     />
   )
 }

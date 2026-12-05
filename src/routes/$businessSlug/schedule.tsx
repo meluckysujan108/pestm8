@@ -108,6 +108,7 @@ import { HEADER_ADD_BUTTON } from '#/components/primitives/buttons'
 import { OutboxGroup } from '#/components/schedule/OutboxGroup'
 import {
   outboxDrawn,
+  useBookedOnCards,
   useOutboxDay,
   useOutboxPlaces,
 } from '#/lib/outbox/useOutbox'
@@ -154,6 +155,9 @@ const searchSchema = z.object({
 
 /** A day's cards: two columns from md, the same cards re-flowed. */
 const DAY_GRID = 'flex flex-col gap-2.5 md:grid md:grid-cols-2 md:items-stretch'
+
+/** A day not kept on the phone: no jobs to flag. */
+const NO_JOBS: ReadonlyArray<never> = []
 
 /** How long a navigation in the browser waits for the owner's news (the
  * set-up guide, who joined) before the day shows without it. */
@@ -565,6 +569,10 @@ function ScheduleBody({
     service: filters.service,
     mineOnly: mode === 'mine' ? acting.membershipId : null,
   })
+  // The day's jobs a booking sent from this phone made on a client the
+  // business had, moved there by the server's rule: "Booked on Jane
+  // Nguyen" on their cards (2c-J J3).
+  const bookedOn = useBookedOnCards(business._id, notKept ? NO_JOBS : jobs)
   // On a day not kept, under its "Not on this phone", with no forecast.
   const notKeptOutbox = (
     <OutboxGroup
@@ -1111,6 +1119,7 @@ function ScheduleBody({
                         onOpen={setOpenJobId}
                         hideTechnician
                         dayShown={selectedKey}
+                        bookedOn={bookedOn?.has(job._id)}
                       />
                     ))}
                     {!outboxDrawn(outboxDay) &&
@@ -1131,6 +1140,7 @@ function ScheduleBody({
                     weather.cell(row.suburb, row.postcode ?? '', selectedKey)
                   }
                   grid={DAY_GRID}
+                  bookedOn={bookedOn}
                   className={listedJobs.length > 0 ? 'mt-6' : ''}
                 />
                 {/* Still the last thing on the day, under the group. */}
