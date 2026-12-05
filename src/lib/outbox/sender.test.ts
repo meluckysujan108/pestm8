@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from 'vitest'
 import { QueryClient, hashKey } from '@tanstack/react-query'
 import { convexQuery } from '@convex-dev/react-query'
 import { ConvexError } from 'convex/values'
@@ -22,6 +30,7 @@ import {
   ANSWER_WAIT_MS,
   EARLIER_STINT_MARGIN_MS,
   FIND_WAIT_MS,
+  FLAG_KEEP_MS,
   OUTBOX_TICK_MS,
   PAUSED_HOLD_MS,
   SENT_KEEP_MS,
@@ -31,8 +40,13 @@ import {
   SWITCH_WAIT_MS,
 } from './outboxSet'
 import {
+  beginEditChange,
+  bookAsNewChange,
   checkOutboxOwner,
   confirmStaleChange,
+  endEditChange,
+  markSessionEnded,
+  replaceChange,
   setOutboxBackendForTests,
   writeSignOutTombstone,
 } from './outboxStore'
@@ -49,6 +63,7 @@ import { Sender } from './sender'
 import { duringSwitchStart, resetSwitchGateForTests } from './switchGate'
 import type { QueryKey } from '@tanstack/react-query'
 import type * as TwoStep from '#/lib/twoStep'
+import type * as OutboxSet from './outboxSet'
 import type { Access } from '#/lib/access'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { OutboxChannel } from './outbox'
@@ -73,6 +88,19 @@ vi.mock('#/lib/rootState', () => ({
   signedOutAfterAll,
 }))
 vi.mock('#/lib/connectionLog', () => ({ logConnection: vi.fn() }))
+// Keeping switched on or off (a build's VITE_PESTM8_OUTBOX): as this run's
+// build has it unless a test says. The server's automatic move (2c-J J3)
+// happens only with it on.
+const build = vi.hoisted(() => ({ keeping: null as boolean | null }))
+vi.mock('./outboxSet', async (importOriginal) => {
+  const real = await importOriginal<typeof OutboxSet>()
+  return {
+    ...real,
+    get OUTBOX_ENABLED() {
+      return build.keeping ?? real.OUTBOX_ENABLED
+    },
+  }
+})
 vi.mock('#/lib/twoStep', async (importOriginal) => ({
   ...(await importOriginal<typeof TwoStep>()),
   flagIfTwoStepNeeded: vi.fn(),
@@ -384,6 +412,8 @@ afterEach(() => {
   for (const stop of stops.splice(0)) stop()
   // One test's switch left starting never holds the next one's sends.
   resetSwitchGateForTests()
+  // Keeping as this build has it, whatever a test forced.
+  build.keeping = null
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -923,8 +953,12 @@ describe('its checks (2c-J)', () => {
     ['a client the caller may be', MATCHED],
     ['work already at the site', BOOKED],
   ])(
-    'refused for %s with the sheet waiting: the sheet’s to show, as a field it refused is',
+    'refused for %s with the sheet waiting: the sheet’s to show, as a field it refused is, never moved (keeping on, as the build that moves one)',
     async (_what, refusal) => {
+      // Keeping on whatever this build's flag, so the server's automatic
+      // move (2c-J J3, sender.ts `rewrite`) is there to be passed over:
+      // the sheet's answer is never one.
+      build.keeping = true
       const item = newClientBooking({ checks: CHECKS })
       const { p, outcome, release } = await fromTheSheet(item)
       p.convex.calls[0].reject(refusal)
@@ -940,6 +974,8 @@ describe('its checks (2c-J)', () => {
   )
 
   test('refused after the sheet stopped waiting, though sent as the sheet’s: held for a look, with what the server named, never moved', async () => {
+    // Keeping on whatever this build's flag, as above.
+    build.keeping = true
     const item = newClientBooking({ checks: CHECKS })
     const { p, outcome, release } = await fromTheSheet(item)
     expect(p.convex.calls[0].args.matchCheck).toMatchObject({ by: 'sheet' })
@@ -957,6 +993,8 @@ describe('its checks (2c-J)', () => {
     })
     await vi.advanceTimersByTimeAsync(OUTBOX_TICK_MS)
     expect(p.convex.calls).toHaveLength(1)
+    expect(stored(p, item)).not.toHaveProperty('applied')
+    expect(notes('outbox-rewrite')).toEqual([])
     release()
   })
 
@@ -1509,6 +1547,754 @@ describe('its checks (2c-J)', () => {
   })
 })
 
+describe('the server’s automatic move (2c-J J3)', () => {
+  // The move's builder is loaded as it is needed (sender.ts `rewrite`):
+  // loaded once here, so each test's own load is a cached one, inside the
+  // turns `flush` waits.
+  beforeAll(async () => {
+    await import('./bookOn')
+  })
+  // Only a build with keeping on moves one: the one that flags it.
+  beforeEach(() => {
+    build.keeping = true
+  })
+  afterEach(() => {
+    build.keeping = null
+  })
+  const C = (id: string) => id as Id<'clients'>
+  const P = (id: string) => id as Id<'properties'>
+  const NONE: ItemChecks = { dismissed: [], seen: [], seenSeries: [] }
+  const JANE_TYPED = {
+    newClient: {
+      clientName: 'Jane Nguyen',
+      kind: 'person' as const,
+      addressLine: '12 Wattle St',
+      suburb: 'Bayswater',
+      state: 'WA',
+      postcode: '6053',
+      phone: '0499 888 777',
+    },
+  }
+  /** Jane Nguyen, typed again as a new client, kept with the press's
+   * checks (none found on the phone). */
+  function janeTyped(extra: Partial<OutboxItem> = {}): OutboxItem {
+    return waiting({
+      booking: bookingFor({ property: JANE_TYPED, notes: 'Side gate' }),
+      display: {
+        ...waiting().display,
+        clientName: 'Jane Nguyen',
+        addressLine: '12 Wattle St',
+        suburb: 'Bayswater',
+      },
+      checks: NONE,
+      ...extra,
+    })
+  }
+  /** The server's refusal for Jane, under the automatic rule. */
+  function matched(
+    candidates: Array<Record<string, string | boolean | Array<string>>> = [
+      {
+        clientId: 'c-jane',
+        name: 'Jane Nguyen',
+        kind: 'person',
+        suburb: 'Bayswater',
+        propertyId: 'p-jane',
+        evidence: ['name', 'mobile', 'site'],
+        auto: true,
+      },
+    ],
+    more?: Array<string>,
+  ) {
+    return new ConvexError({
+      code: 'MATCHED_CLIENT',
+      candidates,
+      ...(more && { more }),
+    })
+  }
+
+  test('with keeping switched off, never moved: a look, as before, since nothing there would flag it', async () => {
+    build.keeping = false
+    const item = janeTyped()
+    const p = await phone([item])
+    p.convex.calls[0].reject(matched())
+    await flush()
+    expect(p.convex.calls).toHaveLength(1)
+    expect(stored(p, item)).toMatchObject({
+      state: 'needsLook',
+      problem: { code: 'MATCHED_CLIENT' },
+      booking: { property: JANE_TYPED },
+    })
+    expect(stored(p, item)).not.toHaveProperty('applied')
+    expect(notes('outbox-rewrite')).toEqual([])
+  })
+
+  test('moved onto her site once, under the same request id, with what was typed kept; the second refusal needs a look, never a loop', async () => {
+    const item = janeTyped()
+    const p = await phone([item])
+    expect(p.convex.calls).toHaveLength(1)
+    expect(p.convex.calls[0].args.matchCheck).toEqual({
+      by: 'outbox',
+      dismissed: [],
+    })
+    p.convex.calls[0].reject(matched())
+    await flush()
+    // Sent again at once, at her site, as moved.
+    expect(p.convex.calls).toHaveLength(2)
+    const again = p.convex.calls[1]
+    expect(again.args).toMatchObject({
+      clientRequestId: item.requestId,
+      propertyId: 'p-jane',
+      matchCheck: {
+        by: 'outbox',
+        dismissed: [],
+        applied: { clientId: 'c-jane', evidence: ['name', 'mobile', 'site'] },
+      },
+      siteCheck: { seen: [], seenSeries: [] },
+    })
+    expect(again.args).not.toHaveProperty('newClient')
+    expect(again.stored).toMatchObject({
+      state: 'sending',
+      attempts: 2,
+      serverFailures: 0,
+      booking: { property: { propertyId: 'p-jane' }, notes: 'Side gate' },
+      display: {
+        clientName: 'Jane Nguyen',
+        addressLine: '12 Wattle St',
+        suburb: 'Bayswater',
+      },
+      applied: { clientId: 'c-jane', evidence: ['name', 'mobile', 'site'] },
+      // Her name and mobile are hers: nothing differed, so no caller line.
+      typed: { property: JANE_TYPED, notes: 'Side gate' },
+    })
+    expect(again.stored?.typed).not.toHaveProperty('line')
+    expect(notes('outbox-rewrite')).toEqual([
+      { kind: 'job', to: 'site', moved: true, line: false, dependants: 0 },
+    ])
+    // Refused for a client once more: a look, never a second move.
+    again.reject(matched())
+    await flush()
+    expect(stored(p, item)).toMatchObject({
+      state: 'needsLook',
+      problem: { code: 'MATCHED_CLIENT' },
+      applied: { clientId: 'c-jane' },
+    })
+    await vi.advanceTimersByTimeAsync(OUTBOX_TICK_MS)
+    expect(p.convex.calls).toHaveLength(2)
+    expect(notes('outbox-rewrite')).toHaveLength(1)
+  })
+
+  test('a Recurring Job moved and sent whose first visit was never named (its follow-up lost, on an earlier page): asked once this page load, for its card; one named already, never', async () => {
+    const moved = series(NOW - 40 * 86_400_000, {
+      state: 'sent',
+      sentAt: NOW - 60_000,
+      result: { id: 'rec-1' },
+      applied: { clientId: C('c-jane'), evidence: ['name', 'site'] },
+    })
+    const named = series(NOW - 40 * 86_400_000, {
+      state: 'sent',
+      sentAt: NOW - 60_000,
+      result: { id: 'rec-2', firstJobId: 'job-2' as Id<'jobs'> },
+      applied: { clientId: C('c-amy'), evidence: ['name', 'site'] },
+    })
+    const p = await phone([moved, named])
+    expect(p.convex.open('series')).toHaveLength(1)
+    p.convex.answerFind('series', {
+      kind: 'series',
+      id: 'rec-1',
+      propertyId: 'p-jane',
+      firstJobId: 'job-9',
+    })
+    await flush()
+    expect(stored(p, moved)?.result).toEqual({
+      id: 'rec-1',
+      propertyId: 'p-jane',
+      firstJobId: 'job-9',
+    })
+    expect(stored(p, named)?.result).toEqual(named.result)
+    // Once a page load: not again, whatever wakes it.
+    p.sender.kick()
+    await vi.advanceTimersByTimeAsync(OUTBOX_TICK_MS)
+    await flush()
+    expect(p.convex.watches).toHaveLength(1)
+  })
+
+  test('sent, it is flagged “Booked on” for seven days, and kept that long', async () => {
+    const item = janeTyped()
+    const p = await phone([item])
+    p.convex.calls[0].reject(matched())
+    await flush()
+    p.convex.calls[1].resolve('job-jane')
+    await flush()
+    expect(stored(p, item)).toMatchObject({
+      state: 'sent',
+      result: { id: 'job-jane' },
+      applied: { clientId: 'c-jane' },
+    })
+    await vi.advanceTimersByTimeAsync(SENT_KEEP_MS + OUTBOX_TICK_MS)
+    p.sender.kick()
+    await flush()
+    expect(stored(p, item)).toBeDefined()
+    await vi.advanceTimersByTimeAsync(FLAG_KEEP_MS)
+    p.sender.kick()
+    await flush()
+    expect(stored(p, item)).toBeUndefined()
+  })
+
+  test('at a new site of hers where she has none at the address: the address typed, and the caller line where it fits', async () => {
+    const item = janeTyped()
+    const p = await phone([item])
+    p.convex.calls[0].reject(
+      matched([
+        {
+          clientId: 'c-jane',
+          name: 'Jane Nguyen',
+          kind: 'person',
+          suburb: 'Morley',
+          evidence: ['name', 'email'],
+          auto: true,
+        },
+      ]),
+    )
+    await flush()
+    const again = p.convex.calls[1]
+    expect(again.args).toMatchObject({
+      newProperty: {
+        clientId: 'c-jane',
+        addressLine: '12 Wattle St',
+        suburb: 'Bayswater',
+        state: 'WA',
+        postcode: '6053',
+      },
+      notes: 'Caller’s number: 0499 888 777\nSide gate',
+      matchCheck: { by: 'outbox', applied: { clientId: 'c-jane' } },
+    })
+    expect(again.stored?.typed).toEqual({
+      property: JANE_TYPED,
+      notes: 'Side gate',
+      line: 'Caller’s number: 0499 888 777',
+    })
+    expect(again.stored?.display).toMatchObject({
+      clientName: 'Jane Nguyen',
+      addressLine: '12 Wattle St',
+      suburb: 'Bayswater',
+    })
+    expect(notes('outbox-rewrite')).toEqual([
+      { kind: 'job', to: 'new-site', moved: true, line: true, dependants: 0 },
+    ])
+  })
+
+  test('the client list on the phone: her card from it, her own number, email and client number, and the card of one made on it with it', async () => {
+    const item = janeTyped()
+    const child = { ...dependantOf(item), checks: NONE }
+    const p = await phone([item, child])
+    p.qc.setQueryData(rq.directory(B1).queryKey, {
+      clients: [
+        {
+          _id: C('c-jane'),
+          _creationTime: 1,
+          name: 'Jane Nguyen',
+          kind: 'person',
+          phone: '0400 111 222',
+          email: 'jane@example.com',
+          clientNumber: 7,
+          createdAt: 1,
+        },
+      ],
+      sites: [
+        {
+          _id: P('p-jane'),
+          clientId: C('c-jane'),
+          addressLine: '12 Wattle St',
+          suburb: 'Bayswater',
+          postcode: '6053',
+          createdAt: 1,
+        },
+      ],
+      capped: false,
+    })
+    p.convex.calls[0].reject(matched())
+    await flush()
+    const mine = {
+      clientName: 'Jane Nguyen',
+      clientPhone: '0400 111 222',
+      clientEmail: 'jane@example.com',
+      clientNumber: 7,
+      addressLine: '12 Wattle St',
+    }
+    expect(p.convex.calls[1].stored?.display).toMatchObject(mine)
+    expect(stored(p, child)?.display).toMatchObject(mine)
+  })
+
+  test('no client list on the phone: the mobile and email typed stay on her card where the server found her by them', async () => {
+    const item = janeTyped({
+      booking: bookingFor({
+        property: {
+          newClient: { ...JANE_TYPED.newClient, email: 'jane@example.com' },
+        },
+      }),
+    })
+    const p = await phone([item])
+    p.convex.calls[0].reject(
+      matched([
+        {
+          clientId: 'c-jane',
+          name: 'Jane Nguyen',
+          kind: 'person',
+          propertyId: 'p-jane',
+          evidence: ['name', 'mobile', 'email', 'site'],
+          auto: true,
+        },
+      ]),
+    )
+    await flush()
+    expect(p.convex.calls[1].stored?.display).toMatchObject({
+      clientName: 'Jane Nguyen',
+      clientPhone: '0499 888 777',
+      clientEmail: 'jane@example.com',
+    })
+  })
+
+  test('a caller line that won’t fit in the notes is left out, and nothing says it went in', async () => {
+    const full = 'x'.repeat(990)
+    const item = janeTyped({
+      booking: bookingFor({ property: JANE_TYPED, notes: full }),
+    })
+    const p = await phone([item])
+    p.convex.calls[0].reject(
+      matched([
+        {
+          clientId: 'c-jane',
+          name: 'Jane Nguyen',
+          propertyId: 'p-jane',
+          evidence: ['name', 'site'],
+          auto: true,
+        },
+      ]),
+    )
+    await flush()
+    expect(p.convex.calls[1].args.notes).toBe(full)
+    expect(p.convex.calls[1].stored?.typed).toEqual({
+      property: JANE_TYPED,
+      notes: full,
+    })
+  })
+
+  test('a business moved onto: who rang is the new site’s contact, not a line in the notes', async () => {
+    const item = janeTyped()
+    const p = await phone([item])
+    p.convex.calls[0].reject(
+      matched([
+        {
+          clientId: 'c-ray',
+          name: 'Jane Nguyen',
+          kind: 'business',
+          evidence: ['name', 'email'],
+          auto: true,
+        },
+      ]),
+    )
+    await flush()
+    const again = p.convex.calls[1]
+    expect(again.args).toMatchObject({
+      newProperty: { clientId: 'c-ray', siteContactPhone: '0499 888 777' },
+      notes: 'Side gate',
+    })
+    expect(again.stored?.typed).not.toHaveProperty('line')
+  })
+
+  test('typed as a new site of hers (New site for): booked at her own site there, with no move, no line and no flag', async () => {
+    const item = waiting({
+      booking: bookingFor({
+        property: {
+          newProperty: {
+            clientId: C('c-jane'),
+            addressLine: '12 Wattle St',
+            suburb: 'Bayswater',
+            state: 'WA',
+            postcode: '6053',
+          },
+        },
+        notes: 'Side gate',
+      }),
+      checks: NONE,
+    })
+    const p = await phone([item])
+    p.convex.calls[0].reject(
+      matched([
+        {
+          clientId: 'c-jane',
+          name: 'Jane Nguyen',
+          propertyId: 'p-jane',
+          evidence: ['site'],
+          auto: true,
+        },
+      ]),
+    )
+    await flush()
+    const again = p.convex.calls[1]
+    expect(again.args).toMatchObject({
+      propertyId: 'p-jane',
+      notes: 'Side gate',
+    })
+    // At a site that exists nothing is matched: no `matchCheck` at all.
+    expect(again.args).not.toHaveProperty('matchCheck')
+    expect(again.stored).not.toHaveProperty('applied')
+    expect(again.stored).not.toHaveProperty('typed')
+    expect(again.stored?.display).toEqual(item.display)
+    again.resolve('job-1')
+    await flush()
+    expect(stored(p, item)).toMatchObject({ state: 'sent' })
+    expect(notes('outbox-rewrite')).toEqual([
+      { kind: 'job', to: 'site', moved: false, line: false, dependants: 0 },
+    ])
+  })
+
+  test('a New site for refused for another client’s site, or with no site named: a look', async () => {
+    const newSite = () =>
+      waiting({
+        booking: bookingFor({
+          property: {
+            newProperty: {
+              clientId: C('c-jane'),
+              addressLine: '12 Wattle St',
+              suburb: 'Bayswater',
+              state: 'WA',
+              postcode: '6053',
+            },
+          },
+        }),
+        checks: NONE,
+      })
+    for (const candidate of [
+      { clientId: 'c-other', name: 'Ann Bell', propertyId: 'p-ann' },
+      { clientId: 'c-jane', name: 'Jane Nguyen' } as Record<string, string>,
+    ]) {
+      const item = newSite()
+      const p = await phone([item])
+      p.convex.calls[0].reject(
+        matched([{ ...candidate, evidence: ['site'], auto: true }]),
+      )
+      await flush()
+      expect(stored(p, item)).toMatchObject({ state: 'needsLook' })
+      expect(p.convex.calls).toHaveLength(1)
+      for (const stop of stops.splice(0)) stop()
+    }
+  })
+
+  test.each([
+    [
+      'no candidate under the rule',
+      [{ clientId: 'c-jane', name: 'Jane Nguyen', evidence: [], auto: false }],
+      undefined,
+    ],
+    [
+      'two',
+      [
+        { clientId: 'c-jane', name: 'Jane Nguyen', evidence: [], auto: true },
+        { clientId: 'c-jan', name: 'Jane Nguyen', evidence: [], auto: true },
+      ],
+      undefined,
+    ],
+    [
+      'one named and more counted',
+      [{ clientId: 'c-jane', name: 'Jane Nguyen', evidence: [], auto: true }],
+      ['c-more'],
+    ],
+  ])(
+    'refused for %s: it needs a look, unmoved',
+    async (_what, candidates, more) => {
+      const item = janeTyped()
+      const p = await phone([item])
+      p.convex.calls[0].reject(matched(candidates, more))
+      await flush()
+      expect(stored(p, item)).toMatchObject({
+        state: 'needsLook',
+        booking: item.booking,
+        problem: { code: 'MATCHED_CLIENT' },
+      })
+      expect(stored(p, item)).not.toHaveProperty('applied')
+      expect(p.convex.calls).toHaveLength(1)
+      expect(notes('outbox-rewrite')).toEqual([])
+    },
+  )
+
+  test('a client the person booked past is never moved onto, whatever the server says', async () => {
+    const item = janeTyped({
+      checks: { ...NONE, dismissed: [C('c-jane')] },
+    })
+    const p = await phone([item])
+    p.convex.calls[0].reject(matched())
+    await flush()
+    expect(stored(p, item)).toMatchObject({ state: 'needsLook' })
+    expect(stored(p, item)).not.toHaveProperty('applied')
+    expect(p.convex.calls).toHaveLength(1)
+  })
+
+  test('Book as a new client after a move, then an Edit, then the rule again for her: a look, never moved back', async () => {
+    const item = janeTyped()
+    const p = await phone([item])
+    p.convex.calls[0].reject(matched())
+    await flush()
+    // A second phone made her site meanwhile: refused again, now moved.
+    p.convex.calls[1].reject(matched())
+    await flush()
+    const held = stored(p, item)!
+    expect(held.state).toBe('needsLook')
+    await p.model.change(
+      'book-as-new',
+      item.localId,
+      bookAsNewChange(held.problem!.refusal!, Date.now()),
+    )
+    expect(stored(p, item)).toMatchObject({
+      state: 'waiting',
+      booking: { property: JANE_TYPED, notes: 'Side gate' },
+      checks: { dismissed: [C('c-jane')] },
+    })
+    expect(stored(p, item)).not.toHaveProperty('applied')
+    expect(stored(p, item)).not.toHaveProperty('typed')
+    await flush()
+    // Sent as a new client, past her; refused for her once more (it can't
+    // be, but the phone holds to it): a look.
+    const third = p.convex.calls[2]
+    expect(third.args).toMatchObject({
+      newClient: { clientName: 'Jane Nguyen' },
+      matchCheck: { by: 'outbox', dismissed: ['c-jane'] },
+    })
+    expect(third.args.matchCheck).not.toHaveProperty('applied')
+    third.reject(matched())
+    await flush()
+    expect(stored(p, item)).toMatchObject({ state: 'needsLook' })
+    // An Edit of it, with a press that found nobody: she stays booked past.
+    await p.model.change(
+      'begin-edit',
+      item.localId,
+      beginEditChange('tab-a', Date.now()),
+    )
+    await p.model.change(
+      'replace',
+      item.localId,
+      replaceChange(
+        'tab-a',
+        {
+          booking: stored(p, item)!.booking,
+          display: stored(p, item)!.display,
+          checks: NONE,
+        },
+        Date.now(),
+      ),
+    )
+    await flush()
+    const fourth = p.convex.calls[3]
+    expect(fourth.args.matchCheck).toEqual({
+      by: 'outbox',
+      dismissed: ['c-jane'],
+    })
+    fourth.reject(matched())
+    await flush()
+    expect(stored(p, item)).toMatchObject({ state: 'needsLook' })
+    expect(stored(p, item)).not.toHaveProperty('applied')
+    expect(notes('outbox-rewrite')).toHaveLength(1)
+  })
+
+  test.each([
+    [
+      'its session ended on the server',
+      async () => {
+        await markSessionEnded('u1')
+      },
+    ],
+    [
+      'an Edit’s close, left from a lease run out, landing late',
+      async (p: Phone, item: OutboxItem) => {
+        await p.model.change(
+          'end-edit',
+          item.localId,
+          endEditChange('tab-b', Date.now()),
+        )
+      },
+    ],
+  ])(
+    'changed while the send was out (%s): a look for the refusal, not a move',
+    async (_what, meanwhile) => {
+      const item = janeTyped({
+        // An Edit in another tab, its lease run out before the send.
+        editing: { tab: 'tab-b', until: NOW - 1_000 },
+      })
+      const p = await phone([item])
+      expect(p.convex.calls).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await meanwhile(p, stored(p, item)!)
+      await flush()
+      p.convex.calls[0].reject(matched())
+      await flush()
+      expect(stored(p, item)).toMatchObject({
+        state: 'needsLook',
+        booking: item.booking,
+        problem: { code: 'MATCHED_CLIENT', refusal: matched().data },
+      })
+      expect(stored(p, item)).not.toHaveProperty('applied')
+      expect(p.convex.calls).toHaveLength(1)
+      expect(notes('outbox-rewrite')).toEqual([])
+    },
+  )
+
+  test('a Recurring Job moved the same way: its first visit on her site', async () => {
+    const item = janeTyped({
+      kind: 'series',
+      booking: bookingFor({
+        property: JANE_TYPED,
+        repeat: { count: 3, unit: 'month' },
+      }),
+    })
+    const p = await phone([item])
+    expect(p.convex.calls[0].fn).toBe('recurrences:create')
+    p.convex.calls[0].reject(matched())
+    await flush()
+    const again = p.convex.calls[1]
+    expect(again.fn).toBe('recurrences:create')
+    expect(again.args).toMatchObject({
+      propertyId: 'p-jane',
+      clientRequestId: item.requestId,
+      matchCheck: { by: 'outbox', applied: { clientId: 'c-jane' } },
+    })
+    expect(notes('outbox-rewrite')).toEqual([
+      { kind: 'series', to: 'site', moved: true, line: false, dependants: 0 },
+    ])
+  })
+
+  test('one made on a moved booking: at its job’s site, going as that move with nothing dismissed, and flagged with it once sent', async () => {
+    const parent = janeTyped({
+      state: 'sent',
+      sentAt: NOW - 1_000,
+      result: { id: 'job-jane' },
+      sentKinds: ['job'],
+      booking: bookingFor({ property: { propertyId: P('p-jane') } }),
+      applied: { clientId: C('c-jane'), evidence: ['name', 'mobile', 'site'] },
+      typed: { property: JANE_TYPED, notes: '' },
+    })
+    const child = { ...dependantOf(parent), checks: NONE }
+    const p = await phone([parent, child])
+    // Moved onto a site that exists, it made none: where its job is.
+    p.convex.answerFind('site', null)
+    await flush()
+    p.convex.answerFind('job', {
+      kind: 'job',
+      id: 'job-jane',
+      propertyId: 'p-jane',
+    })
+    await flush()
+    expect(p.convex.calls).toHaveLength(1)
+    expect(p.convex.calls[0].args).toMatchObject({
+      propertyId: 'p-jane',
+      matchCheck: {
+        by: 'outbox',
+        dismissed: [],
+        applied: { clientId: 'c-jane', evidence: ['name', 'mobile', 'site'] },
+      },
+    })
+    expect(notes('outbox-site')).toEqual([{ made: false, via: 'job' }])
+    p.convex.calls[0].resolve('job-child')
+    await flush()
+    // Never written on it: worked out from the one it was made on.
+    expect(stored(p, child)).not.toHaveProperty('applied')
+    expect(stored(p, child)).not.toHaveProperty('typed')
+    await vi.advanceTimersByTimeAsync(SENT_KEEP_MS + OUTBOX_TICK_MS)
+    p.sender.kick()
+    await flush()
+    expect(stored(p, parent)).toBeDefined()
+    expect(stored(p, child)).toBeDefined()
+  })
+
+  test('one made on a moved booking whose caller line is still first in its notes: the line goes first in its own call’s notes too, where it fits, and is never kept on it', async () => {
+    const line = 'Caller’s number: 0499 888 777'
+    const movedWith = (first: string) =>
+      janeTyped({
+        state: 'sent',
+        sentAt: NOW - 1_000,
+        result: { id: 'job-jane' },
+        sentKinds: ['job'],
+        booking: bookingFor({
+          property: { propertyId: P('p-jane') },
+          notes: first,
+        }),
+        applied: { clientId: C('c-jane'), evidence: ['name', 'site'] },
+        typed: { property: JANE_TYPED, notes: 'Side gate', line },
+      })
+    const sentFor = async (parent: OutboxItem, its: string | undefined) => {
+      const made = dependantOf(parent)
+      const child = {
+        ...made,
+        booking: { ...made.booking, notes: its },
+        checks: NONE,
+      }
+      const p = await phone([parent, child])
+      p.convex.answerFind('site', null)
+      await flush()
+      p.convex.answerFind('job', {
+        kind: 'job',
+        id: 'job-jane',
+        propertyId: 'p-jane',
+      })
+      await flush()
+      const call = p.convex.calls[0]
+      expect(stored(p, child)?.booking.notes).toBe(its)
+      for (const stop of stops.splice(0)) stop()
+      return call.args.notes
+    }
+    expect(await sentFor(movedWith(`${line}\nSide gate`), 'Back door')).toBe(
+      `${line}\nBack door`,
+    )
+    expect(await sentFor(movedWith(`${line}\nSide gate`), undefined)).toBe(line)
+    // Too long to take it: its own notes, as they are.
+    const full = 'x'.repeat(990)
+    expect(await sentFor(movedWith(`${line}\nSide gate`), full)).toBe(full)
+    // Taken out of the first's notes by an Edit before it went: the
+    // person's choice, so not put in this one's either.
+    expect(await sentFor(movedWith('Side gate'), 'Back door')).toBe('Back door')
+  })
+
+  test('one made on a booking not moved goes with no match check, as before', async () => {
+    const parent = newClientBooking({
+      state: 'sent',
+      sentAt: NOW - 1_000,
+      result: { id: 'job-1' },
+    })
+    const child = { ...dependantOf(parent), checks: NONE }
+    const p = await phone([parent, child])
+    p.convex.answerFind('site', {
+      kind: 'site',
+      id: 'p-new',
+      propertyId: 'p-new',
+    })
+    await flush()
+    expect(p.convex.calls[0].args).not.toHaveProperty('matchCheck')
+  })
+  test('the move’s builder not loaded within FIND_WAIT_MS (a stalled fetch on a poor line): it needs a look, and the bookings after it still go', async () => {
+    vi.doMock('./bookOn', () => new Promise(() => {}))
+    try {
+      const item = janeTyped()
+      const other = waiting()
+      const p = await phone([item, other])
+      p.convex.calls[0].reject(matched())
+      await flush()
+      expect(stored(p, item)?.state).toBe('sending')
+      expect(p.convex.calls).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(FIND_WAIT_MS)
+      await flush()
+      expect(stored(p, item)).toMatchObject({
+        state: 'needsLook',
+        problem: { code: 'MATCHED_CLIENT' },
+        booking: item.booking,
+      })
+      expect(stored(p, item)).not.toHaveProperty('applied')
+      expect(p.convex.calls).toHaveLength(2)
+      expect(p.convex.calls[1].args.clientRequestId).toBe(other.requestId)
+    } finally {
+      vi.doUnmock('./bookOn')
+    }
+  })
+})
+
 describe('the gates', () => {
   const held = async (
     set: (p: Phone) => void | Promise<unknown>,
@@ -1779,7 +2565,7 @@ describe('the gates', () => {
     })
     // Never the booking's own: where it is now may not be the site it made.
     expect(p.convex.watches.filter((w) => w.args.kind === 'job')).toEqual([])
-    expect(notes('outbox-site')).toEqual([{ made: true }])
+    expect(notes('outbox-site')).toEqual([{ made: true, via: 'stamp' }])
   })
 
   test('no site under its id (sent to a backend from before): where the first booking is now', async () => {
@@ -1803,7 +2589,7 @@ describe('the gates', () => {
     await flush()
     expect(p.convex.calls).toHaveLength(1)
     expect(p.convex.calls[0].args).toMatchObject({ propertyId: 'p7' })
-    expect(notes('outbox-site')).toEqual([{ made: false }])
+    expect(notes('outbox-site')).toEqual([{ made: false, via: 'job' }])
   })
 
   test('what the first made wiped for good since, or the first gone from the phone: it needs a look (NOT_FOUND)', async () => {
@@ -1962,7 +2748,7 @@ describe('the gates', () => {
     expect(notes('outbox-site')).toEqual([
       { refused: 'SERVER_BROKE' },
       { refused: 'none' },
-      { made: true },
+      { made: true, via: 'stamp' },
     ])
   })
 

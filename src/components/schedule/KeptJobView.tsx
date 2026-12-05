@@ -197,6 +197,7 @@ export function KeptJobView({
   roster,
   head = NO_HEAD,
   outbox,
+  bookedOn,
 }: {
   job: DayRow
   /** When the day was last known right (`keeper.findDayRow`). */
@@ -216,6 +217,12 @@ export function KeptJobView({
    * so the sheet's can't-reach notice stays.
    */
   outbox?: { chip: ReactNode; inset: ReactNode }
+  /**
+   * "Booked on Jane Nguyen" (2c-J J3, `BookedOnPanel`): under the Property
+   * card, where the live sheet has it, so it stays put as that sheet takes
+   * this one's place; the line saying why comes after it.
+   */
+  bookedOn?: ReactNode
 }) {
   useShowsKept(outbox === undefined)
   const { readOnly, clientNumber } = head
@@ -435,6 +442,8 @@ export function KeptJobView({
           </div>
         )}
       </Section>
+
+      {bookedOn}
 
       {/* Why it can't be changed, under who to call: everything above it
           stays where the live sheet has it. */}

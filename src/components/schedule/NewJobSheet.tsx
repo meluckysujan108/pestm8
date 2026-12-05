@@ -589,15 +589,33 @@ function NewJobForm({
   // from, and since when one on the phone sent stays in the picker.
   const [openedAt] = useState(() => Date.now())
   const chosenUnsent = unsentLocalId(propertyId)
+  // Every booking on the phone the picker has offered while the form is
+  // open: offered still, where it was, whatever has become of it since
+  // (the server's rule moving it onto a client's site, 2c-J J3), so no row
+  // under the person's thumb goes (`unsentSites`' `offered`).
+  const [offeredOnce, setOfferedOnce] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
   const unsentItems = useMemo(() => {
     if (keptHere === null || !offersUnsent) return null
-    const offered = unsentSites(keptHere, item, chosenUnsent, openedAt)
+    const offered = unsentSites(
+      keptHere,
+      item,
+      chosenUnsent,
+      openedAt,
+      offeredOnce,
+    )
     // Keeping switched off, nothing new is made on a booking not sent yet:
     // an Edit of one made on one (D14) is offered that one alone.
     return OUTBOX_ENABLED
       ? offered
       : offered.filter((unsent) => unsent.localId === chosenUnsent)
-  }, [keptHere, offersUnsent, item, chosenUnsent, openedAt])
+  }, [keptHere, offersUnsent, item, chosenUnsent, openedAt, offeredOnce])
+  if (unsentItems?.some((unsent) => !offeredOnce.has(unsent.localId))) {
+    setOfferedOnce(
+      new Set([...offeredOnce, ...unsentItems.map((unsent) => unsent.localId)]),
+    )
+  }
   // Each offered stays on the phone while it is, sent or not: no sweep or
   // ten-minute forget takes a row from the open picker, a choice of it from
   // the form, or the site from a booking made on it (`useHoldOffered`).

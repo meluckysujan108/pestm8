@@ -18,6 +18,7 @@ import { contactToCall } from '../../../convex/lib/siteContact'
 import { OVERDUE_CHIP } from '#/lib/statusColours'
 import { WeatherStrip } from './WeatherStrip'
 import { OutboxChip } from './OutboxChip'
+import { BookedOnLine, useBookedOnShown } from './BookedOn'
 import type { JobStatus } from '#/components/primitives/StatusPill'
 import type { OutboxChip as OutboxChipKind } from '#/lib/outbox/outboxRules'
 import type { WeatherCell } from '#/lib/weather'
@@ -115,6 +116,7 @@ export function JobCard({
   hideActions = false,
   dayShown,
   outbox,
+  bookedOn,
 }: {
   job: JobRow
   /** The forecast for the job's suburb, where there is one — within the
@@ -152,7 +154,16 @@ export function JobCard({
    * is the card's, the series' interval on the right included.
    */
   outbox?: { chip: OutboxChipKind; lineLive: boolean; onOpen: () => void }
+  /**
+   * The job a booking sent from this phone made on a client the business
+   * already had, moved there by the server's rule rather than made as typed
+   * (2c-J J3, `useBookedOnCards`): "Booked on Jane Nguyen" under the
+   * suburb. Undefined while the phone's bookings can't be read. Never on a
+   * booking's own card (`outbox`), whose chip says what matters first.
+   */
+  bookedOn?: boolean
 }) {
+  const flagShown = useBookedOnShown(outbox ? false : bookedOn)
   /**
    * The card is a frame, not a button. Opening the job is one button inside
    * it, holding everything that describes the job, so anything else that
@@ -309,6 +320,9 @@ export function JobCard({
             <span className="mt-0.5 block truncate text-caption text-muted">
               {job.suburb}
             </span>
+            {/* Under the suburb, inside the block the Map is level with, so
+                the Map stays where it is. */}
+            {flagShown && <BookedOnLine clientName={job.clientName} />}
           </span>
 
           <span className="block border-t border-hairline-2 pt-1.5">

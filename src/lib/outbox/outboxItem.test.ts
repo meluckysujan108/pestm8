@@ -2,19 +2,26 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { checkClientRequestId } from '../../../convex/lib/clientRequest'
 import { create as createJob } from '../../../convex/jobs'
 import { create as createSeries } from '../../../convex/recurrences'
+import { matchEvidence } from '../../../convex/schema'
 import {
+  APPLIED_EVIDENCE,
   OUTBOX_V,
+  appliedOf,
   bookingCall,
+  chainOf,
   checksToSend,
+  flagOf,
+  inheritedApplied,
   itemChecksOf,
   itemFromBooking,
   newRequestId,
   sameSite,
   uuidFromBytes,
 } from './outboxItem'
-import { DISPLAY, bookingFor } from './outboxStore.fixtures'
+import { FLAG_KEEP_MS } from './outboxSet'
+import { DISPLAY, bookingFor, itemFor } from './outboxStore.fixtures'
 import type { Id } from '../../../convex/_generated/dataModel'
-import type { ItemChecks, SendableBooking } from './outboxItem'
+import type { ItemChecks, OutboxItem, SendableBooking } from './outboxItem'
 
 /**
  * A kept booking, and the one mapping from what New Job holds to the
@@ -462,5 +469,125 @@ describe('the checks it carries (2c-J)', () => {
       }),
     ).toBe(false)
     expect(sameSite(site, SITES['a new client'])).toBe(false)
+  })
+})
+
+describe('a booking the server moved onto a client it had (2c-J J3)', () => {
+  const C = (id: string) => id as Id<'clients'>
+  const P = (id: string) => id as Id<'properties'>
+  const APPLIED = { clientId: C('c-jane'), evidence: ['name' as const] }
+  const NOW = 10 * 86_400_000
+  const sent = (extra: Partial<OutboxItem> = {}): OutboxItem =>
+    itemFor('u1', {
+      state: 'sent',
+      sentAt: NOW - 60_000,
+      result: { id: 'job-1' },
+      applied: APPLIED,
+      ...extra,
+    })
+
+  test('why it was moved is kept in the server’s own words, each once, and only those', () => {
+    expect([...APPLIED_EVIDENCE].sort()).toEqual(
+      matchEvidence.members.map((member) => member.value).sort(),
+    )
+    expect(
+      appliedOf({
+        clientId: C('c-jane'),
+        evidence: ['name', 'mobile', 'name', 'birthday'],
+      }),
+    ).toStrictEqual({ clientId: C('c-jane'), evidence: ['name', 'mobile'] })
+  })
+
+  test('its chain: the booking and every one made on it, from any of them', () => {
+    const parent = itemFor('u1')
+    const a = itemFor('u1', { dependsOn: parent.localId })
+    const b = itemFor('u1', { dependsOn: parent.localId })
+    const other = itemFor('u1')
+    const all = [parent, a, b, other]
+    for (const each of [parent, a, b]) {
+      expect(chainOf(each, all).map((item) => item.localId)).toEqual([
+        parent.localId,
+        a.localId,
+        b.localId,
+      ])
+    }
+    expect(chainOf(other, all)).toEqual([other])
+    expect(inheritedApplied(a, [{ ...parent, applied: APPLIED }, a])).toBe(
+      APPLIED,
+    )
+    expect(inheritedApplied(a, all)).toBeUndefined()
+    expect(inheritedApplied(parent, [{ ...parent, applied: APPLIED }])).toBe(
+      undefined,
+    )
+  })
+
+  test('flagged once sent, for seven days, until Got it; one made on it for its move', () => {
+    const parent = sent()
+    const child = sent({ dependsOn: parent.localId })
+    delete (child as { applied?: unknown }).applied
+    const all = [parent, child]
+    expect(flagOf(parent, all, NOW)).toStrictEqual({
+      localId: parent.localId,
+      applied: APPLIED,
+      inherited: false,
+    })
+    expect(flagOf(child, all, NOW)).toStrictEqual({
+      localId: child.localId,
+      applied: APPLIED,
+      inherited: true,
+    })
+    const end = parent.sentAt! + FLAG_KEEP_MS
+    expect(flagOf(parent, all, end - 1)).not.toBeNull()
+    expect(flagOf(parent, all, end)).toBeNull()
+    const gotIt = { ...parent, gotIt: true as const }
+    expect(flagOf(gotIt, [gotIt, child], NOW)).toBeNull()
+    expect(flagOf(child, [gotIt, child], NOW)).toBeNull()
+  })
+
+  test('never flagged unsent, answered without a booking, or never moved (a New site for one goes as typed)', () => {
+    const waiting = sent({ state: 'waiting', sentAt: null, result: null })
+    const unanswered = sent({ result: null })
+    const plain = itemFor('u1', {
+      state: 'sent',
+      sentAt: NOW - 60_000,
+      result: { id: 'job-2' },
+    })
+    const newer = sent({ v: OUTBOX_V + 1 })
+    for (const item of [waiting, unanswered, plain, newer]) {
+      expect(flagOf(item, [item], NOW)).toBeNull()
+    }
+  })
+
+  test('sends the move with its checks whatever it goes to, as the outbox’s, and with nothing dismissed for one made on it', () => {
+    const CHECKS: ItemChecks = {
+      dismissed: [C('c1')],
+      seen: [{ propertyId: P('p1'), at: 1 }],
+      seenSeries: [],
+    }
+    const site = { propertyId: P('p-jane') }
+    expect(
+      checksToSend(CHECKS, site, 'sheet', undefined, undefined, {
+        applied: APPLIED,
+        inherited: false,
+      }),
+    ).toStrictEqual({
+      matchCheck: { by: 'outbox', dismissed: [C('c1')], applied: APPLIED },
+      siteCheck: { seen: CHECKS.seen, seenSeries: [] },
+    })
+    expect(
+      checksToSend(
+        undefined,
+        { propertyId: P('p-parent') },
+        'outbox',
+        undefined,
+        undefined,
+        {
+          applied: APPLIED,
+          inherited: true,
+        },
+      ),
+    ).toStrictEqual({
+      matchCheck: { by: 'outbox', dismissed: [], applied: APPLIED },
+    })
   })
 })

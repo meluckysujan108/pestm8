@@ -26,7 +26,11 @@ import type { JobRow } from '#/components/schedule/JobCard'
 import type { LatchRow } from '#/lib/outbox/latchSlots'
 import { useAccess, useActing, useCan, useViewMode } from '#/lib/access'
 import { jobTabShows } from '#/lib/outbox/outboxList'
-import { useFirstDrawOffer, useOutboxList } from '#/lib/outbox/useOutbox'
+import {
+  useBookedOnCards,
+  useFirstDrawOffer,
+  useOutboxList,
+} from '#/lib/outbox/useOutbox'
 import {
   JOBS_PAGE,
   jobsFirstPage,
@@ -51,6 +55,9 @@ import { OVERDUE_CHIP } from '#/lib/statusColours'
 import { useJobsWeather } from '#/lib/weather'
 import { WeatherCredit } from '#/components/schedule/WeatherCredit'
 import { ChevronRight } from 'lucide-react'
+
+/** No card flagged: the tab reached on a full page load, or by Back. */
+const NO_FLAGS: ReadonlyMap<string, string> = new Map()
 
 export const Route = createFileRoute('/$businessSlug/job/')({
   validateSearch: z.object({
@@ -217,6 +224,12 @@ function JobListPage() {
       mine: mode === 'mine' ? acting.membershipId : null,
     }),
   })
+  // "Booked on Jane Nguyen" on the cards of jobs the server's rule moved
+  // onto a client the business had (2c-J J3). A line in a card moves every
+  // card under it, so as the group above: only where the tab was reached
+  // in the app (`offered`), never on a full page load or Back.
+  const bookedOnCards = useBookedOnCards(business._id, listRows)
+  const bookedOn = offered ? bookedOnCards : NO_FLAGS
   // Revealed from the list as it draws, the jobs the slots draw left out:
   // one that comes in at the top as its booking is sent takes no card of
   // the revealed, so the last stays and "Show more jobs" doesn't move up.
@@ -363,6 +376,7 @@ function JobListPage() {
           onOpenJob={openJob}
           weatherOf={weather.cellFor}
           grid="flex flex-col gap-2.5 md:grid md:grid-cols-2 md:items-stretch xl:grid-cols-3"
+          bookedOn={bookedOn}
           className="mb-6"
         />
 
@@ -420,6 +434,7 @@ function JobListPage() {
                   weather={weather.cellFor(job)}
                   timezone={business.timezone}
                   onOpen={openJob}
+                  bookedOn={bookedOn?.has(job._id)}
                 />
               ))}
               {/* The next page's cards, as cards in the same grid, so the

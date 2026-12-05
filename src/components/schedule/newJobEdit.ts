@@ -57,7 +57,10 @@ export function unsentLocalId(value: string): string | null {
  * (`LEFT_ON_PHONE`): it may already be booked, its client and site with it,
  * so a booking for them goes at the site in the client list once it is
  * there; unless it is the one chosen, which says it needs a look
- * (`unsentStatus`).
+ * (`unsentStatus`). Nor one sent that the server moved onto a client the
+ * business had (2c-J J3, `applied`), unless chosen: what it made is that
+ * client's, under their name in the client list, not a new one of the
+ * phone's.
  */
 export function unsentSites(
   items: ReadonlyArray<OutboxItem>,
@@ -74,6 +77,14 @@ export function unsentSites(
    * picker may be open. The site it made comes into "Added recently" as
    * any site added meanwhile does. Left out: only those not sent yet. */
   openedAt?: number,
+  /** Every booking this open form's picker has offered (`localId`s): still
+   * offered, where it was, while it is in `items`, whatever has become of
+   * it since, so no row under the person's thumb goes. Above all, one the
+   * server's rule moved meanwhile (2c-J J3: onto a client's site, booked
+   * at `{ propertyId }`, or sent so moved): a booking made on it goes as
+   * that move (`inheritedApplied`). A form opened after leaves a sent one
+   * so moved out, as above. Never once it is made on another itself. */
+  offered?: ReadonlySet<string>,
 ): Array<OutboxItem> {
   if (
     editing !== undefined &&
@@ -91,7 +102,9 @@ export function unsentSites(
         item.localId !== editing?.localId &&
         item.dependsOn === undefined &&
         (item.localId === chosen ||
-          ((item.state !== 'sent' || sentSinceOpened(item)) &&
+          offered?.has(item.localId) === true ||
+          ((item.state !== 'sent' ||
+            (sentSinceOpened(item) && item.applied === undefined)) &&
             !leftOnPhone(item) &&
             ('newClient' in item.booking.property ||
               'newProperty' in item.booking.property))),

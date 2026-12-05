@@ -492,9 +492,11 @@ export function checkRefusalWords(
     const names = refusal.candidates.map((c) => labels.get(c.clientId) ?? '')
     // A new site for a client chosen: the server found that client, the
     // booking's own, has the address already. Booked at that site, it goes,
-    // as New Job's panel says it ("Book at this site").
+    // as New Job's panel says it ("Book at this site"). One the server's
+    // rule moved there from a new client (2c-J J3) can still go as typed.
     if ('newProperty' in item.booking.property) {
-      return `Could not book this job: ${listed(names)} already ${names.length === 1 ? 'has' : 'have'} ${address}. Book it at this site, or discard it.`
+      const or = typedNewClient(item) ? 'or as a new client' : 'or discard it'
+      return `Could not book this job: ${listed(names)} already ${names.length === 1 ? 'has' : 'have'} ${address}. Book it at this site, ${or}.`
     }
     // Two named alike, name and suburb, told apart only by the buttons (a
     // number, how they were found): each name more than one has is counted,
@@ -578,6 +580,12 @@ export function checkRefusalWords(
   return `${address} ${has} ${what}. ${then}`
 }
 
+/** Typed as a new client, and moved onto one the business had by the
+ * server's automatic rule (2c-J J3): Book as a new client puts it back. */
+function typedNewClient(item: OutboxItem): boolean {
+  return item.typed !== undefined && 'newClient' in item.typed.property
+}
+
 /** A fix of a refusal of the booking's checks that is a choice among
  * several (`OutboxFooter.choices`): Book on each client the server found,
  * and Book as a new client. */
@@ -588,7 +596,9 @@ export type OutboxChoice =
 /** The choices a booking refused for a client the server found offers
  * (D5): Book on each, and, for a new client, Book as a new client; for a
  * new site of the client chosen, whose own site it is, Book at this site,
- * as New Job's panel says it. None for anything else. */
+ * as New Job's panel says it. One typed as a new client and moved by the
+ * server's rule (2c-J J3) offers Book as a new client wherever it now
+ * goes. None for anything else. */
 export function outboxChoices(
   item: OutboxItem,
   numberOf?: ClientNumberOf,
@@ -605,7 +615,7 @@ export function outboxChoices(
       ? 'Book at this site'
       : `Book on ${labels.get(c.clientId) ?? nameOf(c, numberOf)}`,
   }))
-  if ('newClient' in item.booking.property) {
+  if ('newClient' in item.booking.property || typedNewClient(item)) {
     choices.push({ kind: 'bookAsNew', label: 'Book as a new client' })
   }
   return choices

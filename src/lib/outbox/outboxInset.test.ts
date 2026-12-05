@@ -650,6 +650,43 @@ describe('a refusal of its checks (2c-J)', () => {
     ])
   })
 
+  test('moved by the server’s rule from a new client, then refused again: Book at this site, or as a new client, as it was typed (2c-J J3)', () => {
+    const site = {
+      newProperty: {
+        clientId: C('c-jane'),
+        addressLine: '12 Wattle St',
+        suburb: 'Wellard',
+        state: 'WA',
+        postcode: '6170',
+      },
+    }
+    const refusal: CheckRefusal = {
+      code: 'MATCHED_CLIENT',
+      candidates: [
+        { ...jane, propertyId: P('p-jane'), evidence: ['site'], auto: true },
+      ],
+    }
+    const typed = NEW_CLIENT.property
+    if (!('newClient' in typed)) throw new Error('fixture')
+    const moved = (property: OutboxItem['booking']['property']) =>
+      refused(refusal, {
+        booking: bookingFor({ property }),
+        applied: { clientId: C('c-jane'), evidence: ['mobile'] },
+        typed: { property: typed, notes: '' },
+      })
+    const item = moved(site)
+    expect(said(item)).toBe(
+      'Could not book this job: Jane Nguyen already has 12 Wattle St. Book it at this site, or as a new client.',
+    )
+    expect(footer(item)?.choices).toEqual([
+      { kind: 'bookOn', clientId: 'c-jane', label: 'Book at this site' },
+      { kind: 'bookAsNew', label: 'Book as a new client' },
+    ])
+    expect(
+      footer(moved({ propertyId: P('p-jane') }))?.choices?.map((c) => c.kind),
+    ).toEqual(['bookOn', 'bookAsNew'])
+  })
+
   test('a job at the site: its day, its number and client only for the person’s own where the row has them, and Send this one too', () => {
     const row = { propertyId: P('p1'), at: THU, scheduledAt: THU }
     const item = refused({

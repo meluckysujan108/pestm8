@@ -20,6 +20,9 @@ export const Route = createFileRoute('/$businessSlug/job/recurring')({
     // Absent is everyone's, with what is to book first.
     staff: z.string().optional(),
     sort: z.enum(RECURRING_JOB_SORTS).optional().catch(undefined),
+    // One Recurring Job asked for by its id: a "Booked on {client}"
+    // panel's Open the Recurring Job (2c-J J3). Its card first, opened.
+    series: z.string().optional(),
   }),
   // No `loaderDeps` on the view: a new match would put the route's
   // placeholder over the very switch that asked for it.
@@ -41,7 +44,7 @@ function RecurringJobPage() {
   const { business } = Route.useRouteContext()
   const canDispatch = useCan('jobs.dispatch')
   const canManageClients = useCan('clients.manage')
-  const { jobId, view, staff, sort } = Route.useSearch()
+  const { jobId, view, staff, sort, series } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
 
   return (
@@ -52,6 +55,7 @@ function RecurringJobPage() {
           byDate={view === 'date'}
           staffId={staff ?? 'all'}
           sort={sort ?? 'toBook'}
+          first={series}
           onClearFilters={() =>
             navigate({
               search: (prev) => ({ ...prev, staff: undefined }),

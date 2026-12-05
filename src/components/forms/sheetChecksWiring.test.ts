@@ -541,9 +541,11 @@ describe('New Job’s clients and sites not sent yet (2c-I)', () => {
     )
     // Nothing offered where it is false: the picker's rows add none. With
     // the flag off, an Edit of one made on another is offered that one
-    // alone: nothing new is made on a booking not sent yet (D14).
+    // alone: nothing new is made on a booking not sent yet (D14). What the
+    // open form has offered stays offered (`offeredOnce`, 2c-J J3), the
+    // flag-off filter after it all the same.
     expect(newJob()).toMatch(
-      /const unsentItems = useMemo\(\(\) => \{\s+if \(keptHere === null \|\| !offersUnsent\) return null\s+const offered = unsentSites\(keptHere, item, chosenUnsent, openedAt\)\s+(?:\/\/[^\n]*\s+)*return OUTBOX_ENABLED\s+\? offered\s+: offered\.filter\(\(unsent\) => unsent\.localId === chosenUnsent\)\s+\}/,
+      /const unsentItems = useMemo\(\(\) => \{\s+if \(keptHere === null \|\| !offersUnsent\) return null\s+const offered = unsentSites\(\s*keptHere,\s+item,\s+chosenUnsent,\s+openedAt,\s+offeredOnce,?\s*\)\s+(?:\/\/[^\n]*\s+)*return OUTBOX_ENABLED\s+\? offered\s+: offered\.filter\(\(unsent\) => unsent\.localId === chosenUnsent\)\s+\}/,
     )
     expect(newJob()).toMatch(
       /withUnsentSites\(\s+propertyOptions\(properties, \{ timezone, now: openedAt \}\),\s+\(unsentItems \?\? \[\]\)\.map\(/,

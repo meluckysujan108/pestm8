@@ -54,7 +54,9 @@ import { personLabel, roleLabel, useAssigneeOptions } from '#/lib/assignees'
 import { OffViewNote } from './OffViewNote'
 import { KeptJobView, NotKeptJob, useKeptJob } from './KeptJobView'
 import { OutboxItemBody } from './OutboxItemSheet'
-import { useOutboxReadable } from '#/lib/outbox/useOutbox'
+import { useBookedOnSheet, useOutboxReadable } from '#/lib/outbox/useOutbox'
+import { BookedOnPanel } from './BookedOn'
+import { useRouteContext } from '@tanstack/react-router'
 import { SOMEONE_ELSES_JOB, lockedNotice } from '#/lib/offline/keptJob'
 import { useHandOverBody } from '#/lib/offline/useKept'
 import { useLineDown } from '#/lib/offline/useLineDown'
@@ -95,7 +97,7 @@ import { FormAlert } from '#/components/forms/FormAlert'
 import { LoadFailed } from '#/components/primitives/EmptyState'
 import { alsoGoingFullLabel } from '#/lib/jobPeople'
 import { MAX_ALSO_GOING } from '../../../convex/lib/jobPeople'
-import { useAccess } from '#/lib/access'
+import { useAccess, useCan } from '#/lib/access'
 
 /**
  * Loaded on demand, not with the schedule.
@@ -154,6 +156,18 @@ const JobPaymentSection = lazy(() =>
 const loadRecordEdit = () => import('./JobRecordEdit')
 const LazyJobRecordEdit = lazy(() =>
   loadRecordEdit().then((m) => ({ default: m.JobRecordEdit })),
+)
+
+/**
+ * "Booked on Jane Nguyen"'s Open Jane Nguyen (2c-J J3): the client's own
+ * sheet over the job's, loaded only once asked for, as Xero's pages load
+ * it. A static import would bring the client sheet's notes and reports
+ * into the Schedule's first chunk (jobSheetImports.test.ts).
+ */
+const ClientSheet = lazy(() =>
+  import('#/components/clients/ClientSheet').then((m) => ({
+    default: m.ClientSheet,
+  })),
 )
 
 /**
@@ -409,6 +423,49 @@ function JobDetailBody({
     [],
   )
   const hydrated = useHydrated()
+
+  // A booking sent from this phone that the server moved onto a client the
+  // business had (2c-J J3): "Booked on Jane Nguyen" under the Property
+  // card, the live sheet's and the kept copy's alike, decided as the job is
+  // first known here and kept for the opening. Which visit, and whose: one
+  // the office has put on another client since says nothing of a move.
+  const bookedOn = useBookedOnSheet(
+    businessId,
+    job
+      ? {
+          _id: job._id,
+          recurrenceId: job.recurrenceId,
+          scheduledAt: job.scheduledAt,
+          occurrenceAt: job.occurrenceAt,
+          ...(job.property?.client && { clientId: job.property.client._id }),
+        }
+      : kept.state === 'kept' && kept.day
+        ? {
+            _id: kept.day.row._id,
+            recurrenceId: kept.day.row.recurrenceId,
+            scheduledAt: kept.day.row.scheduledAt,
+            occurrenceAt: kept.day.row.occurrenceAt,
+            clientName: kept.day.row.clientName,
+          }
+        : null,
+  )
+  // Its Open Jane Nguyen: their sheet over this one, kept mounted once
+  // opened so it slides away as it closes.
+  const [bookedOnClient, setBookedOnClient] = useState<{
+    id: string | null
+  } | null>(null)
+  const bookedOnPanel = bookedOn && (
+    <BookedOnPanel
+      words={bookedOn.words}
+      done={bookedOn.done}
+      failed={bookedOn.failed}
+      // No job from PestM8: the copy kept on the phone, the line down.
+      kept={!job}
+      businessSlug={businessSlug}
+      onGotIt={bookedOn.gotIt}
+      onOpenClient={() => setBookedOnClient({ id: bookedOn.words.clientId })}
+    />
+  )
 
   // Asked for as the job opens, and again at Edit should that have failed;
   // a failure is said by the form's own boundary, once a row is chosen.
@@ -956,6 +1013,10 @@ function JobDetailBody({
             )}
           </Section>
 
+          {/* Under who to call, never above: everything to its end stays
+              where the kept copy has it. */}
+          {bookedOnPanel}
+
           {/* Every note, straight after where and who: what to know
               before going in, and this visit's own. Its own boundary,
               so the rest of the sheet draws while the editor's code
@@ -1261,6 +1322,7 @@ function JobDetailBody({
             timezone={timezone}
             roster={rosterQuery.data}
             head={kept.head}
+            bookedOn={bookedOnPanel}
           />
         </div>
       ) : kept.state === 'not-kept' ? (
@@ -1272,7 +1334,55 @@ function JobDetailBody({
           title={<Drawer.Title className="sr-only">Job</Drawer.Title>}
         />
       )}
+      {bookedOnClient !== null && (
+        <Suspense fallback={null}>
+          <BookedOnClientSheet
+            businessId={businessId}
+            businessSlug={businessSlug}
+            timezone={timezone}
+            clientId={bookedOnClient.id}
+            onClose={() => setBookedOnClient({ id: null })}
+          />
+        </Suspense>
+      )}
     </>
+  )
+}
+
+/**
+ * The client a "Booked on" panel's Open {client} opens (2c-J J3): their own
+ * sheet, over the job's, as Clients opens it.
+ */
+function BookedOnClientSheet({
+  businessId,
+  businessSlug,
+  timezone,
+  clientId,
+  onClose,
+}: {
+  businessId: Id<'businesses'>
+  businessSlug: string
+  timezone: string
+  clientId: string | null
+  onClose: () => void
+}) {
+  const businessState = useRouteContext({
+    from: '/$businessSlug',
+    select: (context) => context.business.state,
+  })
+  const canManageClients = useCan('clients.manage')
+  const canRenumber = useCan('business.manage')
+  return (
+    <ClientSheet
+      businessId={businessId}
+      timezone={timezone}
+      businessSlug={businessSlug}
+      businessState={businessState}
+      canManageClients={canManageClients}
+      canRenumber={canRenumber}
+      clientId={clientId}
+      onClose={onClose}
+    />
   )
 }
 

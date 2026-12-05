@@ -35,6 +35,7 @@ export function OutboxGroup({
   onOpenJob,
   weatherOf,
   grid,
+  bookedOn,
   className = '',
 }: {
   day: OutboxDay
@@ -50,6 +51,9 @@ export function OutboxGroup({
   weatherOf: (row: JobRow) => WeatherCell
   /** The day's own grid classes, so the group's cards are the day's. */
   grid: string
+  /** The jobs flagged "Booked on {client}" (`useBookedOnCards`), for a
+   * slot drawing its job once sent. */
+  bookedOn?: ReadonlyMap<string, string>
   className?: string
 }) {
   const headingId = useId()
@@ -83,6 +87,7 @@ export function OutboxGroup({
             onOpen={onOpenJob}
             hideTechnician={dayShown !== undefined}
             dayShown={dayShown}
+            bookedOn={bookedOn?.has(slot.row._id)}
             outbox={
               slot.chip === null
                 ? undefined

@@ -7,10 +7,14 @@ import { flagIfTwoStepNeeded, isTwoStepNeeded } from '#/lib/twoStep'
 import { sheetRefusalOf } from '#/lib/checkRefusals'
 import { outbox as pageOutbox } from './outbox'
 import {
+  appliedOf,
   bookingCall,
   checksToSend,
+  flagOf,
+  inheritedApplied,
   keptForOthers,
   newRequestId,
+  notesToSend,
 } from './outboxItem'
 import { lapseLeftEdits } from './itemActions'
 import {
@@ -34,6 +38,8 @@ import {
   ANSWER_WAIT_MS,
   EARLIER_STINT_MARGIN_MS,
   FIND_WAIT_MS,
+  FLAG_KEEP_MS,
+  OUTBOX_ENABLED,
   OUTBOX_TICK_MS,
   SENT_KEEP_MS,
   SETTLE_MIN_AGE_MS,
@@ -50,23 +56,30 @@ import {
   renewEditChange,
   resultChange,
   retryOutbox,
+  rewriteChange,
   unlockChange,
   wipeOutboxForBusiness,
   wipeOutboxWhere,
+  withinMs,
 } from './outboxStore'
 import { onSwitchGate, switchStarting } from './switchGate'
 import type { QueryClient } from '@tanstack/react-query'
 import type { ConvexReactClient } from 'convex/react'
 import type { FunctionReturnType } from 'convex/server'
 import type { Access } from '#/lib/access'
+import type { Directory } from '#/lib/directory'
 import type { Keeper } from '#/lib/offline/keeper'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { OutboxModel } from './outbox'
 import type {
+  AppliedMatch,
+  BookingArgs,
   CheckRefusal,
   CheckedBy,
+  OutboxDisplay,
   OutboxItem,
   SendableBooking,
+  TypedBooking,
 } from './outboxItem'
 import type { HeldLock, Locks } from './outboxLocks'
 import type { AccessNow } from './outboxRules'
@@ -397,6 +410,9 @@ export class Sender {
   // A sent booking whose ten minutes are up, kept for an open New Job that
   // offers it (`offeredNow`): looked at again each OUTBOX_TICK_MS.
   private offerKept = false
+  // The Recurring Jobs whose first visit was asked for this page load
+  // (`followUp`), each once (`askFirstVisits`).
+  private readonly firstAsked = new Set<string>()
   // Each booking's held reason as last noted, and how many looks found it.
   private readonly heldNotes = new Map<
     string,
@@ -704,6 +720,7 @@ export class Sender {
         while (await this.step(userId, tried)) {
           // One booking at a time, each tried once a round.
         }
+        await this.askFirstVisits(userId)
         if (!this.kickedSince()) break
       }
       if (this.kickedSince()) this.soon()
@@ -1060,9 +1077,10 @@ export class Sender {
         item.sentAt + SENT_KEEP_MS <= now &&
         // A booking made after it on its site still asks for the site it
         // made by its request id (`resolve`); one made beside it there goes
-        // with its job as seen (`seenBeside`). Asked again in the forget's
-        // own transaction, of what is on the phone then.
-        !keptForOthers(item, mine),
+        // with its job as seen (`seenBeside`); and one of a chain flagged
+        // "Booked on {client}" stays its seven days (2c-J J3). Asked again
+        // in the forget's own transaction, of what is on the phone then.
+        !keptForOthers(item, mine, now),
     )
     // An open New Job offering it, in any tab: its row stays in the picker,
     // and a booking made on it can still be kept behind it.
@@ -1073,7 +1091,11 @@ export class Sender {
         this.offerKept = true
         continue
       }
-      await deps.outbox.change('forget-sent', item.localId, forgetSentChange())
+      await deps.outbox.change(
+        'forget-sent',
+        item.localId,
+        forgetSentChange(now),
+      )
     }
     if (deps.keeper.socketUserId() !== userId) return
     for (const item of deps.outbox.all()) {
@@ -1199,7 +1221,12 @@ export class Sender {
     }
     this.sites.set(parent.localId, site)
     this.siteRefusals.delete(parent.localId)
-    logConnection('outbox-site', { made: made.found !== null })
+    // `via`: the site's own stamp, or where that one's job is now (one the
+    // server moved onto a client's site made none, 2c-J J3 §5.1).
+    logConnection('outbox-site', {
+      made: made.found !== null,
+      via: made.found !== null ? 'stamp' : 'job',
+    })
     // On the phone too, as that one's `result.propertyId`: a client's sheet,
     // the kept one with no signal included, lists the bookings made on it
     // by the site they go to (outboxList.ts `bookedForClient`), which is
@@ -1421,18 +1448,31 @@ export class Sender {
       // booked past since (2c-J): answered by the sheet that kept it while
       // it still waits on this send, else held for a look (`answered`).
       const all = marked.all ?? deps.outbox.all()
-      const call = bookingCall(going, {
-        clientRequestId: begun.requestId,
-        asMembership: begun.membershipId,
-        ...(firstVisitMeant(begun) && { refuseBackfill: true as const }),
-        ...checksToSend(
-          begun.checks,
-          going.property,
-          this.answeredBy(id, listener),
-          this.seenBeside(begun, going, all),
-          new Set(all.map((other) => other.localId)),
-        ),
-      })
+      const by = this.answeredBy(id, listener)
+      // Moved onto a client by the server's rule (2c-J J3): its own move,
+      // or, made on one that was (2c-I), that one's, while it holds it.
+      const applied = begun.applied ?? inheritedApplied(begun, all)
+      // Made on one that was, the caller line that move put in its notes
+      // goes first in this one's too, where it fits (§5.5): never kept.
+      const notes = notesToSend(begun, all)
+      const call = bookingCall(
+        notes === going.notes ? going : { ...going, notes },
+        {
+          clientRequestId: begun.requestId,
+          asMembership: begun.membershipId,
+          ...(firstVisitMeant(begun) && { refuseBackfill: true as const }),
+          ...checksToSend(
+            begun.checks,
+            going.property,
+            by,
+            this.seenBeside(begun, going, all),
+            new Set(all.map((other) => other.localId)),
+            applied === undefined
+              ? undefined
+              : { applied, inherited: begun.applied === undefined },
+          ),
+        },
+      )
       const connection = deps.keeper.connection()
       const startedAt = Date.now()
       let sent: Promise<unknown>
@@ -1461,7 +1501,7 @@ export class Sender {
       // Recurring Job included, holds the booking's own lock alone.
       this.pending.delete(id)
       sendLock.release()
-      return await this.answered(begun, answer, connection, listener)
+      return await this.answered(begun, answer, connection, listener, by)
     } finally {
       this.pending.delete(id)
       sendLock.release()
@@ -1475,6 +1515,7 @@ export class Sender {
     answer: { ok: unknown } | { error: unknown },
     connection: number,
     listener?: Listener,
+    by: CheckedBy = 'outbox',
   ): Promise<StepResult> {
     const deps = this.deps
     if (!deps) return 'acted'
@@ -1635,6 +1676,16 @@ export class Sender {
       case 'MATCH':
       case 'DOUBLE_BOOKED': {
         const code = c.code ?? 'CONVEX_ERROR'
+        // The server's automatic rule, for a booking nobody is there to
+        // answer for (2c-J J3): moved onto the one client it names, once.
+        // Anything else of the kind needs a look, never a loop.
+        if (c.cls === 'MATCH' && by === 'outbox' && !sheetOwns) {
+          const moved = await this.rewrite(item, sheetRefusalOf(error))
+          if (moved !== null) {
+            listener?.tell({ outcome: 'kept' })
+            return moved
+          }
+        }
         // Nothing was made. Needing a look, it never goes by itself; the
         // sheet still open on it shows the refusal, as today, once it has
         // taken it off the phone. A mark that didn't land leaves it locked,
@@ -1683,6 +1734,128 @@ export class Sender {
   }
 
   /**
+   * The server's automatic rule (2c-J J3): a booking sent by the outbox,
+   * moved by no rule yet (`applied`), refused for exactly one client it
+   * may be moved onto without a tap (`MATCHED_CLIENT`, one `auto`
+   * candidate, none in `more`, none the person booked past) is moved onto
+   * them, and goes again at once under the same request id
+   * (`rewriteChange`, which makes it need a look instead if it changed
+   * since it was marked as going). Typed as a new site for a client
+   * chosen, the candidate is that client's own site at the address: booked
+   * there, as the person chose them, with no move, caller line or flag.
+   * Typed as a new client, it goes at their site there, or a new site of
+   * theirs at the address typed, with who rang in the notes or as a
+   * business's site contact (bookOn.ts `bookOnBooking`, with the client
+   * list the phone holds, else the client as the server named them), and
+   * what was typed kept (`typed`), for its flag and for Book as a new
+   * client. Null for anything else, which needs a look as any refusal
+   * does.
+   *
+   * Only in a build with keeping switched on (`OUTBOX_ENABLED`), the one
+   * that flags what it moved ("Booked on {client}"): with it off, a booking
+   * left on the phone by such a build needs a look as before, so nothing
+   * is moved where nothing would say so.
+   */
+  private async rewrite(
+    begun: OutboxItem,
+    refusal: CheckRefusal | null,
+  ): Promise<StepResult | null> {
+    const deps = this.deps
+    if (!OUTBOX_ENABLED) return null
+    if (!deps || refusal?.code !== 'MATCHED_CLIENT') return null
+    if (begun.applied !== undefined || (refusal.more?.length ?? 0) > 0) {
+      return null
+    }
+    const autos = refusal.candidates.filter((c) => c.auto === true)
+    const candidate = autos.length === 1 ? autos[0] : undefined
+    if (
+      candidate === undefined ||
+      (begun.checks?.dismissed ?? []).includes(candidate.clientId)
+    ) {
+      return null
+    }
+    const property = begun.booking.property
+    let next: {
+      booking: BookingArgs
+      display: OutboxDisplay
+      applied?: AppliedMatch
+      typed?: TypedBooking
+    }
+    if ('newProperty' in property) {
+      if (
+        candidate.propertyId === undefined ||
+        candidate.clientId !== property.newProperty.clientId
+      ) {
+        return null
+      }
+      next = {
+        booking: {
+          ...begun.booking,
+          property: { propertyId: candidate.propertyId },
+        },
+        display: begun.display,
+      }
+    } else if ('newClient' in property) {
+      // Loaded only now: it brings the matcher's words for who rang, which
+      // a page sending a booking otherwise never needs. Within FIND_WAIT_MS,
+      // as every wait while it is locked: a load that stalls on a poor line
+      // leaves it needing a look, never holds the bookings after it.
+      const made = await withinMs(FIND_WAIT_MS, import('./bookOn'))
+      if (made === 'error') return null
+      const business = deps.qc.getQueryData<{ state?: string } | null>(
+        convexQuery(api.businesses.getBySlug, { slug: begun.slug }).queryKey,
+      )
+      // The client list the phone holds, as the sheet's Book on reads it:
+      // the client's own number and email for the card, and who rang said
+      // only where it isn't them already; else as the server named them.
+      const listed = deps.qc.getQueryData<Directory>(
+        rq.directory(begun.businessId).queryKey,
+      )
+      let built: ReturnType<typeof made.bookOnBooking>
+      try {
+        built = made.bookOnBooking(begun, candidate, {
+          directory: listed ? made.normaliseDirectory(listed) : null,
+          businessState: business?.state ?? begun.display.propertyState,
+        })
+      } catch {
+        return null
+      }
+      next = {
+        booking: built.booking,
+        display: built.display,
+        applied: appliedOf(candidate),
+        typed: {
+          property,
+          notes: begun.booking.notes ?? '',
+          ...(built.line !== undefined && { line: built.line }),
+        },
+      }
+    } else {
+      return null
+    }
+    const done = await deps.outbox.change(
+      'rewrite',
+      begun.localId,
+      rewriteChange(begun, next, refusal, Date.now()),
+    )
+    if (typeof done === 'object' && done.state === 'waiting') {
+      // Counts and kinds only: never a name, number or address.
+      logConnection('outbox-rewrite', {
+        kind: begun.kind,
+        to: 'propertyId' in next.booking.property ? 'site' : 'new-site',
+        moved: next.applied !== undefined,
+        line: next.typed?.line !== undefined,
+        dependants: deps.outbox
+          .all()
+          .filter((other) => other.dependsOn === begun.localId).length,
+      })
+      // Sent again at once: this run has tried it already.
+      this.kick()
+    }
+    return 'progress'
+  }
+
+  /**
    * Once a Recurring Job is sent: what it made, asked once on the line it
    * went on, for the first visit its card becomes. The site a booking made
    * on it goes to is asked for as that one goes (`siteOf`).
@@ -1692,6 +1865,7 @@ export class Sender {
     if (!deps || !isReadable(item)) return
     if (item.kind !== 'series') return
     if (!deps.keeper.lineLive()) return
+    this.firstAsked.add(item.localId)
     const answer = await this.find(item, 'series')
     if (answer === 'timeout' || !('found' in answer) || !answer.found) return
     await deps.outbox.change(
@@ -1709,6 +1883,34 @@ export class Sender {
         Date.now(),
       ),
     )
+  }
+
+  /**
+   * A Recurring Job flagged "Booked on {client}" (2c-J J3) whose first
+   * visit PestM8 hasn't named here (`followUp` lost, on an earlier page:
+   * the line went, the page closed, or the find took too long): asked once
+   * this page load, on a live line, so its card and its sheet can say so.
+   * Until then they say nothing: they never guess a later visit (bookedOn.ts
+   * `isFlaggedJob`), as a series begun in the past has no visit at the time
+   * booked. Only in a build with keeping on, the one that moves and flags.
+   */
+  private async askFirstVisits(userId: string): Promise<void> {
+    const deps = this.deps
+    if (!OUTBOX_ENABLED || !deps || !deps.keeper.lineLive()) return
+    const mine = deps.outbox.all().filter((item) => item.userId === userId)
+    const now = Date.now()
+    for (const item of mine) {
+      if (
+        item.kind !== 'series' ||
+        item.result === null ||
+        item.result.firstJobId !== undefined ||
+        this.firstAsked.has(item.localId) ||
+        flagOf(item, mine, now) === null
+      ) {
+        continue
+      }
+      await this.followUp(item)
+    }
   }
 
   // ── Settling ─────────────────────────────────────────────────────────────
@@ -1933,6 +2135,11 @@ export class Sender {
       }
       if (item.state === 'sent' && item.sentAt !== null) {
         at(item.sentAt + SENT_KEEP_MS)
+        // Its "Booked on {client}" flag running out (2c-J J3): the chain
+        // it kept may go then.
+        if (flagOf(item, deps.outbox.all(), now) !== null) {
+          at(item.sentAt + FLAG_KEEP_MS)
+        }
       }
       at(this.trouble.get(item.localId) ?? null)
       at(this.switchedMarks.get(item.localId)?.until ?? null)

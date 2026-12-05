@@ -179,6 +179,14 @@ const JANE_NEW_ADDRESS = {
 /** The narrowest phone a page is checked at: an iPhone SE or mini. */
 const PHONE_375 = { width: 375, height: 812 }
 
+/** A flagged job's sheet, its "Booked on {client}" panel brought into
+ * view once the sheet has read the phone's bookings. */
+async function flagPanelInView(p) {
+  await p.waitForTimeout(900)
+  await p.getByRole('region', { name: /^Booked on/ }).scrollIntoViewIfNeeded()
+  await p.waitForTimeout(300)
+}
+
 const PLAN = {
   // Analytics: the overview in each state, its two sheets, and Awaiting
   // invoice. The chart is a chunk of its own, so each waits for it.
@@ -1925,6 +1933,23 @@ const PLAN = {
   // answered: check its longer line wraps under who to call at 375.
   'outbox-sheet-held-sibling': {},
   'outbox-discard-cascade': {},
+  // Part 2c-J J3. A second job held behind a first the server's rule moved
+  // onto a client the business had, its card hers now; and that first
+  // one's own sheet, held for work at her site.
+  'outbox-sheet-held-parent-moved': {},
+  'outbox-sheet-moved-parent-held': {},
+  // "Booked on {client}": today's cards drawn afresh, the line under the
+  // suburb (check the Map stays level with the name and the line doesn't
+  // wrap), and the same under a Week View block; then the job's sheet, its
+  // panel under the Property card brought into view: at her own site, at a
+  // new site of his, on a booking that was moved (the longest Open
+  // {client}: check it wraps inside its button), and a Recurring Job's.
+  'outbox-flag-booked-on': { full: true },
+  'outbox-flag-week': { full: true },
+  'outbox-flag-booked-on-sheet': { before: flagPanelInView },
+  'outbox-flag-new-site': { before: flagPanelInView },
+  'outbox-flag-dependant': { before: flagPanelInView },
+  'outbox-flag-series': { before: flagPanelInView },
   // New Job's Property picker with no signal and a new client's booking on
   // the phone: that client at the top of "Added recently", "Not sent yet"
   // under them. Check the row's two lines and the group heading.

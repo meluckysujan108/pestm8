@@ -51,6 +51,7 @@ export function RecurringServices({
   businessSlug,
   onOpenJob,
   sort = 'toBook',
+  first,
 }: {
   data: Services
   day: Day & { key: string }
@@ -65,6 +66,10 @@ export function RecurringServices({
   businessSlug: string
   onOpenJob: (jobId: string) => void
   sort?: RecurringSort
+  /** One Recurring Job asked for by its id (a "Booked on {client}"
+   * panel's Open the Recurring Job, 2c-J J3): its card first, whatever
+   * the order, and opened. Nothing where it isn't among them. */
+  first?: string
 }) {
   // A card says the suburb, as cards do; the street too only where one
   // client has services at more than one of their sites.
@@ -85,14 +90,17 @@ export function RecurringServices({
     a.series.clientName.localeCompare(b.series.clientName, undefined, {
       sensitivity: 'base',
     })
+  const asked = (view: View) => Number(view.series._id === first)
   const views = data.services
     .map((service) => seriesView(service, data.visits, day))
-    .sort((a, b) =>
-      sort === 'client'
-        ? client(a, b) || soonest(a, b)
-        : sort === 'next'
-          ? soonest(a, b) || client(a, b)
-          : toBook(a, b) || soonest(a, b) || client(a, b),
+    .sort(
+      (a, b) =>
+        asked(b) - asked(a) ||
+        (sort === 'client'
+          ? client(a, b) || soonest(a, b)
+          : sort === 'next'
+            ? soonest(a, b) || client(a, b)
+            : toBook(a, b) || soonest(a, b) || client(a, b)),
     )
 
   return (
@@ -111,6 +119,7 @@ export function RecurringServices({
               colour={person?.colour}
               businessSlug={businessSlug}
               onOpenJob={onOpenJob}
+              opened={view.series._id === first}
             />
           </li>
         )
@@ -190,6 +199,7 @@ function ServiceCard({
   colour,
   businessSlug,
   onOpenJob,
+  opened = false,
 }: {
   view: SeriesView<Service, Visit>
   day: Day & { key: string }
@@ -198,8 +208,10 @@ function ServiceCard({
   colour: string | undefined
   businessSlug: string
   onOpenJob: (jobId: string) => void
+  /** Asked for (`first`): drawn open. */
+  opened?: boolean
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(opened)
   const [allAhead, setAllAhead] = useState(false)
   const hydrated = useHydrated()
   const { series, upcoming, overdue, notClosed, next, nextDue } = view

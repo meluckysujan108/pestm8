@@ -1,10 +1,7 @@
 import { areaCodeOf } from '../../../convex/lib/contactKeys'
-import {
-  callerLine,
-  siteContactCarry,
-  withCallerLine,
-} from '#/lib/clientMatchRows'
-import { clientOf, sitesWithClients } from '#/lib/directory'
+import { callerLine, siteContactCarry } from '#/lib/clientMatchRows'
+import { withCallerLine } from '#/lib/callerLine'
+import { clientOf, normaliseDirectory, sitesWithClients } from '#/lib/directory'
 import { bookingDisplay, contactPersonFor } from './outboxRow'
 import type { MatchClient } from '../../../convex/lib/clientMatch'
 import type { NormalisedDirectory } from '#/lib/directory'
@@ -29,7 +26,18 @@ import type {
  * business's with the caller as its site contact instead (`siteContactCarry`)
  * unless one was typed. Nothing else of the booking changes, and nothing is
  * sent as the fix's own (no `applied`): the server checks it afresh.
+ *
+ * The sender's automatic move (2c-J J3, sender.ts `rewrite`) is built here
+ * too, with the client list the phone holds, as the sheet's Book on reads
+ * it, or none (`directory: null`): the client as the server named them, and
+ * who rang said where the server didn't find them by it. `line`, the caller
+ * line, only when it went into the notes.
  */
+
+/** The client list as the query cache holds it, normalised for
+ * `bookOnBooking`: loaded with it, so the sender, which loads this only for
+ * a move, never carries it. */
+export { normaliseDirectory }
 
 type Candidate = Extract<
   CheckRefusal,
@@ -73,7 +81,14 @@ export function bookOnBooking(
      * state of a site the list doesn't say. */
     businessState: string
   },
-): { booking: BookingArgs; display: OutboxDisplay } {
+): {
+  booking: BookingArgs
+  display: OutboxDisplay
+  /** Whom it is booked on. */
+  clientId: Candidate['clientId']
+  /** The caller line put first in its notes, only when it was. */
+  line?: string
+} {
   const booking = item.booking
   const property = booking.property
   if (!('newClient' in property) && !('newProperty' in property)) {
@@ -221,5 +236,25 @@ export function bookOnBooking(
   }
   if (display.clientNumber === undefined) delete display.clientNumber
   if (display.clientKind === undefined) delete display.clientKind
-  return { booking: next, display }
+  // A person the list doesn't hold: the number and email typed, where the
+  // server found them by it (theirs alone, `vouchedBy`), rather than none,
+  // so the card can still Call, Text and Email them. A business's number
+  // may be a contact person's, never theirs to show as the business's.
+  if (!listed && person && client.kind !== 'business') {
+    const by = new Set<string>(candidate.evidence)
+    const typedEmail =
+      'newClient' in property ? (property.newClient.email ?? '').trim() : ''
+    if (!display.clientPhone && (by.has('mobile') || by.has('landline'))) {
+      display.clientPhone = person.phone.trim()
+    }
+    if (!display.clientEmail && by.has('email') && typedEmail !== '') {
+      display.clientEmail = typedEmail
+    }
+  }
+  return {
+    booking: next,
+    display,
+    clientId: candidate.clientId,
+    ...(line !== null && (next.notes ?? '') !== notes && { line }),
+  }
 }

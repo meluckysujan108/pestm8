@@ -40,6 +40,8 @@ import { resetSwitchGateForTests } from './switchGate'
 import {
   outboxDrawn,
   pageItemDeps,
+  useBookedOnCards,
+  useBookedOnSheet,
   useBooking,
   useCanKeep,
   useDraftRequestId,
@@ -103,8 +105,12 @@ vi.mock('react', async (importOriginal) => {
 // Who is signed in reads a server function, which needs a deployment's
 // address to load at all.
 vi.mock('#/lib/initialState', () => ({ getInitialState: vi.fn() }))
+/** Who is signed in: u1, unless a test signs them out. */
+const signedIn = vi.hoisted((): { userId: string | null } => ({
+  userId: 'u1',
+}))
 vi.mock('#/lib/rootState', () => ({
-  signedInUserId: () => 'u1',
+  signedInUserId: () => signedIn.userId,
   signedOutAfterAll: vi.fn(async () => false),
 }))
 vi.mock('#/lib/connectionLog', () => ({ logConnection: vi.fn() }))
@@ -164,11 +170,14 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactQuery>()),
   useQueryClient: () => page.qc.current,
 }))
-// Keeping switched on, as a build with VITE_PESTM8_OUTBOX=on has it, and
-// the browser's Web Locks the phone's, in memory.
+// Keeping switched on, as a build with VITE_PESTM8_OUTBOX=on has it (off
+// where a test says), and the browser's Web Locks the phone's, in memory.
+const build = vi.hoisted(() => ({ keeping: true }))
 vi.mock('./outboxSet', async (importOriginal) => ({
   ...(await importOriginal<typeof OutboxSet>()),
-  OUTBOX_ENABLED: true,
+  get OUTBOX_ENABLED() {
+    return build.keeping
+  },
 }))
 vi.mock('./outboxLocks', async (importOriginal) => ({
   ...(await importOriginal<typeof OutboxLocks>()),
@@ -437,6 +446,7 @@ beforeEach(() => {
 
 afterEach(() => {
   hookHarness.mount(() => null)
+  build.keeping = true
   react.holdPassive = false
   react.lockRegistry = null
   for (const stop of stops.splice(0)) stop()
@@ -1603,5 +1613,207 @@ describe('New Job holds what its picker offers on the phone (`useHoldOffered`, 2
     await vi.advanceTimersByTimeAsync(OUTBOX_TICK_MS)
     await flush()
     expect(backend.items.has(first.localId)).toBe(false)
+  })
+})
+
+describe('“Booked on {client}” on the cards and the job’s sheet (2c-J J3)', () => {
+  const C = (id: string) => id as Id<'clients'>
+  const moved = (extra: Partial<Parameters<typeof itemFor>[1]> = {}) =>
+    itemFor('u1', {
+      state: 'sent',
+      sentAt: NOW - 60_000,
+      result: { id: 'job-1' },
+      booking: bookingFor({
+        property: { propertyId: 'p-jane' as Id<'properties'> },
+      }),
+      applied: { clientId: C('c-jane'), evidence: ['name', 'site'] },
+      typed: {
+        property: {
+          newClient: {
+            clientName: 'Jane Nguyen',
+            kind: 'person',
+            addressLine: '12 Wattle St',
+            suburb: 'Bayswater',
+            state: 'WA',
+            postcode: '6053',
+            phone: '0499 888 777',
+          },
+        },
+        notes: '',
+      },
+      ...extra,
+    })
+
+  /** Read by this page load's first read: sent before it, kept for its
+   * flag (outboxStore.ts `sentAndDone`). */
+  async function sentBeforeLoad(items: Array<ReturnType<typeof itemFor>>) {
+    const backend = await outboxOf('u1', items)
+    setOutboxBackendForTests(backend)
+    checkOutboxOwner(personOf('u1'))
+    await peekOutbox()
+    await flush(3)
+    page.access.current = own
+    stops.push(outbox.start(() => null))
+    await outbox.refresh()
+    await flush()
+    return backend
+  }
+
+  test('the job a moved booking made, sent before this page load, and none with keeping off', async () => {
+    const item = moved()
+    await sentBeforeLoad([item])
+    const rows = [{ _id: 'job-1' }, { _id: 'job-2' }]
+    const read = hookHarness.mount(() => useBookedOnCards(B1, rows))
+    expect([...(read.current() ?? new Map())]).toEqual([
+      ['job-1', item.localId],
+    ])
+    build.keeping = false
+    const off = hookHarness.mount(() => useBookedOnCards(B1, rows))
+    expect(off.current()?.size).toBe(0)
+  })
+
+  test('the sheet: decided as it opens, kept for the opening; Got it marks the chain, the panel stays, done', async () => {
+    const parent = moved()
+    const child = itemFor('u1', {
+      dependsOn: parent.localId,
+      state: 'sent',
+      sentAt: NOW - 60_000,
+      result: { id: 'job-child' },
+    })
+    const backend = await sentBeforeLoad([parent, child])
+    let job: { _id: string } | null = null
+    const sheet = hookHarness.mount(() => useBookedOnSheet(B1, job))
+    // Not decided before the job is known.
+    expect(sheet.current()).toBeNull()
+    job = { _id: 'job-child' }
+    sheet.rerender()
+    expect(sheet.current()).toMatchObject({
+      done: false,
+      words: { localId: child.localId, clientId: 'c-jane', inNotes: false },
+    })
+    sheet.current()?.gotIt()
+    await flush()
+    sheet.rerender()
+    expect(sheet.current()?.done).toBe(true)
+    expect(backend.items.get(parent.localId)?.gotIt).toBe(true)
+    expect(backend.items.get(child.localId)?.gotIt).toBe(true)
+    // Opened again: nothing.
+    const again = hookHarness.mount(() =>
+      useBookedOnSheet(B1, { _id: 'job-child' }),
+    )
+    expect(again.current()).toBeNull()
+  })
+
+  test('a job flagged only after its sheet opened gets no panel until it is opened again', async () => {
+    const sending = moved({ state: 'sending', sentAt: null, result: null })
+    const backend = await sentBeforeLoad([sending])
+    const sheet = hookHarness.mount(() =>
+      useBookedOnSheet(B1, { _id: 'job-1' }),
+    )
+    expect(sheet.current()).toBeNull()
+    backend.items.set(sending.localId, {
+      ...sending,
+      state: 'sent',
+      sentAt: NOW,
+      result: { id: 'job-1' },
+    })
+    await outbox.refresh()
+    await flush()
+    sheet.rerender()
+    expect(sheet.current()).toBeNull()
+    const again = hookHarness.mount(() =>
+      useBookedOnSheet(B1, { _id: 'job-1' }),
+    )
+    expect(again.current()?.words.clientId).toBe('c-jane')
+  })
+
+  test('the phone’s bookings read more than ADD_AFTER_DRAW_MS after the sheet first had its job: no panel pushed in under the Property card this opening', async () => {
+    await sentBeforeLoad([moved()])
+    // Not read yet; then read, which says the outbox changed.
+    const at = outbox.revision()
+    const readable = vi.spyOn(outbox, 'readable').mockReturnValue(false)
+    const revision = vi.spyOn(outbox, 'revision')
+    const read = (times: number) => {
+      readable.mockReturnValue(true)
+      revision.mockReturnValue(at + times)
+    }
+    try {
+      const late = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }),
+      )
+      expect(late.current()).toBeNull()
+      await vi.advanceTimersByTimeAsync(ADD_AFTER_DRAW_MS + 1)
+      read(1)
+      late.rerender()
+      expect(late.current()).toBeNull()
+
+      // Read within it: there.
+      readable.mockReturnValue(false)
+      const soon = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }),
+      )
+      expect(soon.current()).toBeNull()
+      await vi.advanceTimersByTimeAsync(ADD_AFTER_DRAW_MS)
+      read(2)
+      soon.rerender()
+      expect(soon.current()?.words.clientId).toBe('c-jane')
+    } finally {
+      readable.mockRestore()
+      revision.mockRestore()
+    }
+  })
+
+  test('none with keeping switched off', async () => {
+    await sentBeforeLoad([moved()])
+    build.keeping = false
+    const sheet = hookHarness.mount(() =>
+      useBookedOnSheet(B1, { _id: 'job-1' }),
+    )
+    expect(sheet.current()).toBeNull()
+  })
+
+  test('Got it not kept in time: its buttons back, and the panel says so, till the next press', async () => {
+    const item = moved()
+    const backend = await sentBeforeLoad([item])
+    const sheet = hookHarness.mount(() =>
+      useBookedOnSheet(B1, { _id: 'job-1' }),
+    )
+    expect(sheet.current()).toMatchObject({ done: false, failed: false })
+    // The phone's storage not answering.
+    const stuck = vi
+      .spyOn(backend, 'updateWhere')
+      .mockReturnValue(new Promise(() => {}))
+    sheet.current()?.gotIt()
+    sheet.rerender()
+    expect(sheet.current()).toMatchObject({ done: true, failed: false })
+    await vi.advanceTimersByTimeAsync(STORE_OP_MS)
+    await flush()
+    sheet.rerender()
+    expect(sheet.current()).toMatchObject({ done: false, failed: true })
+    expect(backend.items.get(item.localId)).not.toHaveProperty('gotIt')
+    // Pressed again, and kept: greyed out, and nothing more said.
+    stuck.mockRestore()
+    sheet.current()?.gotIt()
+    sheet.rerender()
+    expect(sheet.current()).toMatchObject({ done: true, failed: false })
+    await flush()
+    sheet.rerender()
+    expect(sheet.current()).toMatchObject({ done: true, failed: false })
+    expect(backend.items.get(item.localId)?.gotIt).toBe(true)
+  })
+
+  test('nobody signed in: Got it greyed out, never a press that does nothing', async () => {
+    await sentBeforeLoad([moved()])
+    const sheet = hookHarness.mount(() =>
+      useBookedOnSheet(B1, { _id: 'job-1' }),
+    )
+    expect(sheet.current()?.done).toBe(false)
+    signedIn.userId = null
+    try {
+      sheet.rerender()
+      expect(sheet.current()?.done).toBe(true)
+    } finally {
+      signedIn.userId = 'u1'
+    }
   })
 })

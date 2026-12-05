@@ -30,6 +30,31 @@ import {
 export const TZ = 'Australia/Perth'
 export const BIZ = 'biz_demo'
 
+/** The business of the bookings the server moved (2c-J J3,
+ * outboxFixtures.ts): their own, so that those kept for these shots flag
+ * no job in another shot's business (a run keeps one browser's storage
+ * from shot to shot). */
+export const FLAG_BIZ = 'biz_flags'
+
+/**
+ * The notes the jobs flagged "Booked on {client}" went with, who rang put
+ * first by the server's rule (outboxFixtures.ts): Harriet Cole's (j1), Subi
+ * Café Group's first visit (j2), and the Noodle House's second job (j5),
+ * which went with the caller line of the booking it was made on. In
+ * FLAG_BIZ, each job's note is these, so the sheet's Notes holds what its
+ * panel says is in them, and the card's Note row starts with it.
+ */
+export const FLAGGED_JOB_NOTES: Readonly<Record<string, string>> = {
+  j1: 'Caller’s number: 0499 888 777\nTenant home after 10 — ring first.',
+  j2: 'Caller’s number: 0433 111 222',
+  j5: 'Caller’s number: 0412 555 010',
+}
+
+/** A job's notes as its card's Note row previews them (`notePreview`). */
+export function notePreviewOf(notes: string): string {
+  return notes.split('\n').join(' · ')
+}
+
 function perthToday(h: number, m = 0): number {
   const now = new Date()
   const key = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(now)
@@ -991,6 +1016,37 @@ export const LETTERHEAD_BIZ = {
   noLogo: 'biz_nologo',
 } as const
 
+/** A flagged job's note in FLAG_BIZ (`FLAGGED_JOB_NOTES`): its first line
+ * the title, the rest its preview, as Notes shows a job's note. */
+function flaggedJobNote(jobId: string) {
+  const notes = FLAGGED_JOB_NOTES[jobId] as string | undefined
+  if (notes === undefined) return []
+  const [title, ...rest] = notes.split('\n')
+  return [
+    {
+      _id: `n_flag_${jobId}`,
+      kind: 'job',
+      title,
+      preview: rest.join('\n'),
+      jobId,
+      job: null,
+      authorColour: '#0A84FF',
+      authorName: 'Terence Walsh',
+      editorName: 'Terence Walsh',
+      authorRole: 'owner',
+      createdAt: Date.now() - 3600_000,
+      updatedAt: Date.now() - 3600_000,
+      canEdit: true,
+      canDelete: true,
+      private: false,
+      mine: true,
+      clientName: '',
+      addressLine: '',
+      suburb: '',
+    },
+  ]
+}
+
 const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
   // Settings → Reports for Terence's business: its copy goes to info@.
   'businesses:reportSettings': (args: { businessId?: string }) => ({
@@ -1118,32 +1174,37 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
   'notes:listForClient': () => [],
   'notes:listForProperty': () => ({ site: [], visits: [] }),
   // j1's note, as the card's preview says it: a note in Notes on the job.
-  'notes:listForJob': (args: { jobId?: string } | undefined) =>
-    args?.jobId === 'j1'
-      ? [
-          {
-            _id: 'n_j1',
-            kind: 'job',
-            title: 'Tenant home after 10 — ring first.',
-            preview: 'Dog in the back yard.',
-            jobId: 'j1',
-            job: null,
-            authorColour: '#0A84FF',
-            authorName: 'Terence Walsh',
-            editorName: 'Terence Walsh',
-            authorRole: 'owner',
-            createdAt: Date.now() - 3600_000,
-            updatedAt: Date.now() - 3600_000,
-            canEdit: true,
-            canDelete: true,
-            private: false,
-            mine: true,
-            clientName: 'Subi Café Group',
-            addressLine: '220 Hay St',
-            suburb: 'Subiaco',
-          },
-        ]
-      : [],
+  // In FLAG_BIZ, a flagged job's: who rang first (`FLAGGED_JOB_NOTES`).
+  'notes:listForJob': (
+    args: { businessId?: string; jobId?: string } | undefined,
+  ) =>
+    args?.businessId === FLAG_BIZ && args.jobId !== undefined
+      ? flaggedJobNote(args.jobId)
+      : args?.jobId === 'j1'
+        ? [
+            {
+              _id: 'n_j1',
+              kind: 'job',
+              title: 'Tenant home after 10 — ring first.',
+              preview: 'Dog in the back yard.',
+              jobId: 'j1',
+              job: null,
+              authorColour: '#0A84FF',
+              authorName: 'Terence Walsh',
+              editorName: 'Terence Walsh',
+              authorRole: 'owner',
+              createdAt: Date.now() - 3600_000,
+              updatedAt: Date.now() - 3600_000,
+              canEdit: true,
+              canDelete: true,
+              private: false,
+              mine: true,
+              clientName: 'Subi Café Group',
+              addressLine: '220 Hay St',
+              suburb: 'Subiaco',
+            },
+          ]
+        : [],
   'access:me': accessMe,
   'views:options': viewOptions,
   'jobs:get': jobGet,

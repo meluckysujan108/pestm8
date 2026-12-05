@@ -148,6 +148,31 @@ describe('Book on', () => {
     })
   })
 
+  test('says whose it went to, and the line it put first in Notes only when it put one (2c-J J3: the sender keeps what was typed)', () => {
+    const site = { ...JANE, propertyId: P('p-jane') }
+    expect(
+      bookOnBooking(newClient({}, 'Side gate'), site, at(DIRECTORY)),
+    ).toMatchObject({
+      clientId: C('c-jane'),
+      line: 'Caller: Tom Nguyen, 0499 888 777',
+    })
+    for (const made of [
+      bookOnBooking(
+        newClient({ clientName: 'Jane Nguyen', phone: '0400 111 222' }),
+        site,
+        at(DIRECTORY),
+      ),
+      bookOnBooking(
+        newClient({}, 'x'.repeat(MAX_JOB_NOTES_LENGTH - 5)),
+        site,
+        at(DIRECTORY),
+      ),
+    ]) {
+      expect(made.clientId).toBe(C('c-jane'))
+      expect(made).not.toHaveProperty('line')
+    }
+  })
+
   test('who rang is the client already: no line, and no Notes where there were none', () => {
     const item = newClient({ clientName: 'Jane Nguyen', phone: '0400 111 222' })
     const { booking } = bookOnBooking(
@@ -249,6 +274,42 @@ describe('Book on', () => {
       assigneeName: 'Kevin',
     })
     expect(display).not.toHaveProperty('clientNumber')
+  })
+
+  test('…the mobile and email typed stay on the card where the server found a person by them, so it can still Call, Text and Email; never a business’s, nor what it didn’t find them by', () => {
+    const typed = newClient({
+      clientName: 'Jane Nguyen',
+      email: 'jane@example.com',
+    })
+    const jane = { ...JANE, propertyId: P('p-jane') }
+    const found = (
+      evidence: Candidate['evidence'],
+      candidate: Candidate = jane,
+    ) => bookOnBooking(typed, { ...candidate, evidence }, at(null)).display
+    expect(found(['name', 'mobile', 'email'])).toMatchObject({
+      clientPhone: '0499 888 777',
+      clientEmail: 'jane@example.com',
+    })
+    // At a new site of hers too.
+    expect(found(['name', 'mobile'], JANE)).toMatchObject({
+      clientPhone: '0499 888 777',
+      clientEmail: '',
+    })
+    expect(found(['name', 'site'])).toMatchObject({
+      clientPhone: '',
+      clientEmail: '',
+    })
+    expect(found(['name', 'mobile'], MART)).toMatchObject({
+      clientPhone: '',
+    })
+    // The list holds her: her own number, never the one typed.
+    expect(
+      bookOnBooking(
+        typed,
+        { ...jane, evidence: ['name', 'mobile'] },
+        at(DIRECTORY),
+      ).display.clientPhone,
+    ).toBe('0400 111 222')
   })
 
   test('…what the server found them by says what of the caller’s is theirs already, as the list would: their number, their name', () => {

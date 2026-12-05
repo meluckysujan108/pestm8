@@ -179,6 +179,15 @@ export const ACCESS_HOLD_MS = 30_000
  * sooner. */
 export const SENT_KEEP_MS = 10 * 60_000
 
+/**
+ * How long a booking the server moved onto a client it already had (2c-J
+ * J3, `applied`) is flagged "Booked on {client}" once sent, unless Got it
+ * is pressed first: and its whole chain (the booking and those made on it)
+ * stays on the phone that long, wherever a sent one would otherwise go
+ * (outboxItem.ts `keptForOthers`).
+ */
+export const FLAG_KEEP_MS = 7 * 86_400_000
+
 /** How often the sender looks again while anything is waiting. */
 export const OUTBOX_TICK_MS = 30_000
 
