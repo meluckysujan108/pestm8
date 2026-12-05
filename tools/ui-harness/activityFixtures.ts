@@ -250,6 +250,13 @@ export function jobActivityFixture(jobId: string) {
  * - `biz_act_fail`: the read failed.
  * - anything else: no answer, so the page shows its placeholder.
  */
+/** Each sample person's colour, as the team fixture deals them. */
+const BY_COLOUR: Record<string, string> = {
+  'Terence Walsh': '#0A84FF',
+  'Kevin Doyle': '#FF3B30',
+  'Sam Nguyen': '#34C759',
+}
+
 export function jobActivityFeedFixture(args: {
   businessId: string
   staffId?: string
@@ -293,6 +300,8 @@ export function jobActivityFeedFixture(args: {
     unmatched: null,
     jobId: `jf_${id}`,
     job,
+    // As the roster has them (fixtures.ts `MEMBERS`).
+    byColour: BY_COLOUR[by.name] ?? null,
     ...over,
   })
 

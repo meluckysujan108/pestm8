@@ -102,6 +102,12 @@ async function setup() {
 
 type Setup = Awaited<ReturnType<typeof setup>>
 
+/** A member's colour as Settings → Team has it. */
+async function colourOf(s: Setup, id: Id<'memberships'>) {
+  const member = await s.t.run((ctx) => ctx.db.get('memberships', id))
+  return member?.colour.toUpperCase()
+}
+
 async function book(
   s: Setup,
   opts: { lead?: Id<'memberships'>; jobType?: string } = {},
@@ -326,9 +332,11 @@ describe('what a line says', () => {
       jobId,
     })
     const page = (await feed(s)).page
-    expect(page.map(({ job: _job, jobId: _jobId, ...line }) => line)).toEqual(
-      own!.entries,
-    )
+    expect(
+      page.map(
+        ({ job: _job, jobId: _jobId, byColour: _byColour, ...line }) => line,
+      ),
+    ).toEqual(own!.entries)
     // The owner sees every figure, as on the job.
     expect(page[0].payment).toEqual({
       method: 'cash',
@@ -472,6 +480,33 @@ describe('one person’s changes', () => {
       by: { name: 'Terence', you: true },
       inAccountOf: { name: 'Kevin', you: false },
     })
+    // Tinted with his colour, not the account's.
+    expect(mine.byColour).toBe(await colourOf(s, s.ownerId))
+  })
+
+  test('each line carries the colour of whoever made it, as Settings → Team has it', async () => {
+    const s = await setup()
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch('memberships', s.ownerId, { colour: '#0a84ff' })
+      await ctx.db.patch('memberships', s.kevinId, { colour: '#DC2626' })
+    })
+    const jobId = await book(s, { lead: s.kevinId })
+    await lengthen(s, s.kevin, jobId, 90)
+
+    const lines = (await feed(s, s.terence)).page
+    expect(lines.map((line) => [line.by.name, line.byColour] as const)).toEqual(
+      [
+        ['Kevin', '#DC2626'],
+        // Upper-cased, as every colour the page draws is.
+        ['Terence', '#0A84FF'],
+      ],
+    )
+
+    // Something that is no colour is no colour, never a style.
+    await s.t.run((ctx) =>
+      ctx.db.patch('memberships', s.kevinId, { colour: 'red; x' }),
+    )
+    expect((await feed(s, s.terence)).page[0].byColour).toBeNull()
   })
 
   test('a page at a time, as the whole log is', async () => {

@@ -243,11 +243,34 @@ function FeedLine({
     </span>
   )
 
+  // Whose change it is at a glance, as a Week View block shows whose job:
+  // a rail in their colour over a light tint of it (`--person-tint`). Their
+  // name stays the line's first word, so the colour is never all there is.
+  const tint =
+    line.byColour === null
+      ? undefined
+      : {
+          backgroundColor: `color-mix(in srgb, ${line.byColour} var(--person-tint), var(--surface))`,
+        }
+  const rail = line.byColour !== null && (
+    <span
+      aria-hidden
+      className="absolute inset-y-0 left-0 w-1"
+      style={{ backgroundColor: line.byColour }}
+    />
+  )
+
   if (line.job.state !== 'open') {
-    return <li className="flex px-3.5 py-3">{body}</li>
+    return (
+      <li className="relative flex px-3.5 py-3" style={tint}>
+        {rail}
+        {body}
+      </li>
+    )
   }
   return (
-    <li>
+    <li className="relative" style={tint}>
+      {rail}
       <Link
         to="/$businessSlug/settings/activity"
         params={{ businessSlug }}
