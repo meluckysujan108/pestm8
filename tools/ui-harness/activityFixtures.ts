@@ -1,3 +1,6 @@
+import { activityTopics } from '../../convex/lib/jobActivityTopics'
+import type { ActivityTopic } from '../../convex/lib/jobActivityTopics'
+
 /**
  * A job's Activity (`jobActivity.list`), for the section on its sheet.
  *
@@ -239,7 +242,9 @@ export function jobActivityFixture(jobId: string) {
  *   edit made in Kevin's account and a job deleted with its client; earlier
  *   days a booking, a photo and a hand-on, and a line whose job has since
  *   been wiped. More behind it, so "Show more changes" shows. With
- *   `staffId: 'm_kev'`, only Kevin's own changes, read to the end.
+ *   `staffId: 'm_kev'`, only Kevin's own changes, read to the end; with
+ *   `topic`, `since` or `order` (the Filter and sort sheet), the lines that
+ *   match, read to the end, oldest first when asked.
  * - `biz_act_end`: a short history read to its end, with its foot.
  * - `biz_act_empty`: nothing changed yet.
  * - `biz_act_fail`: the read failed.
@@ -248,6 +253,9 @@ export function jobActivityFixture(jobId: string) {
 export function jobActivityFeedFixture(args: {
   businessId: string
   staffId?: string
+  order?: 'newest' | 'oldest'
+  since?: number
+  topic?: ActivityTopic
 }) {
   const now = Date.now()
   const at = (hoursAgo: number) => now - hoursAgo * HOUR
@@ -330,11 +338,15 @@ export function jobActivityFeedFixture(args: {
     }
   }
   if (args.businessId !== 'biz_demo') return undefined
-  if (args.staffId === 'm_kev') {
+  const sorted =
+    args.order !== undefined ||
+    args.since !== undefined ||
+    args.topic !== undefined
+  if (args.staffId === 'm_kev' && !sorted) {
     return { page: kevins, isDone: true, continueCursor: '' }
   }
   const nineTomorrow = Math.floor((now + DAY) / HOUR) * HOUR
-  return {
+  const busy = {
     page: [
       line('f1', 0.2, you, nguyen, {
         changes: [
@@ -390,6 +402,26 @@ export function jobActivityFeedFixture(args: {
     ],
     isDone: false,
     continueCursor: 'more',
+  }
+  if (!sorted) return busy
+  const page = (args.staffId === 'm_kev' ? kevins : busy.page).filter(
+    (row) =>
+      (args.since === undefined || row.at >= args.since) &&
+      (args.topic === undefined ||
+        activityTopics(
+          row as unknown as Parameters<typeof activityTopics>[0],
+        ).includes(args.topic)),
+  )
+  // The busy list turned round has more to come, as it has newest first;
+  // narrowed, it is read to its end.
+  const whole =
+    args.staffId !== 'm_kev' &&
+    args.since === undefined &&
+    args.topic === undefined
+  return {
+    page: args.order === 'oldest' ? page.reverse() : page,
+    isDone: !whole,
+    continueCursor: whole ? 'more' : '',
   }
 }
 
