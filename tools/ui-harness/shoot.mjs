@@ -257,7 +257,33 @@ const PLAN = {
     spec: 'settings-activity',
     before: async (p) => {
       await p.waitForTimeout(500)
-      await p.getByRole('button', { name: 'Filters' }).click()
+      await p.getByRole('button', { name: /^Filter and sort/ }).click()
+      await p.waitForTimeout(500)
+    },
+  },
+  // Filter and sort: Kevin's price and payment changes this week, the busy
+  // business oldest first, nothing that matches, and the sheet as the
+  // filtered page has it.
+  'settings-activity-filtered': {
+    viewport: PHONE_375,
+    before: async (p) => p.waitForTimeout(500),
+  },
+  'settings-activity-oldest': {
+    viewport: PHONE_375,
+    full: true,
+    before: async (p) => p.waitForTimeout(500),
+  },
+  'settings-activity-none': {
+    viewport: PHONE_375,
+    before: async (p) => p.waitForTimeout(500),
+  },
+  'settings-activity-filtered-sheet': {
+    viewport: PHONE_375,
+    spec: 'settings-activity-filtered',
+    full: true,
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: /^Filter and sort/ }).click()
       await p.waitForTimeout(500)
     },
   },

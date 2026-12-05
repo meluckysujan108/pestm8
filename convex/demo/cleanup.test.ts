@@ -453,6 +453,23 @@ describe('removing a demo', () => {
       report: 'none',
     })
 
+    // And who has repriced a booking: a line of its Activity, and what the
+    // line is about (`jobActivityTopics`).
+    const booked = await t.run((ctx) =>
+      ctx.db
+        .query('jobs')
+        .withIndex('by_business_status', (q) =>
+          q.eq('businessId', base.businessId).eq('status', 'booked'),
+        )
+        .first(),
+    )
+    if (booked === null) throw new Error('the demo has no booking')
+    await run.owner.as.mutation(api.jobs.update, {
+      businessId: base.businessId,
+      jobId: booked._id,
+      price: booked.price + 1000,
+    })
+
     slug = await t.query(internal.demo.seed.slugOf, {
       businessId: base.businessId,
     })
@@ -508,6 +525,8 @@ describe('removing a demo', () => {
       'products',
       'clientImports',
       'businessZones',
+      'jobActivity',
+      'jobActivityTopics',
     ]) {
       expect(before[table], table).toBeGreaterThan(0)
     }
