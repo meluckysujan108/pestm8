@@ -120,6 +120,13 @@ import {
   MATCHED_NEEDS_LOOK,
   MATCHED_NEW_SITE,
   MATCHED_SEVERAL,
+  AFTER_MOVED_PARENT,
+  BOOKED_ON_DEPENDANT,
+  BOOKED_ON_HARRIET,
+  BOOKED_ON_NEW_SITE,
+  BOOKED_ON_SERIES,
+  FLAG_BIZ,
+  MOVED_PARENT_HELD,
   REPEATS,
   SENDING,
   SENT,
@@ -255,6 +262,7 @@ import type { InstallMethod } from '#/lib/installMethod'
 import type { InstallProgress } from '#/lib/installPrompt'
 import {
   BIZ,
+  FLAGGED_JOB_NOTES,
   JOBS,
   MEMBERS,
   PAYMENT_JOBS,
@@ -262,6 +270,7 @@ import {
   TZ,
   addDays,
   finishedReport,
+  notePreviewOf,
   perthTodayKey,
   reportPickerVisit,
   resolveFixture,
@@ -754,16 +763,20 @@ function JobDetailNoSignal() {
 function JobDetailLoading() {
   return (
     <Phone>
-      <Header title="Schedule" />
-      <JobDetailSheet
-        businessId={bizId}
-        businessSlug="demo"
-        timezone={TZ}
-        jobId="loading"
-        canReassign
-        canDelete
-        onClose={() => {}}
-      />
+      {/* Its "Booked on" panel reads the phone's bookings as the person's
+          own, which reads access (2c-J J3), as every route's sheet does. */}
+      <AccessProvider businessId={bizId}>
+        <Header title="Schedule" />
+        <JobDetailSheet
+          businessId={bizId}
+          businessSlug="demo"
+          timezone={TZ}
+          jobId="loading"
+          canReassign
+          canDelete
+          onClose={() => {}}
+        />
+      </AccessProvider>
     </Phone>
   )
 }
@@ -3053,6 +3066,129 @@ function OutboxSheet({
   )
 }
 
+// ── "Booked on {client}" (2c-J J3) ───────────────────────────────────────
+
+/** The day's jobs flagged in these shots: Harriet Cole's, moved onto her
+ * by the server's rule, and the Noodle House's, booked on a booking that
+ * was. */
+const FLAGGED_JOBS: ReadonlyMap<string, string> = new Map([
+  ['j1', BOOKED_ON_HARRIET.localId],
+  ['j5', BOOKED_ON_DEPENDANT[1].localId],
+])
+
+/**
+ * Today back with signal, drawn afresh: the cards of jobs the server's rule
+ * moved onto a client the business had say so under the suburb, "Booked on
+ * Harriet Cole", in amber with the Info glyph; Daniel Price's, booked as
+ * typed, doesn't. Each flagged job's Note row starts with who rang, as the
+ * notes it went with do (`FLAGGED_JOB_NOTES`), so the card is as tall as
+ * it would be. The route's own markup.
+ */
+function FlagBookedOn() {
+  const today = perthTodayKey()
+  const jobs = JOBS.filter((job) => ['j1', 'j3', 'j5'].includes(job._id)).map(
+    (job) =>
+      FLAGGED_JOBS.has(job._id) && job._id in FLAGGED_JOB_NOTES
+        ? { ...job, notePreview: notePreviewOf(FLAGGED_JOB_NOTES[job._id]) }
+        : job,
+  )
+  return (
+    <KeptSchedule
+      note={{ phase: 'hidden', tone: 'live', asOf: null }}
+      view="job"
+      heading={formatDayLabel(today)}
+    >
+      <div className="flex flex-col gap-2.5 md:grid md:grid-cols-2 md:items-stretch">
+        {jobs.map((job) => (
+          <JobCard
+            key={job._id}
+            job={job as never}
+            timezone={TZ}
+            onOpen={() => {}}
+            hideTechnician
+            dayShown={today}
+            bookedOn={FLAGGED_JOBS.has(job._id)}
+          />
+        ))}
+      </div>
+    </KeptSchedule>
+  )
+}
+
+/** The same in the Week View: the line under a block's service and suburb.
+ * Check the name column keeps its width and the line truncates. */
+function FlagBookedOnWeek() {
+  const today = perthTodayKey()
+  const weekStart = startOfWeekKey(today)
+  return (
+    <KeptSchedule
+      note={{ phase: 'hidden', tone: 'live', asOf: null }}
+      view="week"
+      heading={formatWeekRange(weekStart)}
+    >
+      <div className="flex flex-col gap-3">
+        <WeekDay
+          initials
+          dayKey={today}
+          phase="today"
+          businessSlug="demo"
+          timezone={TZ}
+          committed={JOBS.filter((job) => job.status !== 'recurring') as never}
+          dueHere={[]}
+          carried={[]}
+          recurringCount={0}
+          onOpenJob={() => {}}
+          onOpenDay={() => {}}
+          bookedOn={FLAGGED_JOBS}
+        />
+      </div>
+    </KeptSchedule>
+  )
+}
+
+/**
+ * A flagged job's sheet, as the Schedule opens it: the real sheet, its
+ * "Booked on {client}" under the Property card read from the bookings kept
+ * on this phone (`items`, in a business of their own: `FLAG_BIZ`). The
+ * shoot plan brings the panel into view.
+ */
+function flaggedSheet(jobId: string, items: Array<OutboxItem>) {
+  return function FlaggedSheet() {
+    return (
+      <Phone>
+        <AccessProvider businessId={FLAG_BIZ as never}>
+          <Header title="Schedule" />
+          <WithBookings items={items}>
+            <JobDetailSheet
+              businessId={FLAG_BIZ as never}
+              businessSlug="demo"
+              timezone={TZ}
+              jobId={jobId}
+              canReassign
+              canDelete
+              onClose={() => {}}
+            />
+          </WithBookings>
+        </AccessProvider>
+      </Phone>
+    )
+  }
+}
+
+const FLAG_SHEETS: Record<string, () => ReactNode> = {
+  // At her own site, the address typed: why, what was typed, and that the
+  // caller's number is in the notes; Got it and Open Harriet Cole.
+  'outbox-flag-booked-on-sheet': flaggedSheet('j1', [BOOKED_ON_HARRIET]),
+  // At a new site of his, found by his name and mobile.
+  'outbox-flag-new-site': flaggedSheet('j3', [BOOKED_ON_NEW_SITE]),
+  // Booked on a booking that was moved: that one's words, its caller line
+  // in this job's notes too, and the longest Open {client} there is. Check
+  // it wraps inside its button at 390.
+  'outbox-flag-dependant': flaggedSheet('j5', BOOKED_ON_DEPENDANT),
+  // A Recurring Job's first visit: Open the Recurring Job.
+  'outbox-flag-series': flaggedSheet('j2', [BOOKED_ON_SERIES]),
+}
+
 /** Needing a look, for `code`. */
 function lookingAt(item: OutboxItem, code: string): OutboxItem {
   return { ...item, state: 'needsLook', problem: { code } }
@@ -3186,6 +3322,23 @@ const OUTBOX_SHEETS: Record<string, () => ReactNode> = {
         parentClient: WAITING.display.clientName,
       }}
     />
+  ),
+  // Part 2c-J J3. The same behind a first booking the server's rule moved
+  // onto a client the business had, then held for work at her site: its
+  // card hers now. And that first one's own sheet: the server's words for
+  // her site, with Send, Discard and Edit.
+  'outbox-sheet-held-parent-moved': () => (
+    <OutboxSheet
+      item={AFTER_MOVED_PARENT}
+      facts={{
+        lineLive: true,
+        held: 'parent',
+        parentClient: MOVED_PARENT_HELD.display.clientName,
+      }}
+    />
+  ),
+  'outbox-sheet-moved-parent-held': () => (
+    <OutboxSheet item={MOVED_PARENT_HELD} facts={{ lineLive: true }} />
   ),
   'outbox-discard-cascade': () => {
     const words = discardCascade(1, WAITING.display.clientName)
@@ -5076,6 +5229,9 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'switcher-outbox-row': SwitcherOutboxRow,
   'agenda-outbox': AgendaOutbox,
   ...OUTBOX_SHEETS,
+  'outbox-flag-booked-on': FlagBookedOn,
+  'outbox-flag-week': FlagBookedOnWeek,
+  ...FLAG_SHEETS,
   'newjob-edit-item': NewJobEditItem,
   'newjob-picker-unsent-client': NewJobPickerUnsentClient,
   // Search first (the matching plan's M2, 28 Oct 2026).

@@ -197,6 +197,7 @@ describe('the guide names every shared utility and component', () => {
     'analytics/StatTile.tsx',
     'shell/KeptCopyNote.tsx',
     'shell/Pending.tsx',
+    'schedule/BookedOn.tsx',
     'schedule/KeptJobView.tsx',
     'schedule/NotKeptDay.tsx',
     'schedule/OutboxChip.tsx',

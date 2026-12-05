@@ -1,11 +1,21 @@
 import { itemFromBooking } from '#/lib/outbox/outboxItem'
 import { latchSlots } from '#/lib/outbox/latchSlots'
 import { outboxRow } from '#/lib/outbox/outboxRow'
-import { BIZ, JOBS, MEMBERS, TZ, perthTodayKey } from './fixtures'
+import {
+  BIZ,
+  FLAGGED_JOB_NOTES,
+  FLAG_BIZ,
+  JOBS,
+  MEMBERS,
+  TZ,
+  perthTodayKey,
+} from './fixtures'
 import type {
+  AppliedMatch,
   BookingArgs,
   CheckRefusal,
   OutboxItem,
+  TypedBooking,
 } from '#/lib/outbox/outboxItem'
 import type { Id } from '../../convex/_generated/dataModel'
 import type { OutboxDay, OutboxList } from '#/lib/outbox/useOutbox'
@@ -505,4 +515,283 @@ export const MATCHED_NEW_SITE = refusedFor(
       },
     ],
   },
+)
+
+// ── Moved onto a client the business had (2c-J J3) ────────────────────────
+
+/** The business of the bookings the server moved (fixtures.ts), whose
+ * flagged jobs' notes are the ones they went with (`FLAGGED_JOB_NOTES`). */
+export { FLAG_BIZ }
+
+const FLAG_JOB = (id: string) => JOBS.find((job) => job._id === id)!
+
+/**
+ * Sent from this phone an hour ago, as `result`, once the server's rule had
+ * moved it onto a client the business had (`applied`): what New Job had is
+ * kept as `typed`, and the caller line the move put first in the notes, if
+ * any, as `typed.line`.
+ */
+function movedAndSent(
+  localId: string,
+  booking: Partial<BookingArgs> & { scheduledAt: number },
+  display: Partial<OutboxItem['display']>,
+  moved: {
+    result: NonNullable<OutboxItem['result']>
+    applied?: AppliedMatch
+    typed?: TypedBooking
+  },
+  extra: Partial<OutboxItem> = {},
+): OutboxItem {
+  const item = kept(
+    localId,
+    { businessId: FLAG_BIZ as never, ...booking },
+    display,
+    extra,
+  )
+  return {
+    ...item,
+    state: 'sent',
+    attempts: 2,
+    lastAttemptAt: Date.now() - 60 * 60_000,
+    sentKinds: [item.kind === 'series' ? 'series' : 'job'],
+    result: moved.result,
+    sentAt: Date.now() - 60 * 60_000,
+    updatedAt: Date.now() - 60 * 60_000,
+    ...(moved.applied && { applied: moved.applied }),
+    ...(moved.typed && { typed: moved.typed }),
+  }
+}
+
+/** A job's card, as the flagged booking's display has it. */
+function displayOf(id: string): Partial<OutboxItem['display']> {
+  const job = FLAG_JOB(id)
+  return {
+    clientName: job.clientName,
+    clientKind: job.clientKind as 'person' | 'business',
+    clientPhone: job.clientPhone,
+    clientEmail: (job as { clientEmail?: string }).clientEmail ?? '',
+    addressLine: job.addressLine,
+    suburb: job.suburb,
+    postcode: job.postcode,
+  }
+}
+
+/**
+ * Harriet Cole typed as a new client at her own address, with a mobile
+ * that isn't hers: moved onto her at her site, the mobile put first in the
+ * notes ("Caller’s number: 0499 888 777"), and sent as job #1041.
+ */
+export const BOOKED_ON_HARRIET = movedAndSent(
+  'f1',
+  {
+    scheduledAt: FLAG_JOB('j1').scheduledAt,
+    property: { propertyId: 'p_j1' as never },
+    notes: FLAGGED_JOB_NOTES.j1,
+  },
+  displayOf('j1'),
+  {
+    result: { id: 'j1' },
+    applied: { clientId: 'c_j1' as never, evidence: ['name', 'site'] },
+    typed: {
+      property: {
+        newClient: {
+          clientName: 'Harriet Cole',
+          kind: 'person',
+          addressLine: '14 Mounts Bay Rd',
+          suburb: 'Crawley',
+          state: 'WA',
+          postcode: '6009',
+          phone: '0499 888 777',
+        },
+      },
+      notes: 'Tenant home after 10 — ring first.',
+      line: 'Caller’s number: 0499 888 777',
+    },
+  },
+)
+
+/**
+ * Daniel Price typed as a new client at a new address, with his own
+ * mobile: moved onto him at a new site there (FW15), nothing put in the
+ * notes, and sent as job #1043.
+ */
+export const BOOKED_ON_NEW_SITE = movedAndSent(
+  'f2',
+  {
+    scheduledAt: FLAG_JOB('j3').scheduledAt,
+    property: {
+      newProperty: {
+        clientId: 'c_j3' as never,
+        addressLine: '7 Bagot Rd',
+        suburb: 'Subiaco',
+        state: 'WA',
+        postcode: '6008',
+      },
+    },
+  },
+  displayOf('j3'),
+  {
+    result: { id: 'j3' },
+    applied: { clientId: 'c_j3' as never, evidence: ['name', 'mobile'] },
+    typed: {
+      property: {
+        newClient: {
+          clientName: 'Daniel Price',
+          kind: 'person',
+          addressLine: '7 Bagot Rd',
+          suburb: 'Subiaco',
+          state: 'WA',
+          postcode: '6008',
+          phone: '0400 000 111',
+        },
+      },
+      notes: '',
+    },
+  },
+)
+
+/** Leederville Noodle House typed as a new client at its own address, from
+ * another mobile: moved onto it, the mobile put first in the notes, and
+ * sent as a job of the morning's. */
+const NOODLE_HOUSE_MOVED = movedAndSent(
+  'f3',
+  {
+    scheduledAt: FLAG_JOB('j5').scheduledAt - 7 * 3_600_000,
+    property: { propertyId: 'p_j5' as never },
+    notes: 'Caller’s number: 0412 555 010',
+  },
+  displayOf('j5'),
+  {
+    result: { id: 'j_noodle_morning' },
+    applied: { clientId: 'c_j5' as never, evidence: ['name', 'site'] },
+    typed: {
+      property: {
+        newClient: {
+          clientName: 'Leederville Noodle House Pty Ltd',
+          kind: 'business',
+          addressLine: '142 Oxford St',
+          suburb: 'Leederville',
+          state: 'WA',
+          postcode: '6007',
+          phone: '0412 555 010',
+        },
+      },
+      notes: '',
+      line: 'Caller’s number: 0412 555 010',
+    },
+  },
+)
+
+/** A second job booked on it while it was on the phone (2c-I), sent after
+ * it as job #1045: flagged as the booking it was made on is, in its words,
+ * with nothing in its own notes, so it went with that one's caller line
+ * alone (`notesToSend`; its job's note, `FLAGGED_JOB_NOTES.j5`). */
+export const BOOKED_ON_DEPENDANT: Array<OutboxItem> = [
+  NOODLE_HOUSE_MOVED,
+  movedAndSent(
+    'f4',
+    {
+      scheduledAt: FLAG_JOB('j5').scheduledAt,
+      property: { local: NOODLE_HOUSE_MOVED.localId },
+      jobType: 'Cockroaches',
+    },
+    displayOf('j5'),
+    { result: { id: 'j5' } },
+  ),
+]
+
+/** Subi Café Group typed as a new client at its own site, as a Recurring
+ * Job every three months: moved onto it, and sent, its first visit #1042. */
+export const BOOKED_ON_SERIES = movedAndSent(
+  'f5',
+  {
+    scheduledAt: FLAG_JOB('j2').scheduledAt,
+    property: { propertyId: 'p_j2' as never },
+    repeat: { count: 3, unit: 'month' },
+    jobType: 'Termite Inspection',
+    notes: FLAGGED_JOB_NOTES.j2,
+  },
+  displayOf('j2'),
+  {
+    result: { id: 'r1', firstJobId: 'j2' as never },
+    applied: { clientId: 'c_j2' as never, evidence: ['name', 'site'] },
+    typed: {
+      property: {
+        newClient: {
+          clientName: 'Subi Café Group',
+          kind: 'business',
+          addressLine: '220 Hay St',
+          suburb: 'Subiaco',
+          state: 'WA',
+          postcode: '6008',
+          phone: '0433 111 222',
+        },
+      },
+      notes: '',
+      line: 'Caller’s number: 0433 111 222',
+    },
+  },
+)
+
+/**
+ * Marta Kowalski typed as a new client from another mobile, moved by the
+ * rule onto the Marta Kowalski the business had, at her site, then refused
+ * for the office's job there tomorrow: Needs a look. Its card and sheet are
+ * hers now, from the client list the phone holds (sender.ts `rewrite`): the
+ * mobile on file rather than the one typed.
+ */
+export const MOVED_PARENT_HELD = refusedFor(
+  {
+    ...WAITING,
+    localId: 'f6',
+    requestId: '00000000-0000-4000-8000-0000000000f6',
+    booking: {
+      ...WAITING.booking,
+      property: { propertyId: 'p_marta' as never },
+      notes: 'Caller’s number: 0499 111 222\nSide gate — ring on arrival',
+    },
+    display: { ...WAITING.display, clientPhone: '0412 998 001' },
+    applied: { clientId: 'c_marta' as never, evidence: ['name', 'site'] },
+    typed: {
+      property: {
+        newClient: {
+          clientName: 'Marta Kowalski',
+          kind: 'person',
+          addressLine: '9 Coode St',
+          suburb: 'Bayswater',
+          state: 'WA',
+          postcode: '6053',
+          phone: '0499 111 222',
+        },
+      },
+      notes: 'Side gate — ring on arrival',
+      line: 'Caller’s number: 0499 111 222',
+    },
+  },
+  {
+    code: 'SITE_BOOKED',
+    rows: [
+      {
+        propertyId: 'p_marta' as never,
+        at: laterAt(1, 10),
+        scheduledAt: laterAt(1, 10),
+        jobId: 'j_office' as Id<'jobs'>,
+        jobNumber: 1052,
+        clientName: 'Marta Kowalski',
+      },
+    ],
+  },
+)
+
+/** A second job booked on it while it was on the phone: held behind it,
+ * its card the client the first was moved onto (dependants follow). */
+export const AFTER_MOVED_PARENT: OutboxItem = kept(
+  'f7',
+  {
+    scheduledAt: laterAt(7, 10),
+    property: { local: MOVED_PARENT_HELD.localId },
+    jobType: 'Termite Inspection',
+    price: 38_500,
+  },
+  MOVED_PARENT_HELD.display,
 )
