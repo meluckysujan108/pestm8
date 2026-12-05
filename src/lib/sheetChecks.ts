@@ -1,14 +1,20 @@
-import { convexCode } from '#/components/forms/describeError'
-import type { FunctionArgs } from 'convex/server'
-import type { api } from '../../convex/_generated/api'
-import type { Id } from '../../convex/_generated/dataModel'
-import type {
-  MatchedClient,
-  SiteBooked,
-  SiteRepeats,
-} from '../../convex/lib/findSame'
 import { MATCH_MORE_ID } from './clientMatchRows'
 import { SITE_MORE_ID, SITE_MORE_SERIES_ID } from './siteWorkRows'
+import {
+  NOTHING_SENT,
+  joinSends,
+  pairKey,
+  pairOf,
+  sendsOf,
+  sheetRefusalOf,
+} from './checkRefusals'
+import type { Id } from '../../convex/_generated/dataModel'
+import type {
+  MatchCheckArg,
+  SheetRefusal,
+  SheetSends,
+  SiteCheckArg,
+} from './checkRefusals'
 import type { BookingSite } from './outbox/outboxItem'
 import type { Access } from './access'
 import type { Seen, SeenPair } from './siteWorkRows'
@@ -33,17 +39,20 @@ import type { Seen, SeenPair } from './siteWorkRows'
  * forms and their tests decide the same.
  */
 
-/** The refusals a sheet shows as rows of its panel (§4.3). */
-export const SHEET_CHECK_CODES = [
-  'MATCHED_CLIENT',
-  'SITE_BOOKED',
-  'SITE_REPEATS',
-] as const
-
-export type SheetCheckCode = (typeof SHEET_CHECK_CODES)[number]
-
-/** A refusal's details, as the server sends them (convex/lib/findSame.ts). */
-export type SheetRefusal = MatchedClient | SiteBooked | SiteRepeats
+export {
+  NOTHING_SENT,
+  SHEET_CHECK_CODES,
+  joinSends,
+  sendsOf,
+  sheetRefusalOf,
+} from './checkRefusals'
+export type {
+  MatchCheckArg,
+  SheetCheckCode,
+  SheetRefusal,
+  SheetSends,
+  SiteCheckArg,
+} from './checkRefusals'
 
 /** The note at the end of the panel while rows a refusal added show. */
 export const FOUND_WHEN_SAVING = 'PestM8 found this when saving.'
@@ -51,158 +60,6 @@ export const FOUND_WHEN_SAVING = 'PestM8 found this when saving.'
 /** How long a refusal's fix waits for the live client list to hold what it
  * books at (§4.5): the picker needs the option. */
 export const HOLD_WAIT_MS = 3000
-
-function isCode(code: string | null): code is SheetCheckCode {
-  return (SHEET_CHECK_CODES as ReadonlyArray<string>).includes(code ?? '')
-}
-
-type Loose = Record<string, unknown>
-
-function isObject(value: unknown): value is Loose {
-  return typeof value === 'object' && value !== null
-}
-
-const isString = (value: unknown): value is string => typeof value === 'string'
-const isNumber = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value)
-
-/** Only the entries in the shape they are sent in: one in any other was
- * never the server's, and is left out rather than shown. */
-function listOf<T>(value: unknown, ok: (entry: unknown) => boolean): Array<T> {
-  return Array.isArray(value) ? (value.filter(ok) as Array<T>) : []
-}
-
-/**
- * The refusal's details, read from the server's own answer: a ConvexError
- * whose data is `{ code, … }` for one of the three, each entry in the shape
- * it is sent in. Null for anything else, a refusal by its code alone among
- * them (no rows to show: FormAlert says it), or a message that only names
- * one (RK16).
- */
-export function sheetRefusalOf(error: unknown): SheetRefusal | null {
-  const code = convexCode(error)
-  if (!isCode(code)) return null
-  const data = (error as { data?: unknown }).data
-  if (!isObject(data)) return null
-  const ids = (value: unknown) => listOf<string>(value, isString)
-  if (code === 'MATCHED_CLIENT') {
-    const candidates = listOf<MatchedClient['candidates'][number]>(
-      data.candidates,
-      (c) => isObject(c) && isString(c.clientId) && isString(c.name),
-    ).map((c) => ({ ...c, evidence: ids(c.evidence) }))
-    if (candidates.length === 0) return null
-    const more = ids(data.more)
-    return {
-      code,
-      candidates: candidates as MatchedClient['candidates'],
-      ...(more.length > 0 ? { more: more as Array<Id<'clients'>> } : {}),
-    }
-  }
-  if (code === 'SITE_BOOKED') {
-    const pair = (r: unknown) =>
-      isObject(r) &&
-      isString(r.propertyId) &&
-      isNumber(r.at) &&
-      (r.jobId === undefined || isString(r.jobId))
-    const rows = listOf<SiteBooked['rows'][number]>(
-      data.rows,
-      (r) => pair(r) && isNumber((r as Loose).scheduledAt),
-    )
-    if (rows.length === 0) return null
-    const more = listOf<NonNullable<SiteBooked['more']>[number]>(
-      data.more,
-      pair,
-    )
-    return { code, rows, ...(more.length > 0 ? { more } : {}) }
-  }
-  const series = listOf<SiteRepeats['series'][number]>(
-    data.series,
-    (r) => isObject(r) && isString(r.recurrenceId) && isString(r.propertyId),
-  )
-  if (series.length === 0) return null
-  const more = ids(data.more)
-  return {
-    code,
-    series,
-    ...(more.length > 0 ? { more: more as Array<Id<'recurrences'>> } : {}),
-  }
-}
-
-// ── What a save sends back ────────────────────────────────────────────────
-
-/** What a refusal's rows, once booked past, send back with the next save:
- * its clients as dismissed, its jobs and visits as seen, its Recurring Jobs
- * as seen series. Every one it named, and every one in `more`. */
-export type SheetSends = {
-  dismissed: ReadonlyArray<Id<'clients'>>
-  seen: ReadonlyArray<SeenPair>
-  seenSeries: ReadonlyArray<Id<'recurrences'>>
-}
-
-export const NOTHING_SENT: SheetSends = {
-  dismissed: [],
-  seen: [],
-  seenSeries: [],
-}
-
-/** A pair as `siteCheck` takes it: the site and the slot told, and the
- * job's id only where the server sent one (the person's own, C5). */
-function pairOf(row: {
-  propertyId: Id<'properties'>
-  at: number
-  jobId?: Id<'jobs'>
-}): SeenPair {
-  return row.jobId !== undefined
-    ? { propertyId: row.propertyId, at: row.at, jobId: row.jobId }
-    : { propertyId: row.propertyId, at: row.at }
-}
-
-/** Everything a refusal names, named or in `more`, as the save after it
- * sends it back ("Found while building M6"). */
-export function sendsOf(refusal: SheetRefusal): SheetSends {
-  switch (refusal.code) {
-    case 'MATCHED_CLIENT':
-      return {
-        ...NOTHING_SENT,
-        dismissed: [
-          ...refusal.candidates.map((c) => c.clientId),
-          ...(refusal.more ?? []),
-        ],
-      }
-    case 'SITE_BOOKED':
-      return {
-        ...NOTHING_SENT,
-        seen: [...refusal.rows, ...(refusal.more ?? [])].map(pairOf),
-        // A visit's series, as the phone's own rows send it (`seenSeriesOf`).
-        seenSeries: refusal.rows.flatMap((r) =>
-          r.series !== undefined ? [r.series] : [],
-        ),
-      }
-    case 'SITE_REPEATS':
-      return {
-        ...NOTHING_SENT,
-        seenSeries: [
-          ...refusal.series.map((s) => s.recurrenceId),
-          ...(refusal.more ?? []),
-        ],
-      }
-  }
-}
-
-const pairKey = (p: SeenPair) => `${p.propertyId}|${p.at}|${p.jobId ?? ''}`
-
-/** Each once. */
-export function joinSends(...all: ReadonlyArray<SheetSends>): SheetSends {
-  const pairs = new Map<string, SeenPair>()
-  for (const sends of all) {
-    for (const pair of sends.seen) pairs.set(pairKey(pair), pair)
-  }
-  return {
-    dismissed: [...new Set(all.flatMap((s) => s.dismissed))],
-    seen: [...pairs.values()],
-    seenSeries: [...new Set(all.flatMap((s) => s.seenSeries))],
-  }
-}
 
 /** Where a refusal's row, on the panel, keeps what it sends back: by the
  * check it is of and its id, as `SaveWarningsController.injected` has it. */
@@ -290,14 +147,6 @@ export function namedRowsOnPanel<T>(
   return new Map([...named].filter(([id]) => !theirs.has(id)))
 }
 
-/** `matchCheck` and `siteCheck`, as `jobs.create`, `recurrences.create`,
- * `properties.create` and `createForClient` take them (§4.2). */
-export type MatchCheckArg = NonNullable<
-  FunctionArgs<typeof api.jobs.create>['matchCheck']
->
-export type SiteCheckArg = NonNullable<
-  FunctionArgs<typeof api.jobs.create>['siteCheck']
->
 export type SheetChecks = {
   matchCheck?: MatchCheckArg
   siteCheck?: SiteCheckArg
@@ -594,10 +443,10 @@ function refusedShows<TRow extends Omit<Listed, 'source'>>(
  *   of someone else's told by its other slot after the week turned, "For
  *   M5, M7 and 2c-J from M6b"; or moved by the office on the same day,
  *   shown again by its `at` alone, "Found while building M6") is sent
- *   again at once, with it, under the same request id (New Job's, straight,
- *   and not once the sheet is discarded: `BookingSession.book`), with what
- *   the send refused carried and nothing read afresh (`pressChecks`): never
- *   a loop of the same rows. Once, and only while the form is as it was at
+ *   again at once, with it, under the same request id (New Job's, as the
+ *   send refused went, straight or kept, and not once the sheet is
+ *   discarded: `BookingSession.book`), with what the send refused carried
+ *   and nothing read afresh (`pressChecks`): never a loop of the same rows. Once, and only while the form is as it was at
  *   the press (`asPressed`): refused a second time with nothing new, or the
  *   form edited meanwhile, the rows are shown after all (or FormAlert says
  *   it, for a check edited), for the person to decide.
@@ -608,21 +457,20 @@ function refusedShows<TRow extends Omit<Listed, 'source'>>(
  * - **Anything else** is thrown as it came.
  *
  * `send` is one call of the save, given what earlier refusals of this press
- * named (`extra`), and whether it is that send again (`again`: New Job's
- * goes straight, as the one refused did); `rowsOf` the rows for a refusal,
+ * named (`extra`), and whether it is that send again (`again`: New Job's goes
+ * as the one refused did, straight or kept); `rowsOf` the rows for a refusal,
  * as the form reads them now; `hold` the wait for what their fixes need
- * (`createHoldWait`, up to 3 s), asked only where rows will be shown: a
- * refusal sent again by itself shows nothing, nor do rows the panel would
- * turn down (none read for the form as it is now, or `mayShow` false), so
- * those wait for nothing, and FormAlert says it at once; and given
- * `turnedDown`, whether the panel would turn them down now, for the wait
- * to end on as soon as it does (the check edited while it runs: the rows
- * are for nothing then, so the button needn't say a save is going on for
- * the rest of the 3 s); the rows are read again once it answers; `listed`
- * the rows shown and confirmed now
- * (`SaveWarningsController.listedNow`); `mayShow` whether the panel would
- * take rows of a check now (`SaveWarningsController.mayInject`; omitted,
- * it always would); `asPressed` whether the form is as it was at the press
+ * (`createHoldWait`, up to 3 s), asked only where rows will be shown: a refusal
+ * sent again by itself shows nothing, nor do rows the panel would turn down
+ * (none read for the form as it is now, or `mayShow` false), so those wait for
+ * nothing, and FormAlert says it at once; and given `turnedDown`, whether the
+ * panel would turn them down now, for the wait to end on as soon as it does
+ * (the check edited while it runs: the rows are for nothing then, so the button
+ * needn't say a save is going on for the rest of the 3 s); the rows are read
+ * again once it answers; `listed` the rows shown and confirmed now
+ * (`SaveWarningsController.listedNow`); `mayShow` whether the panel would take
+ * rows of a check now (`SaveWarningsController.mayInject`; omitted, it always
+ * would); `asPressed` whether the form is as it was at the press
  * (`SaveWarningsController.asPressed`; omitted, it always is).
  */
 export async function sendChecked<T, TRow extends Omit<Listed, 'source'>>(at: {

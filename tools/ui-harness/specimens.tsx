@@ -110,10 +110,17 @@ import { FIELD } from '#/components/forms/FormField'
 import { dayKeyOf } from '../../convex/lib/dates'
 import {
   AFTER_WAITING,
+  DOUBLE_BOOKED,
+  DOUBLE_BOOKED_MORE_AT,
+  DOUBLE_BOOKED_SEVERAL,
   FOR_SUBI,
   FOR_SUBI_ROKEBY,
   HARNESS_TOKEN,
   MADE,
+  MATCHED_NEEDS_LOOK,
+  MATCHED_NEW_SITE,
+  MATCHED_SEVERAL,
+  REPEATS,
   SENDING,
   SENT,
   TO_SEND,
@@ -3124,6 +3131,33 @@ const OUTBOX_SHEETS: Record<string, () => ReactNode> = {
       facts={{ lineLive: true }}
     />
   ),
+  // Part 2c-J. Refused by the checks it carried: work at the site (one
+  // job, several, and a Recurring Job), with Send and Edit; and a client
+  // the caller may be, with Book on her or as a new client.
+  'outbox-sheet-double-booked': () => (
+    <OutboxSheet item={DOUBLE_BOOKED} facts={{ lineLive: true }} />
+  ),
+  'outbox-sheet-double-booked-several': () => (
+    <OutboxSheet item={DOUBLE_BOOKED_SEVERAL} facts={{ lineLive: true }} />
+  ),
+  'outbox-sheet-repeats': () => (
+    <OutboxSheet item={REPEATS} facts={{ lineLive: true }} />
+  ),
+  'outbox-sheet-matched-needs-look': () => (
+    <OutboxSheet item={MATCHED_NEEDS_LOOK} facts={{ lineLive: true }} />
+  ),
+  // Refused again after a Send: "More at …"; refused for three clients and
+  // more (the tallest footer); and a new site of a client chosen, which she
+  // has already: Book at this site.
+  'outbox-sheet-double-booked-more-at': () => (
+    <OutboxSheet item={DOUBLE_BOOKED_MORE_AT} facts={{ lineLive: true }} />
+  ),
+  'outbox-sheet-matched-several': () => (
+    <OutboxSheet item={MATCHED_SEVERAL} facts={{ lineLive: true }} />
+  ),
+  'outbox-sheet-matched-new-site': () => (
+    <OutboxSheet item={MATCHED_NEW_SITE} facts={{ lineLive: true }} />
+  ),
   // Saved by a newer PestM8: its chip, its line and Discard alone.
   'outbox-sheet-foreign': () => (
     <OutboxSheet item={{ ...WAITING, v: 2 }} facts={{ lineLive: true }} />
@@ -3137,6 +3171,18 @@ const OUTBOX_SHEETS: Record<string, () => ReactNode> = {
       facts={{
         lineLive: true,
         held: 'parent',
+        parentClient: WAITING.display.clientName,
+      }}
+    />
+  ),
+  // Part 2c-J. The same, beside another booked on that client that was sent
+  // and never answered: it goes once PestM8 knows whether that one was.
+  'outbox-sheet-held-sibling': () => (
+    <OutboxSheet
+      item={AFTER_WAITING}
+      facts={{
+        lineLive: true,
+        held: 'sibling',
         parentClient: WAITING.display.clientName,
       }}
     />

@@ -4,8 +4,14 @@ import { logConnection } from '#/lib/connectionLog'
 import { signedInUserId, signedOutAfterAll } from '#/lib/rootState'
 import { rq } from '#/lib/routeQueries'
 import { flagIfTwoStepNeeded, isTwoStepNeeded } from '#/lib/twoStep'
+import { sheetRefusalOf } from '#/lib/checkRefusals'
 import { outbox as pageOutbox } from './outbox'
-import { bookingCall, newRequestId, waitedOn } from './outboxItem'
+import {
+  bookingCall,
+  checksToSend,
+  keptForOthers,
+  newRequestId,
+} from './outboxItem'
 import { lapseLeftEdits } from './itemActions'
 import {
   SEND_LOCK,
@@ -56,7 +62,12 @@ import type { Access } from '#/lib/access'
 import type { Keeper } from '#/lib/offline/keeper'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { OutboxModel } from './outbox'
-import type { OutboxItem, SendableBooking } from './outboxItem'
+import type {
+  CheckRefusal,
+  CheckedBy,
+  OutboxItem,
+  SendableBooking,
+} from './outboxItem'
 import type { HeldLock, Locks } from './outboxLocks'
 import type { AccessNow } from './outboxRules'
 import type { OutboxKind } from './outboxSet'
@@ -171,6 +182,9 @@ export type HeldReason =
   | 'hold'
   | 'parent'
   | 'behind'
+  /** Waiting beside another made on the same booking (2c-I) that went and
+   * isn't settled (`siblingGoing`, 2c-J's D7). */
+  | 'sibling'
   | 'switched-hold'
   | 'two-step'
   | 'line'
@@ -230,6 +244,12 @@ export type SenderDeps = {
 }
 
 type Ready = Required<SenderDeps>
+
+/** What a booking is booked past besides its own checks (`seenBeside`). */
+type Beside = {
+  seen: Array<{ propertyId: Id<'properties'>; at: number; jobId?: Id<'jobs'> }>
+  seenSeries: Array<Id<'recurrences'>>
+}
 
 /** What a request id made, as `clientRequests.find` says, if anything. */
 type Made = {
@@ -503,6 +523,7 @@ export class Sender {
     const item = this.deps?.outbox.get(localId)
     if (!item) return null
     const why = this.ownHeldReason(item)
+    if (why === null) return this.siblingUnsettled(item) ? 'sibling' : null
     if (why !== 'behind') return why
     // Behind the booking that makes its site (2c-I): what holds that one
     // and says nothing of it (the line, two-step, the account) holds this
@@ -530,6 +551,31 @@ export class Sender {
       !this.sendingElsewhere(parent.localId)
       ? 'parent'
       : null
+  }
+
+  /**
+   * Waiting beside another made on the same booking (2c-I) that went and
+   * was never answered, with no call out for it here or in another tab: it
+   * goes once that one is settled (`siblingGoing`, 2c-J's D7), which can
+   * take a while on a poor line, so its sheet says it waits on that one,
+   * never "in a moment", as one waiting on the booking it is made on does.
+   * While that one's call is out, it goes in a moment.
+   */
+  private siblingUnsettled(item: OutboxItem): boolean {
+    const deps = this.deps
+    if (!deps || item.dependsOn === undefined || item.state !== 'waiting') {
+      return false
+    }
+    return deps.outbox
+      .all()
+      .some(
+        (other) =>
+          other.localId !== item.localId &&
+          other.dependsOn === item.dependsOn &&
+          other.state === 'sending' &&
+          !this.sendingHere(other.localId) &&
+          !this.sendingElsewhere(other.localId),
+      )
   }
 
   /** `heldReason` for `item` by itself, never looking past it. */
@@ -686,11 +732,19 @@ export class Sender {
     const all = deps.outbox.all().sort(byAge)
     for (const item of all) {
       if (item.userId !== userId) continue
-      const why = this.gate(item)
-      if (why === 'earlier-stint') {
+      const gate = this.gate(item)
+      if (gate === 'earlier-stint') {
         this.forgetEarlierStint(item)
         continue
       }
+      // Made on the same one as another whose call is out or unsettled
+      // (2c-J, D7): it goes once that one is settled, with its job as
+      // seen (`seenBeside`), never refused for the person's own booking.
+      // Never one itself left "Sending…": settling it makes no call, and
+      // two left so would each wait on the other for good.
+      const why =
+        gate ??
+        (item.state !== 'sending' && this.siblingGoing(item) ? 'sibling' : null)
       this.noteHeld(item, why)
       if (why === null) out.push(item)
     }
@@ -1005,9 +1059,10 @@ export class Sender {
         item.sentAt !== null &&
         item.sentAt + SENT_KEEP_MS <= now &&
         // A booking made after it on its site still asks for the site it
-        // made by its request id (`resolve`). Asked again in the forget's
+        // made by its request id (`resolve`); one made beside it there goes
+        // with its job as seen (`seenBeside`). Asked again in the forget's
         // own transaction, of what is on the phone then.
-        !waitedOn(item, mine),
+        !keptForOthers(item, mine),
     )
     // An open New Job offering it, in any tab: its row stays in the picker,
     // and a booking made on it can still be kept behind it.
@@ -1195,6 +1250,102 @@ export class Sender {
       : null
   }
 
+  /**
+   * Who answers a refusal of the call going now (2c-J, D3): the sheet that
+   * kept it (`by: 'sheet'`), only while it waits on this very send
+   * (`sendHeld`) and still watches for its answer (`watchAnswer`), as
+   * `answered` decides whether it owns the answer; else the outbox, which
+   * holds a refusal for a look. An Edit's Book (`replaceItem`) watches for
+   * none: it goes as the outbox's.
+   */
+  private answeredBy(localId: string, listener?: Listener): CheckedBy {
+    return listener !== undefined &&
+      listener.waiting() &&
+      (this.handles.get(localId) ?? 0) > 0
+      ? 'sheet'
+      : 'outbox'
+  }
+
+  /**
+   * Whether another booking made on the same one as `item` (2c-I) has gone
+   * and isn't settled: its call out here or in another tab, or left
+   * "Sending…" by a page since closed or reloaded. Only one already sent
+   * goes as seen (`seenBeside`), and that one's job may be booked already,
+   * so `item` waits for it to be settled (asked once SETTLE_MIN_AGE_MS
+   * have gone since it went), as one waits on the booking it is made on
+   * (`skipReason`). By its state alone, never a lock another tab once
+   * held: one left needing a look would hold it for good. The same is held
+   * across tabs as one is marked as going (`beginSendChange`).
+   */
+  private siblingGoing(item: OutboxItem): boolean {
+    const deps = this.deps
+    if (!deps || item.dependsOn === undefined) return false
+    return deps.outbox
+      .all()
+      .some(
+        (other) =>
+          other.localId !== item.localId &&
+          other.dependsOn === item.dependsOn &&
+          (other.state === 'sending' || this.pending.has(other.localId)),
+      )
+  }
+
+  /**
+   * What a booking made on another's client or site (2c-I) is booked past
+   * besides its own checks (2c-J, D7), worked out as it goes, never kept:
+   * what that one was booked past and the job (or Recurring Job) it made,
+   * and the same of each booking made on it already sent, there now (each
+   * stays on the phone while this one waits, `keptForOthers`). So a booking
+   * made beside them within a week isn't refused for them, nor for what the
+   * person sent one of them past. Nothing for any other booking. `all`: the
+   * bookings as its mark read them (`beginSendChange`).
+   */
+  private seenBeside(
+    item: OutboxItem,
+    going: SendableBooking,
+    all: ReadonlyArray<OutboxItem>,
+  ): Beside {
+    const beside: Beside = { seen: [], seenSeries: [] }
+    const property = item.booking.property
+    if (!('local' in property) || !('propertyId' in going.property)) {
+      return beside
+    }
+    const site = going.property.propertyId
+    const madeThere = (other: OutboxItem) => {
+      const id = other.result?.id
+      if (other.state !== 'sent' || id === undefined) return
+      if (other.kind === 'series') {
+        beside.seenSeries.push(id as Id<'recurrences'>)
+      } else {
+        beside.seen.push({
+          propertyId: site,
+          at: other.booking.scheduledAt,
+          jobId: id as Id<'jobs'>,
+        })
+      }
+    }
+    const sentPast = (other: OutboxItem) => {
+      beside.seen.push(...(other.checks?.seen ?? []))
+      beside.seenSeries.push(...(other.checks?.seenSeries ?? []))
+    }
+    const parent = all.find((other) => other.localId === property.local)
+    if (parent) {
+      sentPast(parent)
+      madeThere(parent)
+    }
+    for (const sibling of all) {
+      if (
+        sibling.localId !== item.localId &&
+        sibling.dependsOn === property.local &&
+        sibling.state === 'sent'
+      ) {
+        sentPast(sibling)
+        madeThere(sibling)
+      }
+    }
+    return beside
+  }
+
   private async send(
     item: OutboxItem,
     listener?: Listener,
@@ -1203,6 +1354,11 @@ export class Sender {
     if (!deps) return 'skipped'
     const id = item.localId
     if (this.gate(item) !== null) return 'skipped'
+    // Beside another made on the same one, still going (2c-J, D7): a
+    // sheet's own send (`sendHeld`) too, which is told it is kept, and the
+    // run sends it once that one is settled. Its mark holds the same
+    // across tabs (`beginSendChange`).
+    if (this.siblingGoing(item)) return 'skipped'
     const args = await this.resolve(item)
     if (args === 'wait') return 'skipped'
     if ('problem' in args) {
@@ -1225,10 +1381,17 @@ export class Sender {
     }
     try {
       if (this.gate(item) !== null) return 'skipped'
+      // Every booking as the mark read them, in its transaction: one made
+      // on the same one, sent from another tab since this tab last read
+      // them, goes as seen (`seenBeside`), never missed for this tab's
+      // memory of it.
+      const marked: { all?: ReadonlyArray<OutboxItem> } = {}
       const begun = await deps.outbox.change(
         'beginSend',
         id,
-        beginSendChange(Date.now()),
+        beginSendChange(Date.now(), (all) => {
+          marked.all = all
+        }),
       )
       if (begun === 'error') {
         // Never a call the phone hasn't marked: one that then lands late
@@ -1237,9 +1400,10 @@ export class Sender {
         this.trouble.set(id, Date.now() + OUTBOX_TICK_MS)
         return 'acted'
       }
-      // Refused: another tab or an Edit moved first, or it has outlived its
-      // session since this step looked (`beginSendChange`), which the next
-      // look says it needs a look for. The refusal reads it again.
+      // Refused: another tab or an Edit moved first, another made on the
+      // same one began sending meanwhile, or it has outlived its session
+      // since this step looked (`beginSendChange`), which the next look
+      // says it needs a look for. The refusal reads it again.
       if (typeof begun !== 'object') return 'skipped'
       this.storageTrouble = false
       // A new attempt: finds refused for an earlier one say nothing of it.
@@ -1253,10 +1417,21 @@ export class Sender {
         await deps.outbox.change('unlock', id, unlockChange(Date.now()))
         return 'skipped'
       }
+      // With what New Job's checks found at the press, and what a fix has
+      // booked past since (2c-J): answered by the sheet that kept it while
+      // it still waits on this send, else held for a look (`answered`).
+      const all = marked.all ?? deps.outbox.all()
       const call = bookingCall(going, {
         clientRequestId: begun.requestId,
         asMembership: begun.membershipId,
         ...(firstVisitMeant(begun) && { refuseBackfill: true as const }),
+        ...checksToSend(
+          begun.checks,
+          going.property,
+          this.answeredBy(id, listener),
+          this.seenBeside(begun, going, all),
+          new Set(all.map((other) => other.localId)),
+        ),
       })
       const connection = deps.keeper.connection()
       const startedAt = Date.now()
@@ -1328,12 +1503,16 @@ export class Sender {
         holdUntil: until,
         updatedAt: now,
       }))
-    const needsLook = (code: string, extra: Partial<OutboxItem> = {}) =>
+    const needsLook = (
+      code: string,
+      extra: Partial<OutboxItem> = {},
+      refusal: CheckRefusal | null = null,
+    ) =>
       change('answered', (i) => ({
         ...i,
         ...extra,
         state: 'needsLook',
-        problem: { code },
+        problem: refusal !== null ? { code, refusal } : { code },
         holdUntil: null,
         retryAt: null,
         updatedAt: now,
@@ -1452,13 +1631,25 @@ export class Sender {
         return 'progress'
       case 'ASSIGNEE':
       case 'SITE_GONE':
-      case 'FIELD': {
+      case 'FIELD':
+      case 'MATCH':
+      case 'DOUBLE_BOOKED': {
         const code = c.code ?? 'CONVEX_ERROR'
         // Nothing was made. Needing a look, it never goes by itself; the
         // sheet still open on it shows the refusal, as today, once it has
         // taken it off the phone. A mark that didn't land leaves it locked,
-        // the sender's, so the sheet closes with it kept.
-        const left = await needsLook(code)
+        // the sender's, so the sheet closes with it kept. A refusal of its
+        // checks (2c-J) is kept with it as the server sent it, for its own
+        // sheet to word and fix when nobody is waiting on this send (one
+        // the sheet stopped waiting on before it came included); one whose
+        // details can't be read says its code alone, and Edit is its fix.
+        const left = await needsLook(
+          code,
+          {},
+          c.cls === 'MATCH' || c.cls === 'DOUBLE_BOOKED'
+            ? sheetRefusalOf(error)
+            : null,
+        )
         if (sheetOwns) {
           if (typeof left === 'object') {
             listener.tell({ outcome: 'refused', error, left })

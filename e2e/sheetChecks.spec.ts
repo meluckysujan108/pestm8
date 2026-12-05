@@ -31,16 +31,19 @@ import type { Id } from '../convex/_generated/dataModel'
  * pressed once the hold is let go.
  *
  * In a build with the outbox switched on (`VITE_PESTM8_OUTBOX=on`), New
- * Job's booking is kept on the phone and sent without the sheet's checks
- * until 2c-J, so those two cases are skipped there; Clients → New client
- * goes straight either way.
+ * Job's booking is kept on the phone and sent from there at once, carrying
+ * the sheet's checks as a straight call does (2c-J), by the sheet while it
+ * waits for the answer: so the same two cases run there, and each also
+ * checks the booking's first send carried them, and, with the outbox on,
+ * that both sends were the booking kept on the phone, the second kept
+ * afresh under the same id (`expectKeptSends`). Clients → New client goes
+ * straight either way.
  *
  * Numbers are from ACMA's ranges for fiction. On a phone's screen.
  */
 
 const TZ = 'Australia/Perth'
 const convexHost = new URL(process.env.VITE_CONVEX_URL!).host
-const OUTBOX_BUILD = process.env.VITE_PESTM8_OUTBOX === 'on'
 
 /** How long the page's updates are held at the least. */
 const HOLD_MS = 5_000
@@ -187,6 +190,77 @@ async function typeAddress(sheet: Locator, street: string) {
   await sheet.getByLabel('Postcode', { exact: true }).fill('6053')
 }
 
+/** Every `jobs:create` the page sends, as it goes, in order: straight from
+ * New Job, or from the booking it kept on the phone (2c-J). */
+function jobCreatesOf(page: Page): Array<string> {
+  const creates: Array<string> = []
+  page.on('websocket', (ws) =>
+    ws.on('framesent', ({ payload }) => {
+      if (String(payload).includes('jobs:create')) creates.push(String(payload))
+    }),
+  )
+  return creates
+}
+
+/** Whether this build keeps New Job's bookings on the phone (2c-J). */
+const OUTBOX_ON = process.env.VITE_PESTM8_OUTBOX === 'on'
+
+/** A send's `clientRequestId`, from its frame. */
+const requestIdOf = (frame: string) =>
+  /"clientRequestId":"([^"]+)"/.exec(frame)?.[1]
+
+/** The bookings on the phone, each by its state and request id, read from
+ * IndexedDB (as outbox.spec.ts reads them). Never throws. */
+async function bookingsOnPhone(
+  page: Page,
+): Promise<Array<{ state: string; requestId: string }>> {
+  return page
+    .evaluate(async () => {
+      const names = await indexedDB.databases()
+      if (!names.some((db) => db.name === 'pestm8-outbox')) return []
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open('pestm8-outbox')
+        open.onsuccess = () => resolve(open.result)
+        open.onerror = () => reject(open.error ?? new Error('no db'))
+      })
+      try {
+        if (!db.objectStoreNames.contains('items')) return []
+        const all = db.transaction('items').objectStore('items').getAll()
+        return await new Promise<Array<{ state: string; requestId: string }>>(
+          (resolve) => {
+            all.onsuccess = () =>
+              resolve(
+                (all.result as Array<{ state: string; requestId: string }>).map(
+                  ({ state, requestId }) => ({ state, requestId }),
+                ),
+              )
+            all.onerror = () => resolve([])
+          },
+        )
+      } finally {
+        db.close()
+      }
+    })
+    .catch(() => [])
+}
+
+/**
+ * With the outbox on, the sends were the booking kept on the phone, never
+ * New Job going straight: the one booking there, sent, under the request id
+ * both sends carried (the press's refused, so Book anyway kept it afresh
+ * under the same id, `BookingSession.book`'s `again`). Nothing with it off.
+ */
+async function expectKeptSends(page: Page, creates: Array<string>) {
+  if (!OUTBOX_ON) return
+  expect(creates).toHaveLength(2)
+  const id = requestIdOf(creates[0])
+  expect(id).toBeTruthy()
+  expect(requestIdOf(creates[1])).toBe(id)
+  await expect
+    .poll(() => bookingsOnPhone(page))
+    .toEqual([{ state: 'sent', requestId: id }])
+}
+
 /** FormAlert, by its words: “Could not book this job: …”. */
 const formAlert = (sheet: Locator) =>
   sheet.getByRole('alert').filter({ hasText: /^Could not/ })
@@ -198,12 +272,9 @@ const panelOf = (sheet: Locator) =>
 test('New Job, a new client the server finds was added a moment ago: “Already a client”, found when saving, and Book anyway books once', async ({
   page,
 }) => {
-  test.skip(
-    OUTBOX_BUILD,
-    'A booking kept on the phone sends no checks until 2c-J',
-  )
   const s = await seedBusiness('sheet-match')
   const day = addDaysToKey(perthToday(), 1)
+  const creates = jobCreatesOf(page)
   const hold = await holdUpdates(page)
   await signInViaUi(page, s.owner.email)
   const sheet = await openNewJob(page, s.slug, day)
@@ -231,6 +302,11 @@ test('New Job, a new client the server finds was added a moment ago: “Already 
   // The panel says it: FormAlert doesn't say it again.
   await expect(formAlert(sheet)).toHaveCount(0)
   expect(await jobsOn(s.owner, s.businessId, day)).toHaveLength(0)
+  // The press's send carried the sheet's checks, kept on the phone first
+  // or not: the match check by the sheet, and the site's.
+  expect(creates[0]).toContain('"matchCheck"')
+  expect(creates[0]).toContain('"by":"sheet"')
+  expect(creates[0]).toContain('"siteCheck"')
 
   await hold.release()
   // The list catches up: the row is read again in place, with its fix,
@@ -246,24 +322,16 @@ test('New Job, a new client the server finds was added a moment ago: “Already 
     .toBe(1)
   // The caller was booked as a new client, as Book anyway said.
   expect(await clientsNamed(s.owner, s.businessId, MEI.name)).toBe(2)
+  await expectKeptSends(page, creates)
 })
 
 test('New Job at a site the server finds was booked a moment ago: “Already booked”, Open #n, and Book anyway books once', async ({
   page,
 }) => {
-  test.skip(
-    OUTBOX_BUILD,
-    'A booking kept on the phone sends no checks until 2c-J',
-  )
   const s = await seedBusiness('sheet-site')
   const jobDay = addDaysToKey(perthToday(), 1)
   const bookDay = addDaysToKey(jobDay, 1)
-  const creates: Array<string> = []
-  page.on('websocket', (ws) =>
-    ws.on('framesent', ({ payload }) => {
-      if (String(payload).includes('jobs:create')) creates.push(String(payload))
-    }),
-  )
+  const creates = jobCreatesOf(page)
   const hold = await holdUpdates(page)
   await signInViaUi(page, s.owner.email)
   const sheet = await openNewJob(page, s.slug, bookDay)
@@ -299,6 +367,10 @@ test('New Job at a site the server finds was booked a moment ago: “Already boo
   ).toBeVisible()
   await expect(formAlert(sheet)).toHaveCount(0)
   expect(await jobsOn(s.owner, s.businessId, bookDay)).toHaveLength(0)
+  // The press's send carried the site's check, kept on the phone first or
+  // not; a site chosen has no match check.
+  expect(creates[0]).toContain('"siteCheck"')
+  expect(creates[0]).not.toContain('"matchCheck"')
 
   await hold.release()
   await sheet.getByRole('button', { name: 'Book anyway' }).click()
@@ -309,11 +381,10 @@ test('New Job at a site the server finds was booked a moment ago: “Already boo
   expect(await jobsOn(s.owner, s.businessId, jobDay)).toHaveLength(1)
   // The press refused, and Book anyway: one send each, under one id.
   expect(creates).toHaveLength(2)
-  const ids = creates.map(
-    (frame) => /"clientRequestId":"([^"]+)"/.exec(frame)?.[1],
-  )
+  const ids = creates.map(requestIdOf)
   expect(ids[0]).toBeTruthy()
   expect(ids[1]).toBe(ids[0])
+  await expectKeptSends(page, creates)
 })
 
 test('Clients → New client the server finds was added a moment ago: Open Mei Chen by the server’s id, and Save anyway saves once', async ({

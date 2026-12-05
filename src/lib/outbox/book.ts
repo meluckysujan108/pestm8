@@ -1,6 +1,11 @@
 import { ConvexError } from 'convex/values'
 import { logConnection } from '#/lib/connectionLog'
-import { bookingCall, itemFromBooking, waitedOn } from './outboxItem'
+import {
+  bookingCall,
+  itemChecksOf,
+  itemFromBooking,
+  waitedOn,
+} from './outboxItem'
 import { itemLock, takeLock } from './outboxLocks'
 import { codeOf } from './outboxRules'
 import { KEEP_WAIT_MS, STORE_OP_MS } from './outboxSet'
@@ -353,10 +358,10 @@ export function canKeepNow(at: {
 }
 
 /**
- * What New Job open with signal showed and booked past (lib/sheetChecks.ts,
- * the matching plan's M7): sent with the straight call alone, never kept
- * with the booking, so a booking kept on the phone and sent by the sender
- * goes as it always has, without them, until 2c-J.
+ * What New Job showed and booked past (lib/sheetChecks.ts, the matching
+ * plan's M7): sent with the straight call, and kept with a booking kept on
+ * the phone (outboxItem.ts `ItemChecks`, 2c-J), which the sender sends with
+ * them, `by: 'sheet'` while this press waits for its answer.
  */
 export type BookingChecks = Pick<BookingCallExtra, 'matchCheck' | 'siteCheck'>
 
@@ -520,6 +525,12 @@ export class BookingSession {
    * `keepable` predates a `stopKeeping` the press itself called.
    */
   private straightAsOwn: boolean | null = null
+  /**
+   * Whether the last press's last send was the sender's own of the booking
+   * kept (`sendHeld`, 2c-J), rather than a straight call: its send again
+   * (`again`) keeps it afresh, as that one went.
+   */
+  private sentKept = false
   private readonly handles: Array<{ release: () => void }> = []
   /** A press waiting for the screen to show what it was told (`onScreen`). */
   private readonly waiting: Array<() => void> = []
@@ -588,31 +599,41 @@ export class BookingSession {
    * One press of Book. Resolves with how it ended; a refusal that made
    * nothing throws, for the sheet's FormAlert, and the draft keeps its ids.
    *
-   * `straight`: the same press sent again at once, after a refusal of its
-   * straight call that named only what the person had already booked past
-   * (lib/sheetChecks.ts `sendChecked`): straight again, never kept first,
-   * as nothing of the press was kept the first time. A keep tried again
-   * would only flash "keeping" (with the server's kill switch on, say)
-   * before the same straight call. And it is no press of the person's: a
-   * "Discard your changes?" confirmed since the refusal (while its rows
-   * waited for the client list), or the sheet gone, and nothing is sent.
-   * Whose it is goes as the call refused said (`straightAsOwn`): one that
-   * went as the person's own, after a keep that took too long, goes so
-   * again, so it is still refused rather than booked once PestM8 is
-   * working in someone else's account.
+   * `again`: the same press sent again at once, after a refusal of its
+   * send that named only what the person had already booked past
+   * (lib/sheetChecks.ts `sendChecked`), as that send went. After a straight
+   * call, straight again, never kept first, as nothing of the press was
+   * kept the first time: a keep tried again would only flash "keeping"
+   * (with the server's kill switch on, say) before the same straight call.
+   * After the sender's own send of the booking kept (`sendHeld`, 2c-J),
+   * which the sheet then took off the phone, kept afresh under the draft's
+   * ids, as a press after a refusal is: never straight, which would leave
+   * nothing on the phone if the line dropped then, nor refused for one made
+   * on a client or site not sent yet, which can't go straight. Either way
+   * it is no press of the person's: a "Discard your changes?" confirmed
+   * since the refusal (while its rows waited for the client list), or the
+   * sheet gone, and nothing is sent. Whose a straight call says it is goes
+   * as the call refused said (`straightAsOwn`): one that went as the
+   * person's own, after a keep that took too long, goes so again, so it is
+   * still refused rather than booked once PestM8 is working in someone
+   * else's account.
    */
   async book(
     args: BookingArgs,
     draft: BookingDraft,
     who: BookingWho,
     checks: BookingChecks = {},
-    { straight = false }: { straight?: boolean } = {},
+    { again = false }: { again?: boolean } = {},
   ): Promise<BookResult> {
     const deps = this.deps
     const localId = draft.localId
-    if (straight && (this.disposed || this.discarded)) {
+    if (again && (this.disposed || this.discarded)) {
       return { outcome: 'discarded' }
     }
+    // Sent again as the send refused went: straight after a straight call,
+    // kept afresh after the booking kept.
+    const straight = again && !this.sentKept
+    this.sentKept = false
     // A press after a refusal: the booking it refused is gone from the
     // phone, and its answer is in. After a Discard the sheet didn't close
     // on (a Back whose move never landed), a new press of its own.
@@ -697,7 +718,13 @@ export class BookingSession {
           deps.deciding(localId, true)
           deciding = true
           const pressedAt = Date.now()
-          const keep = await this.keep(args, draft, who, facts.local === true)
+          const keep = await this.keep(
+            args,
+            draft,
+            who,
+            facts.local === true,
+            checks,
+          )
           lock = keep.lock
           facts.keep = keep.result
           if (keep.result === 'kept') {
@@ -762,6 +789,7 @@ export class BookingSession {
           // once the call has settled), never with the sheet.
           const held = lock
           lock = null
+          if (held) this.sentKept = true
           facts.sent = held
             ? await deps.sender.sendHeld(localId, held)
             : { outcome: 'kept' }
@@ -786,6 +814,7 @@ export class BookingSession {
           },
         )
         this.straightAsOwn = next.asMembership
+        this.sentKept = false
         facts.direct = {
           answer: await answerOf(Promise.resolve().then(() => deps.call(call))),
           asMembership: next.asMembership,
@@ -830,6 +859,7 @@ export class BookingSession {
     draft: BookingDraft,
     who: BookingWho,
     local: boolean,
+    checks: BookingChecks,
   ): Promise<{
     result: KeepResult | 'late'
     lock: HeldLock | null
@@ -857,6 +887,8 @@ export class BookingSession {
         membershipId: who.membershipId,
         display: who.display(),
         now: started,
+        // What the press's checks found, for the send to carry (2c-J).
+        checks: itemChecksOf(checks),
       })
     } catch {
       // What its card would show couldn't be worked out: never a reason

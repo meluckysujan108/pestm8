@@ -1883,11 +1883,47 @@ const PLAN = {
   'outbox-sheet-server': {},
   'outbox-sheet-stale': {},
   'outbox-sheet-foreign': {},
+  // Part 2c-J. Refused by its checks: the server's words for work at the
+  // site (one job, several, a Recurring Job) over Send and Edit, and for a
+  // client the caller may be over Book on her and Book as a new client.
+  // Check the words wrap clean at 390 and the choices sit above the footer.
+  'outbox-sheet-double-booked': {},
+  'outbox-sheet-double-booked-several': {},
+  'outbox-sheet-repeats': {},
+  'outbox-sheet-matched-needs-look': {},
+  // Refused again after a Send ("More at"), refused for three clients and
+  // more, and a new site its client has already. Check the tallest footer
+  // (three Book on, one of them a long agency name, above Book as a new
+  // client, Discard and Edit) fits at 375, and that the agency's Book on
+  // grows to its two lines inside the button, never spilling over the one
+  // under it (also by hand at 320). Then on an iPhone SE, with the words
+  // brought into view as the sheet brings them once it has slid up
+  // (`OutboxItemBody`, which the specimen doesn't run): check the words
+  // sit whole above the choices.
+  'outbox-sheet-double-booked-more-at': {},
+  'outbox-sheet-matched-several': { viewport: PHONE_375 },
+  'outbox-sheet-matched-several-se': {
+    spec: 'outbox-sheet-matched-several',
+    viewport: { width: 375, height: 667 },
+    before: async (p) => {
+      await p
+        .getByRole('alert')
+        .first()
+        .evaluate((alert) =>
+          alert.parentElement?.scrollIntoView({ block: 'nearest' }),
+        )
+      await p.waitForTimeout(300)
+    },
+  },
+  'outbox-sheet-matched-new-site': {},
   'outbox-discard-confirm': {},
   // Part 2c-I. A second job held behind the first, which needs a look: its
   // inset says whose; and the first's Discard asking once for both. Check
   // the dialog's title wraps to two lines at most at 390.
   'outbox-sheet-held-parent': {},
+  // Part 2c-J. Held beside another booked on that client, sent and never
+  // answered: check its longer line wraps under who to call at 375.
+  'outbox-sheet-held-sibling': {},
   'outbox-discard-cascade': {},
   // New Job's Property picker with no signal and a new client's booking on
   // the phone: that client at the top of "Added recently", "Not sent yet"

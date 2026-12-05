@@ -66,11 +66,11 @@ const addProperty = () =>
   functionText(source('../clients/ClientSheet.tsx'), 'NewPropertyForClientForm')
 
 describe('New Job (every client mode)', () => {
-  test('books through `sendChecked`, with the checks read as the press’s send goes, under the draft’s request id; a send again goes straight, with what the send refused carried, and only while the form is as it was at the press', () => {
+  test('books through `sendChecked`, with the checks read as the press’s send goes, under the draft’s request id; a send again goes as the send refused went, with what that send carried, and only while the form is as it was at the press', () => {
     // As it is kept: on a client or site not sent yet, `{ local }` (2c-I).
     expect(newJob()).toMatch(/const kept = asKept\(args\)/)
     expect(newJob()).toMatch(
-      /const checks = pressChecks\(\(extra\) =>\s+latestSheetChecks\.current\(args, extra\),\s+\)\s+return sendChecked\(\{\s+(?:\/\/[^\n]*\s+)*send: \(extra, again\) =>\s+booking\.session\.book\(\s+kept,\s+draft,\s+whoFor\(kept\),\s+checks\(extra, again\),\s+\{ straight: again \},?\s+\),\s+(?:\/\/[^\n]*\s+)*asPressed: saveWarnings\.asPressed,/,
+      /const checks = pressChecks\(\(extra\) =>\s+latestSheetChecks\.current\(args, extra\),\s+\)\s+return sendChecked\(\{\s+(?:\/\/[^\n]*\s+)*send: \(extra, again\) =>\s+booking\.session\.book\(\s+kept,\s+draft,\s+whoFor\(kept\),\s+checks\(extra, again\),\s+\{ again \},?\s+\),\s+(?:\/\/[^\n]*\s+)*asPressed: saveWarnings\.asPressed,/,
     )
     // Never read afresh for a send again.
     expect(newJob()).not.toMatch(
@@ -267,12 +267,12 @@ describe('New Job (every client mode)', () => {
     )
   })
 
-  test('“Not checked” is the server’s to say past the weeks held only for someone it tells of every job (`seesWholeSchedule`, as `jobScope`), booking straight', () => {
+  test('“Not checked” is the server’s to say past the weeks held only for someone it tells of every job (`seesWholeSchedule`, as `jobScope`), booking straight or kept on the phone', () => {
     expect(newJob()).toContain('const seesEveryJob = seesWholeSchedule(access)')
-    // Not with the outbox on: whether a press keeps the booking is
-    // decided at the press, not as the sheet opens (`useCanKeep`).
-    expect(newJob()).toContain('serverChecks: seesEveryJob && !OUTBOX_ENABLED,')
-    expect(newJob()).not.toMatch(/serverChecks: [^\n]*canKeep/)
+    // Kept on the phone or not: a booking kept carries `siteCheck` too
+    // (2c-J), so whether a press keeps it changes nothing here.
+    expect(newJob()).toContain('serverChecks: seesEveryJob,')
+    expect(newJob()).not.toMatch(/serverChecks: [^\n]*(canKeep|OUTBOX)/)
   })
 
   test('only what is new is shown: what the press listed is read as each refusal comes', () => {

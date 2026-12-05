@@ -19,6 +19,7 @@ import {
   startOfWeekKey,
   todayKeyInZone,
 } from '../convex/lib/dates'
+import { formatJobDate } from '../src/lib/format'
 import type {
   BrowserContext,
   Locator,
@@ -2421,4 +2422,251 @@ test('Discard of a booking another was made on: asked once for both, both gone f
   expect(await jobsFor(s, 'Daphne Dalkeith', day)).toHaveLength(0)
   const { clients } = await daphneOnServer(s)
   expect(clients).toHaveLength(0)
+})
+
+// ── The checks a booking carries (2c-J, J2) ───────────────────────────────
+
+/** A one-off at Arthur Wellard's site on `dayKey`, booked from the office
+ * while the phone is off: work at the site its copy never held. */
+async function bookArthurFromOffice(s: Business, dayKey: string, hour: number) {
+  const jobId = await s.owner.client.mutation(api.jobs.create, {
+    businessId: s.businessId,
+    propertyId: s.propertyId,
+    assignedMembershipId: s.ownerMembershipId,
+    jobType: 'General Pest Control',
+    price: 19500,
+    scheduledAt: perthAt(dayKey, hour),
+    durationMinutes: 60,
+  })
+  const job = (await jobsFor(s, 'Arthur Wellard', dayKey)).find(
+    (j) => j._id === jobId,
+  )
+  expect(job).toBeTruthy()
+  return job!
+}
+
+/**
+ * Case 3: booked at Arthur Wellard's site with no signal, the office books
+ * the same site meanwhile; back, the server refuses it for that job
+ * (SITE_BOOKED), nobody waiting on the send, so it needs a look, its sheet
+ * open, in the server's words: "12 Wattle Street has a job on …".
+ */
+async function doubleBookedOffline(
+  page: Page,
+  context: BrowserContext,
+  label: string,
+) {
+  const day = perthDay(1)
+  const s = await business(label)
+  await signInViaUi(page, s.owner.email)
+  await readyOffline(page, s.slug, day)
+
+  let office: Awaited<ReturnType<typeof bookArthurFromOffice>>
+  await context.setOffline(true)
+  try {
+    await bookArthurOffline(page)
+    await expect(card(page, 'Arthur Wellard')).toContainText('Not sent yet')
+    office = await bookArthurFromOffice(s, day, 15)
+  } finally {
+    await context.setOffline(false)
+  }
+  await expect(card(page, 'Arthur Wellard').first()).toBeVisible()
+  await expect
+    .poll(async () => (await bookingsOnPhone(page)).map((b) => b.state), {
+      timeout: 30_000,
+    })
+    .toEqual(['needsLook'])
+  const looking = page
+    .getByRole('button', { name: /Arthur Wellard/ })
+    .filter({ hasText: 'Needs a look' })
+  await expect(looking).toHaveCount(1, { timeout: 30_000 })
+  await looking.click()
+  const sheet = page.getByRole('dialog')
+  await expect(sheet).toHaveCount(1)
+  await expect(sheet).toContainText(
+    new RegExp(
+      `12 Wattle Street has a job on ${formatJobDate(day, todayKeyInZone(TZ))} \\(#${office.jobNumber}(, [^)]+)?\\)\\. Send this one too, or discard it\\.`,
+    ),
+  )
+  // Never "new" work, nor "after this booking was saved".
+  await expect(sheet).not.toContainText('after this booking was saved')
+  // Nothing more was booked: the office's job alone.
+  expect(await jobsFor(s, 'Arthur Wellard', day)).toHaveLength(1)
+  return { s, day, sheet }
+}
+
+test('booked offline at a site the office booked meanwhile: needs a look in the server’s words, and Send gives two jobs, sent once', async ({
+  page,
+  context,
+}) => {
+  const calls = await bookingCalls(page)
+  const { s, day, sheet } = await doubleBookedOffline(
+    page,
+    context,
+    'outbox-double-send',
+  )
+  // It went with the checks its press found (2c-J): `siteCheck`, by the
+  // outbox, nobody waiting on it.
+  expect(calls.sent.length).toBeGreaterThanOrEqual(1)
+  expect(calls.sent[0]).toContain('"siteCheck"')
+  const sentBefore = calls.sent.length
+  await sheet.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(sheet).toContainText(/Job #\d+/, { timeout: 30_000 })
+  await expect
+    .poll(() => jobsFor(s, 'Arthur Wellard', day), { timeout: 30_000 })
+    .toHaveLength(2)
+  // Under the same request id, once.
+  expect(calls.sent).toHaveLength(sentBefore + 1)
+  const ids = calls.sent.map(
+    (frame) => /"clientRequestId":"([^"]+)"/.exec(frame)?.[1],
+  )
+  expect(new Set(ids).size).toBe(1)
+  await expect
+    .poll(async () => (await bookingsOnPhone(page)).map((b) => b.state))
+    .toEqual(['sent'])
+})
+
+test('booked offline at a site the office booked meanwhile: Discard leaves the office’s job alone', async ({
+  page,
+  context,
+}) => {
+  const { s, day, sheet } = await doubleBookedOffline(
+    page,
+    context,
+    'outbox-double-discard',
+  )
+  expect(await bookingsOnPhone(page)).toHaveLength(1)
+  await sheet.getByRole('button', { name: 'Discard' }).click()
+  const confirm = page.getByRole('alertdialog')
+  await expect(confirm).toContainText('Discard this job?')
+  await confirm.getByRole('button', { name: 'Discard' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect.poll(() => bookingsOnPhone(page)).toEqual([])
+  await page.waitForTimeout(5_000)
+  expect(await jobsFor(s, 'Arthur Wellard', day)).toHaveLength(1)
+})
+
+test('booked offline beside a quarterly Recurring Job, shown at Book, which the engine projects again meanwhile: it sends (RK7)', async ({
+  page,
+  context,
+}) => {
+  const day = perthDay(1)
+  const s = await business('outbox-quarterly')
+  const recurrenceId = await s.owner.client.mutation(api.recurrences.create, {
+    businessId: s.businessId,
+    propertyId: s.propertyId,
+    assignedMembershipId: s.ownerMembershipId,
+    intervalCount: 3,
+    intervalUnit: 'month',
+    jobType: 'General Pest Control',
+    price: 18000,
+    anchorDate: perthAt(day, 9),
+    durationMinutes: 60,
+  })
+  expect(await jobsFor(s, 'Arthur Wellard', day)).toHaveLength(1)
+  const calls = await bookingCalls(page)
+  await signInViaUi(page, s.owner.email)
+  await readyOffline(page, s.slug, day)
+
+  await context.setOffline(true)
+  try {
+    // Its visit that day is on the phone: the press shows it, and Book
+    // anyway books past it (`pressBook`), the Recurring Job with it.
+    const sheet = await openNewJob(page)
+    await chooseProperty(page, sheet, 'Arthur', /Arthur Wellard/)
+    await chooseJobTypes(page, sheet, ['General Pest Control'])
+    await pressBook(sheet)
+    await expect.poll(() => bookingsOnPhone(page)).toHaveLength(1)
+    await expect(
+      page
+        .getByRole('button', { name: /Arthur Wellard/ })
+        .filter({ hasText: 'Not sent yet' }),
+    ).toHaveCount(1)
+    // The engine run again meanwhile, as the daily cron does.
+    await s.owner.client.mutation(api.recurrences.materialise, {
+      businessId: s.businessId,
+      recurrenceId,
+    })
+  } finally {
+    await context.setOffline(false)
+  }
+
+  await expect
+    .poll(() => jobsFor(s, 'Arthur Wellard', day), { timeout: 60_000 })
+    .toHaveLength(2)
+  await expect
+    .poll(async () => (await bookingsOnPhone(page)).map((b) => b.state), {
+      timeout: 30_000,
+    })
+    .toEqual(['sent'])
+  // It went once, with the Recurring Job it was shown as seen.
+  expect(calls.sent).toHaveLength(1)
+  expect(calls.sent[0]).toContain(recurrenceId)
+  await expect(page.getByText('Needs a look')).toHaveCount(0)
+  const series = await s.owner.client.query(api.recurrences.listForBusiness, {
+    businessId: s.businessId,
+  })
+  expect(series).toHaveLength(1)
+})
+
+test('a booking on one not sent yet, on another day of the same week: it goes with that one’s job as seen, and both are booked at the one site', async ({
+  page,
+  context,
+}) => {
+  const day = perthDay(1)
+  // The next day the strip shows, or the one before on a Sunday: the strip
+  // is Monday to Sunday.
+  const otherDay = addDaysToKey(
+    day,
+    day === addDaysToKey(startOfWeekKey(day), 6) ? -1 : 1,
+  )
+  const s = await business('outbox-dependant-week')
+  const calls = await bookingCalls(page)
+  await signInViaUi(page, s.owner.email)
+  await readyOffline(page, s.slug, day)
+
+  await context.setOffline(true)
+  try {
+    await bookDaphneOffline(page, { start: '08:00' })
+    await expect(daphneAt(page, '8:00am')).toContainText('Not sent yet')
+    await page.getByRole('button', { name: otherDay, exact: true }).click()
+    await expect(dayHeading(page, otherDay)).toBeVisible()
+    await bookOnDaphneNotSent(page, { start: '11:00' })
+    await expect(daphneAt(page, '11:00am')).toContainText('Not sent yet')
+  } finally {
+    await context.setOffline(false)
+  }
+
+  await expect
+    .poll(
+      async () =>
+        (await jobsFor(s, 'Daphne Dalkeith', day)).length +
+        (await jobsFor(s, 'Daphne Dalkeith', otherDay)).length,
+      { timeout: 60_000 },
+    )
+    .toBe(2)
+  const [first] = await jobsFor(s, 'Daphne Dalkeith', day)
+  const [second] = await jobsFor(s, 'Daphne Dalkeith', otherDay)
+  expect(first.scheduledAt).toBe(perthAt(day, 8))
+  expect(second.scheduledAt).toBe(perthAt(otherDay, 11))
+  const { clients, sites } = await daphneOnServer(s)
+  expect(clients).toHaveLength(1)
+  expect(sites).toHaveLength(1)
+  expect([first.propertyId, second.propertyId]).toEqual([
+    sites[0]._id,
+    sites[0]._id,
+  ])
+  // Never refused: each went once, the second with the first's job as seen.
+  await expect
+    .poll(async () => (await bookingsOnPhone(page)).map((b) => b.state), {
+      timeout: 30_000,
+    })
+    .toEqual(['sent', 'sent'])
+  expect(calls.sent).toHaveLength(2)
+  const dependant = calls.sent.find((frame) =>
+    frame.includes(String(perthAt(otherDay, 11))),
+  )
+  expect(dependant).toContain('"siteCheck"')
+  expect(dependant).toContain(first._id)
+  expect(dependant).not.toContain('"matchCheck"')
 })

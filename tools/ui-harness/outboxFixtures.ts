@@ -2,7 +2,12 @@ import { itemFromBooking } from '#/lib/outbox/outboxItem'
 import { latchSlots } from '#/lib/outbox/latchSlots'
 import { outboxRow } from '#/lib/outbox/outboxRow'
 import { BIZ, JOBS, MEMBERS, TZ, perthTodayKey } from './fixtures'
-import type { BookingArgs, OutboxItem } from '#/lib/outbox/outboxItem'
+import type {
+  BookingArgs,
+  CheckRefusal,
+  OutboxItem,
+} from '#/lib/outbox/outboxItem'
+import type { Id } from '../../convex/_generated/dataModel'
 import type { OutboxDay, OutboxList } from '#/lib/outbox/useOutbox'
 import type { LatchRow, SlotLatch } from '#/lib/outbox/latchSlots'
 import type { JobRow } from '#/components/schedule/JobCard'
@@ -324,4 +329,180 @@ export const AFTER_WAITING: OutboxItem = kept(
     price: 38_500,
   },
   WAITING.display,
+)
+
+// ── Refused by its checks (2c-J) ──────────────────────────────────────────
+
+/** `item` refused by the checks it carried, as the server sent it: Needs a
+ * look, the refusal kept with it for its sheet to word and fix. */
+function refusedFor(item: OutboxItem, refusal: CheckRefusal): OutboxItem {
+  return {
+    ...item,
+    state: 'needsLook',
+    attempts: 1,
+    lastAttemptAt: Date.now() - 2 * 60_000,
+    problem: { code: refusal.code, refusal },
+    checks: { dismissed: [], seen: [], seenSeries: [] },
+  }
+}
+
+const AT_GRAND_BVD = 'p_harness' as Id<'properties'>
+
+/** Wattle Grove Strata's job, refused for the office's job there tomorrow:
+ * one row, with its number and client, as the server sends the person's
+ * own work at a client they may see ("… (#1052, Wattle Grove Strata)."). */
+export const DOUBLE_BOOKED = refusedFor(
+  { ...SENDING, state: 'waiting' },
+  {
+    code: 'SITE_BOOKED',
+    rows: [
+      {
+        propertyId: AT_GRAND_BVD,
+        at: laterAt(1, 10),
+        scheduledAt: laterAt(1, 10),
+        jobId: 'j_office' as Id<'jobs'>,
+        jobNumber: 1052,
+        clientName: 'Wattle Grove Strata',
+      },
+    ],
+  },
+)
+
+/** The same, refused for several: two named on their days, the person's
+ * own with its number and client, and the rest counted ("and 2 more"). */
+export const DOUBLE_BOOKED_SEVERAL = refusedFor(
+  { ...SENDING, state: 'waiting' },
+  {
+    code: 'SITE_BOOKED',
+    rows: [
+      {
+        propertyId: AT_GRAND_BVD,
+        at: laterAt(1, 10),
+        scheduledAt: laterAt(1, 10),
+        jobId: 'j_office' as Id<'jobs'>,
+        jobNumber: 1052,
+        clientName: 'Wattle Grove Strata',
+      },
+      {
+        propertyId: AT_GRAND_BVD,
+        at: laterAt(3, 8),
+        scheduledAt: laterAt(3, 8),
+      },
+    ],
+    more: [
+      { propertyId: AT_GRAND_BVD, at: laterAt(4, 13) },
+      { propertyId: AT_GRAND_BVD, at: laterAt(5, 9) },
+    ],
+  },
+)
+
+/** Refused for a Recurring Job already at the site, every three months. */
+export const REPEATS = refusedFor(
+  { ...SENDING, state: 'waiting' },
+  {
+    code: 'SITE_REPEATS',
+    series: [
+      {
+        recurrenceId: 'r_quarterly' as Id<'recurrences'>,
+        propertyId: AT_GRAND_BVD,
+        nextAt: laterAt(6, 9),
+        intervalCount: 3,
+        intervalUnit: 'month',
+        jobType: 'General Pest Control',
+      },
+    ],
+  },
+)
+
+/** Marta Kowalski's booking as a new client, refused for a client of that
+ * mobile already: Book on her, or as a new client. */
+export const MATCHED_NEEDS_LOOK = refusedFor(WAITING, {
+  code: 'MATCHED_CLIENT',
+  candidates: [
+    {
+      clientId: 'c_marta' as Id<'clients'>,
+      name: 'Marta Kowalski',
+      kind: 'person',
+      suburb: 'Bayswater',
+      evidence: ['mobile'],
+      auto: false,
+    },
+  ],
+})
+
+/** The office's job there, sent past once, then refused again for more at
+ * the site: "More at …". */
+export const DOUBLE_BOOKED_MORE_AT: OutboxItem = {
+  ...DOUBLE_BOOKED,
+  checks: { dismissed: [], seen: [], seenSeries: [], sentPast: true },
+}
+
+/** Marta's booking, refused for three clients and one more counted: two of
+ * her name, told apart by suburb, and an agency with a long name. The
+ * tallest footer: three Book on, Book as a new client, then Discard and
+ * Edit. */
+export const MATCHED_SEVERAL = refusedFor(WAITING, {
+  code: 'MATCHED_CLIENT',
+  candidates: [
+    {
+      clientId: 'c_marta' as Id<'clients'>,
+      name: 'Marta Kowalski',
+      kind: 'person',
+      suburb: 'Bayswater',
+      evidence: ['mobile'],
+      auto: false,
+    },
+    {
+      clientId: 'c_marta_2' as Id<'clients'>,
+      name: 'Marta Kowalski',
+      kind: 'person',
+      suburb: 'Maylands',
+      evidence: ['name', 'email'],
+      auto: false,
+    },
+    {
+      clientId: 'c_agency' as Id<'clients'>,
+      name: 'Bayswater & Morley Residential Property Management',
+      kind: 'business',
+      suburb: 'Bayswater',
+      evidence: ['site'],
+      auto: false,
+    },
+  ],
+  more: ['c_other' as Id<'clients'>],
+})
+
+/** A new site for Marta, chosen, refused as she has that address already:
+ * Book at this site, never as a new client. */
+export const MATCHED_NEW_SITE = refusedFor(
+  kept(
+    '9',
+    {
+      scheduledAt: todayAt(14),
+      property: {
+        newProperty: {
+          clientId: 'c_marta' as Id<'clients'>,
+          addressLine: '9 Coode St',
+          suburb: 'Bayswater',
+          state: 'WA',
+          postcode: '6053',
+        },
+      },
+    },
+    WAITING.display,
+  ),
+  {
+    code: 'MATCHED_CLIENT',
+    candidates: [
+      {
+        clientId: 'c_marta' as Id<'clients'>,
+        name: 'Marta Kowalski',
+        kind: 'person',
+        suburb: 'Bayswater',
+        propertyId: 'p_marta' as Id<'properties'>,
+        evidence: ['site'],
+        auto: false,
+      },
+    ],
+  },
 )

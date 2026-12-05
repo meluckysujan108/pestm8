@@ -52,7 +52,7 @@ import type * as TwoStep from '#/lib/twoStep'
 import type { Access } from '#/lib/access'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { OutboxChannel } from './outbox'
-import type { OutboxItem } from './outboxItem'
+import type { ItemChecks, OutboxItem } from './outboxItem'
 import type { MemoryOutboxBackend } from './outboxStore.fixtures'
 import type { SendOutcome, SenderDeps } from './sender'
 
@@ -826,6 +826,686 @@ describe('from the sheet', () => {
     expect(left).toMatchObject({ state: 'needsLook' })
     expect(answered).toEqual({ outcome: 'refused', error: refusal, left })
     handle.release()
+  })
+})
+
+describe('its checks (2c-J)', () => {
+  const P = (id: string) => id as Id<'properties'>
+  const C = (id: string) => id as Id<'clients'>
+  const J = (id: string) => id as Id<'jobs'>
+  const R = (id: string) => id as Id<'recurrences'>
+  const CHECKS: ItemChecks = {
+    dismissed: [C('c-ray')],
+    seen: [{ propertyId: P('p1'), at: NOW + 3_600_000, jobId: J('j-1') }],
+    seenSeries: [R('r-1')],
+  }
+  const MATCHED = new ConvexError({
+    code: 'MATCHED_CLIENT',
+    candidates: [
+      {
+        clientId: 'c-jane',
+        name: 'Jane Nguyen',
+        evidence: ['mobile'],
+        auto: true,
+        propertyId: 'p-jane',
+      },
+    ],
+  })
+  const BOOKED = new ConvexError({
+    code: 'SITE_BOOKED',
+    rows: [
+      {
+        propertyId: 'p1',
+        at: NOW + 86_400_000,
+        scheduledAt: NOW + 86_400_000,
+        jobId: 'j-9',
+        jobNumber: 123,
+      },
+    ],
+  })
+
+  /** As the sheet does it: its lock, the booking kept, sent held, its
+   * answer watched for. */
+  async function fromTheSheet(item: OutboxItem, watch = true) {
+    const p = await phone()
+    const lock = await takeLock(p.locks.forTab('tab-a'), itemLock(item.localId))
+    p.backend.items.set(item.localId, structuredClone(item))
+    await p.model.refresh()
+    const handle = watch ? p.sender.watchAnswer(item.localId) : null
+    const outcome = p.sender.sendHeld(item.localId, lock!)
+    await flush()
+    return { p, outcome, release: () => handle?.release() }
+  }
+
+  test('goes with what the press found, at once, with nothing to wait for: by the outbox when nobody waits on it', async () => {
+    const item = newClientBooking({ checks: CHECKS })
+    const p = await phone([item])
+    expect(p.convex.calls).toHaveLength(1)
+    expect(p.convex.calls[0].args).toMatchObject({
+      matchCheck: { by: 'outbox', dismissed: [C('c-ray')] },
+      siteCheck: { seen: CHECKS.seen, seenSeries: CHECKS.seenSeries },
+    })
+  })
+
+  test('at a site that exists, the site’s check alone; one kept with none goes with neither, as before', async () => {
+    const at = waiting({ checks: CHECKS })
+    const none = waiting()
+    const p = await phone([at, none])
+    expect(p.convex.calls[0].args).not.toHaveProperty('matchCheck')
+    expect(p.convex.calls[0].args.siteCheck).toEqual({
+      seen: CHECKS.seen,
+      seenSeries: CHECKS.seenSeries,
+    })
+    p.convex.calls[0].resolve('job-1')
+    await flush()
+    expect(p.convex.calls[1].args).not.toHaveProperty('matchCheck')
+    expect(p.convex.calls[1].args).not.toHaveProperty('siteCheck')
+  })
+
+  test('by the sheet while the sheet that kept it waits on its answer; an Edit’s Book, which watches for none, by the outbox', async () => {
+    const kept = await fromTheSheet(newClientBooking({ checks: CHECKS }))
+    expect(kept.p.convex.calls[0].args.matchCheck).toEqual({
+      by: 'sheet',
+      dismissed: [C('c-ray')],
+    })
+    kept.release()
+    const edited = await fromTheSheet(
+      newClientBooking({ checks: CHECKS }),
+      false,
+    )
+    expect(edited.p.convex.calls[0].args.matchCheck).toEqual({
+      by: 'outbox',
+      dismissed: [C('c-ray')],
+    })
+  })
+
+  test.each([
+    ['a client the caller may be', MATCHED],
+    ['work already at the site', BOOKED],
+  ])(
+    'refused for %s with the sheet waiting: the sheet’s to show, as a field it refused is',
+    async (_what, refusal) => {
+      const item = newClientBooking({ checks: CHECKS })
+      const { p, outcome, release } = await fromTheSheet(item)
+      p.convex.calls[0].reject(refusal)
+      const heard = await outcome
+      const left = stored(p, item)
+      expect(left).toMatchObject({
+        state: 'needsLook',
+        problem: { code: refusal.data.code, refusal: refusal.data },
+      })
+      expect(heard).toEqual({ outcome: 'refused', error: refusal, left })
+      release()
+    },
+  )
+
+  test('refused after the sheet stopped waiting, though sent as the sheet’s: held for a look, with what the server named, never moved', async () => {
+    const item = newClientBooking({ checks: CHECKS })
+    const { p, outcome, release } = await fromTheSheet(item)
+    expect(p.convex.calls[0].args.matchCheck).toMatchObject({ by: 'sheet' })
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS)
+    expect(await outcome).toEqual({ outcome: 'kept' })
+    // An `auto` candidate: still nobody's to move but the person's.
+    p.convex.calls[0].reject(MATCHED)
+    await flush()
+    expect(stored(p, item)).toMatchObject({
+      state: 'needsLook',
+      booking: item.booking,
+      problem: { code: 'MATCHED_CLIENT', refusal: MATCHED.data },
+      attempts: 1,
+      serverFailures: 0,
+    })
+    await vi.advanceTimersByTimeAsync(OUTBOX_TICK_MS)
+    expect(p.convex.calls).toHaveLength(1)
+    release()
+  })
+
+  test('sent by the outbox and refused: held for a look with what the server named', async () => {
+    const item = waiting({ checks: CHECKS })
+    const p = await phone([item])
+    p.convex.calls[0].reject(BOOKED)
+    await flush()
+    expect(stored(p, item)).toMatchObject({
+      state: 'needsLook',
+      problem: { code: 'SITE_BOOKED', refusal: BOOKED.data },
+    })
+  })
+
+  test('a refusal whose details can’t be read says its code alone', async () => {
+    const item = waiting({ checks: CHECKS })
+    const p = await phone([item])
+    p.convex.calls[0].reject(new ConvexError({ code: 'SITE_REPEATS' }))
+    await flush()
+    expect(stored(p, item)?.problem).toStrictEqual({ code: 'SITE_REPEATS' })
+  })
+
+  test('never one of the phone’s own keys', async () => {
+    const other = waiting({ state: 'needsLook', problem: { code: 'X' } })
+    const item = newClientBooking({
+      checks: {
+        dismissed: [C('c-ray'), C(other.localId)],
+        seen: [{ propertyId: P(other.localId), at: 1 }],
+        seenSeries: [R(other.localId)],
+      },
+    })
+    const p = await phone([item, other])
+    const call = p.convex.calls.find(
+      (c) => c.args.clientRequestId === item.requestId,
+    )
+    expect(call?.args).toMatchObject({
+      matchCheck: { dismissed: [C('c-ray')] },
+      siteCheck: { seen: [], seenSeries: [] },
+    })
+  })
+
+  test('one made on another’s client or site: what that one was booked past, the job it made, and the jobs made on it since, there; never a match', async () => {
+    const day = NOW + 2 * 86_400_000
+    const parent = newClientBooking({
+      state: 'sent',
+      sentAt: NOW - 1_000,
+      result: { id: 'job-parent' },
+      booking: { ...newClientBooking().booking, scheduledAt: day },
+      checks: {
+        dismissed: [C('c-ray')],
+        seen: [{ propertyId: P('p-next-door'), at: day }],
+        seenSeries: [R('r-street')],
+      },
+    })
+    // Sent this page load, before it: one sent in an earlier one has gone
+    // from the phone (`sentBeforeThisLoad`), and its job is the server's to
+    // name.
+    const sibling = {
+      ...dependantOf(parent, NOW - 50_000),
+      booking: bookingFor({
+        property: { local: parent.localId },
+        scheduledAt: day + 86_400_000,
+      }),
+    }
+    const child = {
+      ...dependantOf(parent, NOW - 30_000),
+      booking: bookingFor({
+        property: { local: parent.localId },
+        scheduledAt: day + 3 * 86_400_000,
+      }),
+      checks: {
+        dismissed: [],
+        seen: [{ propertyId: P('p-across'), at: day }],
+        seenSeries: [],
+      },
+    }
+    const p = await phone([parent, sibling, child])
+    p.convex.answerFind('site', {
+      kind: 'site',
+      id: 'p-new',
+      propertyId: 'p-new',
+    })
+    await flush()
+    const first = p.convex.calls.find(
+      (c) => c.args.clientRequestId === sibling.requestId,
+    )
+    first?.resolve('job-sibling')
+    await flush()
+    const call = p.convex.calls.find(
+      (c) => c.args.clientRequestId === child.requestId,
+    )
+    expect(call?.args.propertyId).toBe('p-new')
+    expect(call?.args).not.toHaveProperty('matchCheck')
+    expect(call?.args.siteCheck).toEqual({
+      seen: [
+        { propertyId: 'p-across', at: day },
+        { propertyId: 'p-next-door', at: day },
+        { propertyId: 'p-new', at: day, jobId: 'job-parent' },
+        { propertyId: 'p-new', at: day + 86_400_000, jobId: 'job-sibling' },
+      ],
+      seenSeries: ['r-street'],
+    })
+  })
+
+  test('one made on a Recurring Job’s client: that Recurring Job is seen', async () => {
+    const parent = newClientBooking({
+      kind: 'series',
+      state: 'sent',
+      sentAt: NOW - 1_000,
+      result: { id: 'r-parent' },
+      booking: {
+        ...newClientBooking().booking,
+        repeat: { count: 3, unit: 'month' },
+      },
+    })
+    const child = { ...dependantOf(parent), checks: CHECKS }
+    const p = await phone([parent, child])
+    p.convex.answerFind('site', {
+      kind: 'site',
+      id: 'p-new',
+      propertyId: 'p-new',
+    })
+    await flush()
+    expect(p.convex.calls.at(-1)?.args.siteCheck).toEqual({
+      seen: CHECKS.seen,
+      seenSeries: ['r-1', 'r-parent'],
+    })
+  })
+
+  test('one made beside another left sending (a reload mid-answer): it waits for that one to be settled, then goes with its job as seen, never refused for it', async () => {
+    const day = NOW + 2 * 86_400_000
+    const parent = newClientBooking({
+      state: 'sent',
+      sentAt: NOW - 1_000,
+      result: { id: 'job-parent' },
+      booking: { ...newClientBooking().booking, scheduledAt: day },
+    })
+    // Its call went 2 s ago and the page reloaded before the answer: its
+    // job may be booked already.
+    const left = {
+      ...dependantOf(parent, NOW - 50_000),
+      booking: bookingFor({
+        property: { local: parent.localId },
+        scheduledAt: day + 86_400_000,
+      }),
+      state: 'sending' as const,
+      attempts: 1,
+      lastAttemptAt: NOW - 2_000,
+      sentKinds: ['job' as const],
+    }
+    const child = {
+      ...dependantOf(parent, NOW - 30_000),
+      booking: bookingFor({
+        property: { local: parent.localId },
+        scheduledAt: day + 2 * 86_400_000,
+      }),
+      checks: { dismissed: [], seen: [], seenSeries: [] },
+    }
+    const SITE = { kind: 'site', id: 'p-new', propertyId: 'p-new' } as const
+    const p = await phone([parent, left, child])
+    p.convex.answerFind('site', SITE)
+    await flush()
+    expect(p.convex.calls).toEqual([])
+    // Settled: its job was booked.
+    await vi.advanceTimersByTimeAsync(SETTLE_MIN_AGE_MS)
+    await flush()
+    p.convex.answerFind('job', {
+      kind: 'job',
+      id: 'job-left',
+      propertyId: 'p-new',
+    })
+    await flush()
+    expect(stored(p, left)).toMatchObject({ state: 'sent' })
+    p.convex.answerFind('site', SITE)
+    await flush()
+    expect(p.convex.calls).toHaveLength(1)
+    expect(p.convex.calls[0].args.clientRequestId).toBe(child.requestId)
+    expect(p.convex.calls[0].args.siteCheck).toEqual({
+      seen: [
+        { propertyId: 'p-new', at: day, jobId: 'job-parent' },
+        { propertyId: 'p-new', at: day + 86_400_000, jobId: 'job-left' },
+      ],
+      seenSeries: [],
+    })
+  })
+
+  describe('two made on the same one, not sent yet (D7)', () => {
+    const day = NOW + 2 * 86_400_000
+    const SITE = { kind: 'site', id: 'p-new', propertyId: 'p-new' } as const
+    const parent = newClientBooking({
+      state: 'sent',
+      sentAt: NOW - 1_000,
+      result: { id: 'job-parent' },
+      booking: { ...newClientBooking().booking, scheduledAt: day },
+    })
+    const parentSlot = { propertyId: 'p-new', at: day, jobId: 'job-parent' }
+    /** One made on `parent`'s client, `days` after it, saved `createdAt`. */
+    const madeOn = (createdAt: number, days: number, extra = {}) => ({
+      ...dependantOf(parent, createdAt),
+      booking: bookingFor({
+        property: { local: parent.localId },
+        scheduledAt: day + days * 86_400_000,
+      }),
+      checks: { dismissed: [], seen: [], seenSeries: [] },
+      ...extra,
+    })
+    /** Answers the find asking what `item`'s request id made. */
+    const answerJobFind = (p: Phone, item: OutboxItem, id: string) => {
+      for (const watch of p.convex.open('job')) {
+        if (watch.args.clientRequestId !== item.requestId) continue
+        watch.value = { kind: 'job', id, propertyId: 'p-new' }
+        for (const cb of [...watch.listeners]) cb()
+      }
+    }
+
+    test('both left sending (a reload mid-answer): each is settled, neither waiting on the other', async () => {
+      const left = {
+        state: 'sending' as const,
+        attempts: 1,
+        lastAttemptAt: NOW - 2_000,
+        sentKinds: ['job' as const],
+      }
+      const first = madeOn(NOW - 50_000, 1, left)
+      const second = madeOn(NOW - 40_000, 2, left)
+      const p = await phone([parent, first, second])
+      await vi.advanceTimersByTimeAsync(SETTLE_MIN_AGE_MS)
+      await flush()
+      answerJobFind(p, first, 'job-first')
+      await flush()
+      answerJobFind(p, second, 'job-second')
+      await flush()
+      expect(stored(p, first)).toMatchObject({
+        state: 'sent',
+        result: { id: 'job-first' },
+      })
+      expect(stored(p, second)).toMatchObject({
+        state: 'sent',
+        result: { id: 'job-second' },
+      })
+      // Settling makes no call.
+      expect(p.convex.calls).toEqual([])
+    })
+
+    test('sent from two tabs: one goes at a time, and the other then goes with its job as seen', async () => {
+      const first = madeOn(NOW - 50_000, 1)
+      const second = madeOn(NOW - 40_000, 2)
+      const locks = new FakeLockManager()
+      const p = await phone([parent, first, second], { locks })
+      // Another tab of the same phone, sending as this one does: each
+      // looks before the other marks one as going.
+      const other = new OutboxModel()
+      stops.push(other.start(() => null))
+      stops.push(
+        new Sender().attach({
+          convex: p.convex as unknown as SenderDeps['convex'],
+          qc: p.qc,
+          keeper: p.keeper,
+          locks: locks.forTab('tab-b'),
+          outbox: other,
+        }),
+      )
+      await flush()
+      p.convex.answerFind('site', SITE)
+      await flush()
+      expect(p.convex.calls).toHaveLength(1)
+      const went = p.convex.calls[0].args.clientRequestId === first.requestId
+      const [was, next] = went ? [first, second] : [second, first]
+      expect(stored(p, next)?.state).toBe('waiting')
+      p.convex.calls[0].resolve('job-was')
+      await flush()
+      p.convex.answerFind('site', SITE)
+      await flush()
+      expect(p.convex.calls).toHaveLength(2)
+      expect(p.convex.calls[1].args.clientRequestId).toBe(next.requestId)
+      expect(p.convex.calls[1].args.siteCheck).toEqual({
+        seen: [
+          parentSlot,
+          {
+            propertyId: 'p-new',
+            at: was.booking.scheduledAt,
+            jobId: 'job-was',
+          },
+        ],
+        seenSeries: [],
+      })
+    })
+
+    test('the other booked from another tab after this tab last read them, just before this one is marked as going: its job goes as seen, as the mark’s own transaction read it', async () => {
+      const locks = new FakeLockManager()
+      const first = madeOn(NOW - 50_000, 1)
+      const second = madeOn(NOW - 40_000, 2)
+      // Its site written on it already: nothing reads the outbox again
+      // between this tab's look and the mark.
+      const settled = {
+        ...parent,
+        result: { id: 'job-parent', propertyId: P('p-new') },
+      }
+      // Another tab holds the first, sending it.
+      await takeLock(locks.forTab('tab-b'), itemLock(first.localId))
+      const p = await phone([settled, first, second], { locks })
+      // Booked there: its answer lands on the phone after this tab last
+      // read the outbox, just before this tab marks the second as going,
+      // and nothing has told this tab yet.
+      const update = p.backend.update.bind(p.backend)
+      let firstHere: string | undefined
+      p.backend.update = (epoch, localId, change) => {
+        if (localId === second.localId && firstHere === undefined) {
+          firstHere = p.model.get(first.localId)?.state
+          p.backend.items.set(first.localId, {
+            ...structuredClone(first),
+            state: 'sent',
+            attempts: 1,
+            lastAttemptAt: NOW,
+            sentKinds: ['job'],
+            sentAt: NOW,
+            result: { id: 'job-first' },
+          })
+        }
+        return update(epoch, localId, change)
+      }
+      p.convex.answerFind('site', SITE)
+      await flush()
+      // This tab still had it waiting.
+      expect(firstHere).toBe('waiting')
+      expect(p.convex.calls).toHaveLength(1)
+      expect(p.convex.calls[0].args.clientRequestId).toBe(second.requestId)
+      expect(p.convex.calls[0].args.siteCheck).toEqual({
+        seen: [
+          parentSlot,
+          { propertyId: 'p-new', at: day + 86_400_000, jobId: 'job-first' },
+        ],
+        seenSeries: [],
+      })
+    })
+
+    test('beside one sent and never answered, with no call out for it: its sheet says it waits on that one, never “in a moment”, and the phone’s notes say so; it goes once that one is settled', async () => {
+      // Its call went with a page since closed, too new to settle yet.
+      const first = madeOn(NOW - 50_000, 1, {
+        state: 'sending' as const,
+        attempts: 1,
+        lastAttemptAt: NOW - 1_000,
+        sentKinds: ['job' as const],
+      })
+      const second = madeOn(NOW - 40_000, 2)
+      const p = await phone([parent, first, second])
+      expect(p.sender.sendingHere(first.localId)).toBe(false)
+      expect(p.sender.sendingElsewhere(first.localId)).toBe(false)
+      expect(p.sender.heldReason(second.localId)).toBe('sibling')
+      expect(notes('outbox-held')).toContainEqual(
+        expect.objectContaining({ why: 'sibling' }),
+      )
+      expect(p.convex.calls).toEqual([])
+      // Settled: it was booked. This one goes, with nothing holding it.
+      await vi.advanceTimersByTimeAsync(SETTLE_MIN_AGE_MS)
+      await flush()
+      answerJobFind(p, first, 'job-first')
+      await flush()
+      expect(stored(p, first)?.state).toBe('sent')
+      expect(p.sender.heldReason(second.localId)).toBeNull()
+      p.convex.answerFind('site', SITE)
+      await flush()
+      expect(p.convex.calls).toHaveLength(1)
+      expect(p.convex.calls[0].args.clientRequestId).toBe(second.requestId)
+    })
+
+    test('the sheet’s own send beside another whose call is out: told it is kept at once, and sent once that one is answered, with its job as seen', async () => {
+      const first = madeOn(NOW - 50_000, 1)
+      const p = await phone([parent, first])
+      p.convex.answerFind('site', SITE)
+      await flush()
+      expect(p.convex.calls).toHaveLength(1)
+      // Booked on the same client from New Job while that call is out.
+      const second = madeOn(NOW - 1_000, 2)
+      const lock = await takeLock(
+        p.locks.forTab('tab-a'),
+        itemLock(second.localId),
+      )
+      p.backend.items.set(second.localId, structuredClone(second))
+      await p.model.refresh()
+      const handle = p.sender.watchAnswer(second.localId)
+      let heard: SendOutcome | null = null
+      void p.sender.sendHeld(second.localId, lock!).then((outcome) => {
+        heard = outcome
+      })
+      await flush()
+      expect(heard).toEqual({ outcome: 'kept' })
+      expect(p.convex.calls).toHaveLength(1)
+      expect(stored(p, second)?.state).toBe('waiting')
+      // That one's call is out here: this one goes in a moment.
+      expect(p.sender.heldReason(second.localId)).toBeNull()
+      p.convex.calls[0].resolve('job-first')
+      await flush()
+      p.convex.answerFind('site', SITE)
+      await flush()
+      expect(p.convex.calls).toHaveLength(2)
+      expect(p.convex.calls[1].args.clientRequestId).toBe(second.requestId)
+      expect(p.convex.calls[1].args.siteCheck).toEqual({
+        seen: [
+          parentSlot,
+          { propertyId: 'p-new', at: day + 86_400_000, jobId: 'job-first' },
+        ],
+        seenSeries: [],
+      })
+      handle.release()
+    })
+
+    test('the sheet’s own send while another made on the same one is out from another tab: told it is kept at once, asking nothing, and sent once that one is answered there', async () => {
+      const locks = new FakeLockManager()
+      const first = madeOn(NOW - 50_000, 1, {
+        state: 'sending' as const,
+        attempts: 1,
+        lastAttemptAt: NOW,
+        sentKinds: ['job' as const],
+      })
+      // Its call is out from another tab, which holds it.
+      await takeLock(locks.forTab('tab-b'), itemLock(first.localId))
+      const p = await phone([parent, first], { locks })
+      const second = madeOn(NOW - 1_000, 2)
+      const lock = await takeLock(
+        p.locks.forTab('tab-a'),
+        itemLock(second.localId),
+      )
+      p.backend.items.set(second.localId, structuredClone(second))
+      await p.model.refresh()
+      const handle = p.sender.watchAnswer(second.localId)
+      let heard: SendOutcome | null = null
+      void p.sender.sendHeld(second.localId, lock!).then((outcome) => {
+        heard = outcome
+      })
+      await flush()
+      expect(heard).toEqual({ outcome: 'kept' })
+      expect(p.convex.open('site')).toEqual([])
+      expect(p.convex.calls).toEqual([])
+      // Answered there.
+      p.backend.items.set(first.localId, {
+        ...structuredClone(first),
+        state: 'sent',
+        sentAt: NOW,
+        result: { id: 'job-first' },
+      })
+      p.broadcast.fromAnotherTab()
+      await flush()
+      p.convex.answerFind('site', SITE)
+      await flush()
+      expect(p.convex.calls).toHaveLength(1)
+      expect(p.convex.calls[0].args.clientRequestId).toBe(second.requestId)
+      expect(p.convex.calls[0].args.siteCheck).toEqual({
+        seen: [
+          parentSlot,
+          { propertyId: 'p-new', at: day + 86_400_000, jobId: 'job-first' },
+        ],
+        seenSeries: [],
+      })
+      handle.release()
+    })
+  })
+
+  describe('one made beside another already sent there, going long after it (D7)', () => {
+    const day = NOW + 2 * 86_400_000
+    const sentLongAgo = NOW - SENT_KEEP_MS - 1
+    const parent = newClientBooking({
+      state: 'sent',
+      sentAt: sentLongAgo,
+      result: { id: 'job-parent' },
+      booking: { ...newClientBooking().booking, scheduledAt: day },
+    })
+    const sibling = {
+      ...dependantOf(parent, NOW - 50_000),
+      booking: bookingFor({
+        property: { local: parent.localId },
+        scheduledAt: day + 86_400_000,
+      }),
+      state: 'sent' as const,
+      sentAt: sentLongAgo,
+      result: { id: 'job-sibling' },
+      checks: {
+        dismissed: [],
+        seen: [{ propertyId: P('p-new'), at: day + 7_200_000 }],
+        seenSeries: [R('r-sibling')],
+      },
+    }
+    const child = {
+      ...dependantOf(parent, NOW - 30_000),
+      booking: bookingFor({
+        property: { local: parent.localId },
+        scheduledAt: day + 2 * 86_400_000,
+      }),
+      checks: { dismissed: [], seen: [], seenSeries: [] },
+    }
+    const SITE = { kind: 'site', id: 'p-new', propertyId: 'p-new' } as const
+    /** What the one still to go goes with: the parent's job, and the
+     * sibling's job and what it was sent past. */
+    const goesWith = {
+      seen: [
+        { propertyId: 'p-new', at: day, jobId: 'job-parent' },
+        { propertyId: 'p-new', at: day + 7_200_000 },
+        { propertyId: 'p-new', at: day + 86_400_000, jobId: 'job-sibling' },
+      ],
+      seenSeries: ['r-sibling'],
+    }
+
+    test(`more than ${SENT_KEEP_MS / 60_000} min after it went: still on the phone, so its job, and what it was sent past, go as seen`, async () => {
+      const p = await phone()
+      const held = { ...child, holdUntil: NOW + 30 * 60_000 }
+      // Sent in this page load, as the sweep at a page load deletes any sent.
+      for (const item of [parent, sibling, held]) {
+        p.backend.items.set(item.localId, structuredClone(item))
+      }
+      p.broadcast.fromAnotherTab()
+      await flush()
+      await vi.advanceTimersByTimeAsync(OUTBOX_TICK_MS)
+      expect(stored(p, sibling)).toBeDefined()
+      expect(p.convex.calls).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(30 * 60_000)
+      p.sender.kick()
+      await flush()
+      p.convex.answerFind('site', SITE)
+      await flush()
+      expect(p.convex.calls).toHaveLength(1)
+      expect(p.convex.calls[0].args.siteCheck).toEqual(goesWith)
+      // Once that one is sent too, neither is needed: both go.
+      p.convex.calls[0].resolve('job-child')
+      await flush()
+      await vi.advanceTimersByTimeAsync(SENT_KEEP_MS + OUTBOX_TICK_MS)
+      expect(stored(p, sibling)).toBeUndefined()
+      expect(stored(p, parent)).toBeUndefined()
+    })
+
+    test('what it was sent past goes too, as the parent’s does, however soon after', async () => {
+      const p = await phone()
+      const just = { ...sibling, sentAt: NOW - 1_000 }
+      for (const item of [parent, just, child]) {
+        p.backend.items.set(item.localId, structuredClone(item))
+      }
+      p.broadcast.fromAnotherTab()
+      await flush()
+      p.convex.answerFind('site', SITE)
+      await flush()
+      expect(p.convex.calls).toHaveLength(1)
+      expect(p.convex.calls[0].args.siteCheck).toEqual(goesWith)
+    })
+
+    test('…and after a reload: the page load’s sweep keeps it while another made beside it waits', async () => {
+      const p = await phone([parent, sibling, child])
+      p.convex.answerFind('site', SITE)
+      await flush()
+      expect(p.convex.calls).toHaveLength(1)
+      expect(p.convex.calls[0].args.siteCheck).toEqual(goesWith)
+    })
   })
 })
 

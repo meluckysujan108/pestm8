@@ -129,16 +129,34 @@ describe('New Job’s check at Book, is this site already booked (M5)', () => {
       /const seeUnchecked = \(keys: ReadonlyArray<string>, readFor: string\) => \{\s+if \(keys\.length === 0\) return\s+setUncheckedSeen\(\(s\) => \(\{\s+workDay: readFor,\s+keys: new Set\(\[\.\.\.\(s\.workDay === readFor \? s\.keys : \[\]\), \.\.\.keys\]\),\s+\}\)\)\s+\}/,
     )
     expect(sheet()).toMatch(
-      /const work = bookingWork\(\{[\s\S]*?\},\s+uncheckedSeen:\s+uncheckedSeen\.workDay === workDay \? uncheckedSeen\.keys : undefined,\s+(?:\/\/[^\n]*\s+)*serverChecks: seesEveryJob && !OUTBOX_ENABLED,\s+\}\)/,
+      /const work = bookingWork\(\{[\s\S]*?\},\s+uncheckedSeen:\s+uncheckedSeen\.workDay === workDay \? uncheckedSeen\.keys : undefined,\s+(?:\/\/[^\n]*\s+)*serverChecks: seesEveryJob,\s+\}\)/,
     )
     expect(sheet()).toMatch(
       /function switchMode\([\s\S]*?setSeen\(NOTHING_SEEN\)\s+setUncheckedSeen\(\{ workDay: '', keys: new Set\(\) \}\)[\s\S]*?setMode\(next\)\s+\}/,
     )
   })
 
-  test('in New site for, the rows book only at the chosen client’s own sites (`bookFor`)', () => {
+  test('in New site for, the rows book only at the chosen client’s own sites (`bookFor`); on one not sent yet, at none (2c-J)', () => {
     expect(sheet()).toMatch(
-      /const work = bookingWork\(\{[\s\S]*?typedAddress: typed\.addressLine\.trim\(\),\s+(?:\/\/.*\s+)*\.\.\.\(mode === 'site' \? \{ bookFor: siteClient\?\._id \?\? null \} : \{\}\),/,
+      /const work = bookingWork\(\{[\s\S]*?typedAddress: typed\.addressLine\.trim\(\),\s+(?:\/\/.*\s+)*\.\.\.\(mode === 'site'\s+\? \{ bookFor: siteClient\?\._id \?\? null \}\s+: unsentAt !== null && unsentAt\.mode !== 'existing'\s+\? \{ bookFor: null \}\s+: \{\}\),/,
+    )
+  })
+
+  test('a booking on one not sent yet is checked at the address that one typed, for its client (2c-J, `unsentSiteAt`)', () => {
+    expect(sheet()).toMatch(
+      /const unsentAt =\s+mode === 'existing' && unsentPicked !== undefined\s+\? unsentSiteAt\(unsentPicked\)\s+: null/,
+    )
+    expect(sheet()).toMatch(
+      /const targets =\s+unsentAt !== null && unsentAt\.mode !== 'existing'\s+\? siteTargets\(matchIndex, \{\s+mode: unsentAt\.mode,\s+typed,\s+clients: unsentAt\.clients,\s+\}\)/,
+    )
+    // The address it is checked at, its sites and the rows' words alike,
+    // is that one's typed: never this form's own empty New site or New
+    // client fields.
+    expect(sheet()).toMatch(
+      /const typed =\s+unsentAt !== null && unsentAt\.mode !== 'existing'\s+\? unsentAt\.typed\s+: mode === 'site'/,
+    )
+    expect(sheet()).toMatch(
+      /function bookingChecks\(\) \{[\s\S]*?const typed =[\s\S]*?const work = bookingWork\(\{[\s\S]*?typedAddress: typed\.addressLine\.trim\(\),/,
     )
   })
 
@@ -253,5 +271,22 @@ describe('New Job’s check at Book, is this site already booked (M5)', () => {
     expect(sheet()).toMatch(
       /closeSheet\(\(\) => \{\s+if \(onOpenJob\) \{\s+onOpenJob\(fix\.jobId, fix\.dayKey\)\s+return\s+\}/,
     )
+  })
+})
+
+describe('A booking’s sheet opened on a client the server found (2c-J)', () => {
+  test('the words saying why are what `OutboxItemBody` brings into view: the FormAlert’s own box', () => {
+    const view = functionText(
+      source('../schedule/OutboxItemSheet.tsx'),
+      'OutboxItemView',
+    )
+    expect(view).toMatch(
+      /'problem' in said \? \(\s+<div ref=\{wordsRef\}>\s+<FormAlert className="mt-3">/,
+    )
+    const body = functionText(
+      source('../schedule/OutboxItemSheet.tsx'),
+      'OutboxItemBody',
+    )
+    expect(body).toMatch(/<OutboxItemView[\s\S]*?\swordsRef=\{wordsRef\}/)
   })
 })

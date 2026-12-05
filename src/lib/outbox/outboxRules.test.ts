@@ -61,6 +61,9 @@ describe('what an answer means', () => {
     ['TOO_MANY_PEOPLE', 'ASSIGNEE', 'needsLook'],
     ['NOT_FOUND', 'SITE_GONE', 'needsLook'],
     ['MISSING_PROPERTY', 'SITE_GONE', 'needsLook'],
+    ['MATCHED_CLIENT', 'MATCH', 'needsLook'],
+    ['SITE_BOOKED', 'DOUBLE_BOOKED', 'needsLook'],
+    ['SITE_REPEATS', 'DOUBLE_BOOKED', 'needsLook'],
     ['INVALID_PHONE', 'FIELD', 'needsLook'],
     ['INVALID_EMAIL', 'FIELD', 'needsLook'],
     ['INVALID_ABN', 'FIELD', 'needsLook'],
@@ -72,6 +75,27 @@ describe('what an answer means', () => {
     ['SOMETHING_NEW', 'FIELD', 'needsLook'],
   ])('%s on the same connection: %s, %s', (code, cls, then) => {
     expect(classify(refusal(code), live)).toEqual({ cls, then, code })
+  })
+
+  test('a refusal of the checks with its details, as the server sends it: read by its code (2c-J)', () => {
+    expect(
+      classify(
+        new ConvexError({
+          code: 'MATCHED_CLIENT',
+          candidates: [
+            { clientId: 'c1', name: 'Jane', evidence: ['site'], auto: true },
+          ],
+        }),
+        live,
+      ),
+    ).toEqual({ cls: 'MATCH', then: 'needsLook', code: 'MATCHED_CLIENT' })
+    expect(
+      classify(new ConvexError({ code: 'SITE_REPEATS', series: [] }), live),
+    ).toEqual({
+      cls: 'DOUBLE_BOOKED',
+      then: 'needsLook',
+      code: 'SITE_REPEATS',
+    })
   })
 
   test.each([

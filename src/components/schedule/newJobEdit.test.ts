@@ -7,6 +7,7 @@ import {
   formFromBooking,
   offersNewSite,
   unsentLocalId,
+  unsentSiteAt,
   unsentSites,
   unsentStatus,
   unsentValue,
@@ -428,6 +429,51 @@ describe('a client or site not sent yet (2c-I)', () => {
     expect(at({ state: 'sent', sentAt: opened + 1 })).toBe('sentNow')
     expect(at({ state: 'sent', sentAt: opened - 1 })).toBe('sent')
     expect(at({ state: 'sent', sentAt: null })).toBe('sent')
+  })
+})
+
+describe('where a booking on one not sent yet is checked at Book (2c-J, `unsentSiteAt`)', () => {
+  const at = (property: BookingArgs['property']) =>
+    unsentSiteAt(
+      itemFor('u1', { booking: { ...itemFor('u1').booking, property } }),
+    )
+  const typed = {
+    addressLine: '12 Wattle St',
+    suburb: 'Wellard',
+    state: 'WA',
+    postcode: '6170',
+  }
+
+  test('a new client’s: at the address typed, for nobody yet', () => {
+    expect(
+      at({ newClient: { clientName: 'Tom', kind: 'person', ...typed } }),
+    ).toEqual({
+      mode: 'new',
+      typed: {
+        addressLine: '12 Wattle St',
+        suburb: 'Wellard',
+        postcode: '6170',
+      },
+      clients: [],
+    })
+  })
+
+  test('a new site’s: at the address typed, for the client it is for', () => {
+    const clientId = 'c1' as Id<'clients'>
+    expect(at({ newProperty: { clientId, ...typed } })).toEqual({
+      mode: 'site',
+      typed: {
+        addressLine: '12 Wattle St',
+        suburb: 'Wellard',
+        postcode: '6170',
+      },
+      clients: [clientId],
+    })
+  })
+
+  test('one changed since to book at a site in the client list: that site', () => {
+    const propertyId = 'p1' as Id<'properties'>
+    expect(at({ propertyId })).toEqual({ mode: 'existing', propertyId })
   })
 })
 

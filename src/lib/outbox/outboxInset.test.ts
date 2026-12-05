@@ -5,6 +5,7 @@ import {
   DISCARD_LEFT_ON_PHONE,
   DISCARD_MAY_HAVE_GONE,
   OUTBOX_ACTION_COPY,
+  checkRefusalWords,
   discardDialog,
   mayAlreadyBeBooked,
   outboxFooter,
@@ -18,9 +19,10 @@ import {
   PAUSED_HOLD_MS,
   STALE_AFTER_MS,
 } from './outboxSet'
-import { bookingFor, itemFor } from './outboxStore.fixtures'
+import { DISPLAY, bookingFor, itemFor } from './outboxStore.fixtures'
+import type { Id } from '../../../convex/_generated/dataModel'
 import type { InsetFacts } from './outboxInset'
-import type { OutboxItem } from './outboxItem'
+import type { CheckRefusal, OutboxItem } from './outboxItem'
 
 /**
  * What a booking's sheet says of it: where it is, and why it hasn't gone,
@@ -177,6 +179,14 @@ describe('the inset, for what 2c-E adds', () => {
     ).toBe('Not sent yet — it goes after the first booking for Jane Nguyen.')
   })
 
+  test('waiting beside another made on the same booking, sent and never answered (2c-J, D7): it waits on that one, never “in a moment”', () => {
+    expect(
+      words(facts({}, { held: 'sibling', parentClient: 'Jane Nguyen' })),
+    ).toBe(
+      'Not sent yet — it goes once PestM8 knows whether the other booking for Jane Nguyen was booked.',
+    )
+  })
+
   test('changed here, or in another tab with its lease still running', () => {
     const now = SAVED + 60_000
     expect(words(facts({}, { held: 'editing', editingHere: true }))).toBe(
@@ -309,6 +319,17 @@ describe('the inset, for what 2c-E adds', () => {
     ).toBe(
       `${waited} Send it once the first booking for Jane Nguyen is sent, or edit it.`,
     )
+    // Beside another made on the same one, sent and never answered (D7):
+    // the sender says it needs a look only once that one is settled.
+    expect(
+      held(
+        'sibling',
+        { booking: bookingFor({ property: { local: 'local-parent' } }) },
+        { parentClient: 'Jane Nguyen' },
+      ),
+    ).toBe(
+      `${waited} Send it once PestM8 knows whether the other booking for Jane Nguyen was booked, or edit it.`,
+    )
     // Its session ended: the same, by its own reason.
     expect(held('two-step', { sessionEndedAt: SAVED + 1 })).toBe(
       'Not sent yet — you’ve signed in again since it was saved, so it won’t go by itself. Send it once two-step sign-in is set up, or edit it.',
@@ -345,7 +366,7 @@ describe('the inset, for what 2c-E adds', () => {
     )
   })
 
-  test('the server’s backstop and anything else it refused: honest words for one kept on the phone, with Edit and Discard', () => {
+  test('the server’s backstop by its code alone, and anything else it refused: honest words for one kept on the phone, with Edit and Discard', () => {
     const copy = outboxProblemCopy(itemFor('u1', {}, SAVED), TZ, TODAY)
     for (const code of ['MATCHED_CLIENT', 'SITE_BOOKED', 'SITE_REPEATS']) {
       expect(copy[code]).toMatch(
@@ -367,6 +388,424 @@ describe('the inset, for what 2c-E adds', () => {
         discard: 'item',
         locked: false,
       })
+    }
+  })
+})
+
+describe('a refusal of its checks (2c-J)', () => {
+  const P = (id: string) => id as Id<'properties'>
+  const C = (id: string) => id as Id<'clients'>
+  const J = (id: string) => id as Id<'jobs'>
+  /** 9am Perth on Thu 29 Oct and Mon 2 Nov 2026. */
+  const THU = Date.UTC(2026, 9, 29, 1)
+  const MON = Date.UTC(2026, 10, 2, 1)
+  const NEW_CLIENT = bookingFor({
+    property: {
+      newClient: {
+        clientName: 'Tom Nguyen',
+        kind: 'person',
+        addressLine: '12 Wattle St',
+        suburb: 'Wellard',
+        state: 'WA',
+        postcode: '6170',
+        phone: '0499 888 777',
+      },
+    },
+  })
+  const refused = (
+    refusal: CheckRefusal,
+    extra: Partial<OutboxItem> = {},
+  ): OutboxItem =>
+    itemFor(
+      'u1',
+      {
+        state: 'needsLook',
+        problem: { code: refusal.code, refusal },
+        display: { ...DISPLAY, addressLine: '12 Wattle St' },
+        booking: NEW_CLIENT,
+        ...extra,
+      },
+      SAVED,
+    )
+  const said = (item: OutboxItem) => checkRefusalWords(item, TZ, TODAY)
+  const footer = (item: OutboxItem) =>
+    outboxFooter(item, { now: SAVED, mayHaveGone: false })
+  const jane = {
+    clientId: C('c-jane'),
+    name: 'Jane Nguyen',
+    suburb: 'Bayswater',
+    evidence: ['mobile' as const],
+    auto: false,
+  }
+
+  test('a client the caller may be: named, with Book on them or as a new client, then Edit, and Discard', () => {
+    const item = refused({ code: 'MATCHED_CLIENT', candidates: [jane] })
+    expect(said(item)).toBe(
+      'Could not book this job: Jane Nguyen looks like the same customer. Book it on Jane Nguyen, or as a new client.',
+    )
+    expect(outboxProblemCopy(item, TZ, TODAY).MATCHED_CLIENT).toBe(said(item))
+    expect(footer(item)).toEqual({
+      fix: 'edit',
+      alsoEdit: false,
+      discard: 'item',
+      locked: false,
+      choices: [
+        { kind: 'bookOn', clientId: 'c-jane', label: 'Book on Jane Nguyen' },
+        { kind: 'bookAsNew', label: 'Book as a new client' },
+      ],
+    })
+  })
+
+  test('several: each by name once, told apart by their suburb where the names are the same, the rest counted, and booked on one of them', () => {
+    const other = { ...jane, clientId: C('c-jane-2'), suburb: 'Wellard' }
+    const item = refused({
+      code: 'MATCHED_CLIENT',
+      candidates: [jane, other],
+      more: [C('c-3'), C('c-4')],
+    })
+    expect(said(item)).toBe(
+      'Could not book this job: Jane Nguyen of Bayswater, Jane Nguyen of Wellard and 2 other clients look like the same customer. Book it on one of them, or as a new client.',
+    )
+    expect(footer(item)?.choices?.map((c) => c.label)).toEqual([
+      'Book on Jane Nguyen of Bayswater',
+      'Book on Jane Nguyen of Wellard',
+      'Book as a new client',
+    ])
+    const two = refused({
+      code: 'MATCHED_CLIENT',
+      candidates: [jane, { ...other, name: 'Jane Ng' }],
+    })
+    expect(said(two)).toBe(
+      'Could not book this job: Jane Nguyen and Jane Ng look like the same customer. Book it on one of them, or as a new client.',
+    )
+    // One named, and others only counted: booked on that one by name.
+    expect(
+      said(
+        refused({
+          ...two.problem!.refusal!,
+          candidates: [jane],
+          more: [C('c-3')],
+        } as CheckRefusal),
+      ),
+    ).toBe(
+      'Could not book this job: Jane Nguyen and 1 other client look like the same customer. Book it on Jane Nguyen, or as a new client.',
+    )
+  })
+
+  test('a client saved with no name: by their number where the phone’s list holds it, else “a client with no name”, never a blank', () => {
+    const blank = { ...jane, clientId: C('c-blank'), name: '  ' }
+    const item = refused({ code: 'MATCHED_CLIENT', candidates: [blank] })
+    expect(said(item)).toBe(
+      'Could not book this job: a client with no name looks like the same customer. Book it on a client with no name, or as a new client.',
+    )
+    expect(footer(item)?.choices?.[0]?.label).toBe(
+      'Book on a client with no name',
+    )
+    const numbered = (id: string) => (id === 'c-blank' ? 2041 : undefined)
+    expect(checkRefusalWords(item, TZ, TODAY, numbered)).toBe(
+      'Could not book this job: client #2041 looks like the same customer. Book it on client #2041, or as a new client.',
+    )
+    expect(
+      outboxFooter(item, { now: SAVED, mayHaveGone: false, numberOf: numbered })
+        ?.choices?.[0]?.label,
+    ).toBe('Book on client #2041')
+    // Two with none, and no number: counted, and their buttons told apart.
+    const two = refused({
+      code: 'MATCHED_CLIENT',
+      candidates: [
+        blank,
+        { ...blank, clientId: C('c-blank-2'), evidence: ['email'] },
+        jane,
+      ],
+    })
+    expect(said(two)).toBe(
+      'Could not book this job: 2 clients with no name and Jane Nguyen look like the same customer. Book it on one of them, or as a new client.',
+    )
+    expect(footer(two)?.choices?.map((c) => c.label)).toEqual([
+      'Book on a client with no name (same mobile)',
+      'Book on a client with no name (same email)',
+      'Book on Jane Nguyen',
+      'Book as a new client',
+    ])
+  })
+
+  test('archived or inactive: tagged, as New Job’s panel names them', () => {
+    const sam = {
+      ...jane,
+      clientId: C('c-sam'),
+      name: 'Sam Wu',
+      archived: true as const,
+    }
+    const item = refused({ code: 'MATCHED_CLIENT', candidates: [sam] })
+    expect(said(item)).toBe(
+      'Could not book this job: Sam Wu (archived) looks like the same customer. Book it on Sam Wu (archived), or as a new client.',
+    )
+    const inactive = {
+      ...sam,
+      archived: undefined,
+      status: 'inactive' as const,
+    }
+    expect(
+      footer(refused({ code: 'MATCHED_CLIENT', candidates: [inactive] }))
+        ?.choices?.[0]?.label,
+    ).toBe('Book on Sam Wu (inactive)')
+  })
+
+  test('several of one name and suburb: counted by that name, and every button its own, by the number the phone’s list holds, else how they were found, else their place', () => {
+    const twin = {
+      ...jane,
+      clientId: C('c-jane-2'),
+      evidence: ['email' as const],
+    }
+    const item = refused({
+      code: 'MATCHED_CLIENT',
+      candidates: [jane, twin],
+      more: [C('c-3')],
+    })
+    expect(said(item)).toBe(
+      'Could not book this job: 2 clients named Jane Nguyen and 1 other client look like the same customer. Book it on one of them, or as a new client.',
+    )
+    const labels = (numberOf?: (id: string) => number | undefined) =>
+      outboxFooter(item, {
+        now: SAVED,
+        mayHaveGone: false,
+        numberOf,
+      })?.choices?.map((c) => c.label)
+    expect(labels()).toEqual([
+      'Book on Jane Nguyen of Bayswater (same mobile)',
+      'Book on Jane Nguyen of Bayswater (same email)',
+      'Book as a new client',
+    ])
+    expect(labels((id) => (id === 'c-jane' ? 2041 : 2077))).toEqual([
+      'Book on Jane Nguyen of Bayswater (#2041)',
+      'Book on Jane Nguyen of Bayswater (#2077)',
+      'Book as a new client',
+    ])
+    // Found the same way, and with no number on the phone: by their place.
+    const alike = refused({
+      code: 'MATCHED_CLIENT',
+      candidates: [jane, { ...twin, evidence: ['mobile'] }],
+    })
+    const choices = footer(alike)?.choices?.map((c) => c.label) ?? []
+    expect(choices).toEqual([
+      'Book on Jane Nguyen of Bayswater (1 of 2)',
+      'Book on Jane Nguyen of Bayswater (2 of 2)',
+      'Book as a new client',
+    ])
+    // Every one of a name counted, its suburb or not.
+    expect(
+      said(
+        refused({
+          code: 'MATCHED_CLIENT',
+          candidates: [
+            jane,
+            twin,
+            { ...jane, clientId: C('c-wellard'), suburb: 'Wellard' },
+            { ...jane, clientId: C('c-sam'), name: 'Sam Wu' },
+          ],
+        }),
+      ),
+    ).toBe(
+      'Could not book this job: 3 clients named Jane Nguyen and Sam Wu look like the same customer. Book it on one of them, or as a new client.',
+    )
+    // Never two buttons the same, whatever the server sent.
+    for (const candidates of [
+      [jane, twin],
+      [jane, { ...twin, evidence: ['mobile' as const] }],
+      [jane, { ...twin, suburb: undefined }, { ...twin, clientId: C('c-9') }],
+      [jane, { ...twin, archived: true as const }],
+    ]) {
+      const labelled = footer(
+        refused({ code: 'MATCHED_CLIENT', candidates }),
+      )?.choices?.map((c) => c.label)
+      expect(new Set(labelled).size).toBe(labelled?.length)
+    }
+  })
+
+  test('a new site for a client who has the address already: Book at this site, theirs, never on them as if another, nor as a new client', () => {
+    const item = refused(
+      {
+        code: 'MATCHED_CLIENT',
+        candidates: [{ ...jane, propertyId: P('p-jane'), evidence: ['site'] }],
+      },
+      {
+        booking: bookingFor({
+          property: {
+            newProperty: {
+              clientId: C('c-jane'),
+              addressLine: '12 Wattle St',
+              suburb: 'Wellard',
+              state: 'WA',
+              postcode: '6170',
+            },
+          },
+        }),
+      },
+    )
+    expect(said(item)).toBe(
+      'Could not book this job: Jane Nguyen already has 12 Wattle St. Book it at this site, or discard it.',
+    )
+    expect(footer(item)?.choices).toEqual([
+      { kind: 'bookOn', clientId: 'c-jane', label: 'Book at this site' },
+    ])
+  })
+
+  test('a job at the site: its day, its number and client only for the person’s own where the row has them, and Send this one too', () => {
+    const row = { propertyId: P('p1'), at: THU, scheduledAt: THU }
+    const item = refused({
+      code: 'SITE_BOOKED',
+      rows: [{ ...row, jobId: J('j1'), jobNumber: 123 }],
+    })
+    expect(said(item)).toBe(
+      '12 Wattle St has a job on Thu 29 Oct (#123). Send this one too, or discard it.',
+    )
+    expect(outboxProblemCopy(item, TZ, TODAY).SITE_BOOKED).toBe(said(item))
+    expect(footer(item)).toEqual({
+      fix: 'sendPast',
+      alsoEdit: true,
+      discard: 'item',
+      locked: false,
+    })
+    expect(
+      said(
+        refused({
+          code: 'SITE_BOOKED',
+          rows: [
+            {
+              ...row,
+              jobId: J('j1'),
+              jobNumber: 123,
+              clientName: 'Arthur Wellard',
+            },
+          ],
+        }),
+      ),
+    ).toBe(
+      '12 Wattle St has a job on Thu 29 Oct (#123, Arthur Wellard). Send this one too, or discard it.',
+    )
+    // Someone else's: its date alone, though the server named whose site it
+    // is at, a client the person may see (C5).
+    for (const other of [row, { ...row, clientName: 'Arthur Wellard' }]) {
+      expect(said(refused({ code: 'SITE_BOOKED', rows: [other] }))).toBe(
+        '12 Wattle St has a job on Thu 29 Oct. Send this one too, or discard it.',
+      )
+    }
+  })
+
+  test('several jobs: by day, and the rest counted as New Job’s panel counts it, never as days', () => {
+    const item = refused({
+      code: 'SITE_BOOKED',
+      rows: [
+        { propertyId: P('p1'), at: MON, scheduledAt: MON },
+        {
+          propertyId: P('p1'),
+          at: THU,
+          scheduledAt: THU,
+          jobId: J('j1'),
+          jobNumber: 123,
+        },
+      ],
+      more: [
+        { propertyId: P('p1'), at: MON + 3_600_000 },
+        { propertyId: P('p1'), at: MON + 86_400_000 },
+      ],
+    })
+    expect(said(item)).toBe(
+      '12 Wattle St has jobs on Thu 29 Oct (#123), Mon 2 Nov and 1 more. Send this one too, or discard it.',
+    )
+    // The person's own in `more` are told by their slot (`at`), not the
+    // day they are booked: each is one, by its id. A visit moved off a day
+    // named above onto another is still counted, and one moved onto a day
+    // named above from another never names a day with no job.
+    const own = refused({
+      code: 'SITE_BOOKED',
+      rows: [
+        {
+          propertyId: P('p1'),
+          at: THU,
+          scheduledAt: THU,
+          jobId: J('j1'),
+          jobNumber: 123,
+        },
+      ],
+      more: [
+        { propertyId: P('p1'), at: THU, jobId: J('j-moved-off') },
+        { propertyId: P('p1'), at: THU - 86_400_000, jobId: J('j-moved-on') },
+        { propertyId: P('p1'), at: THU, jobId: J('j1') },
+      ],
+    })
+    expect(said(own)).toBe(
+      '12 Wattle St has jobs on Thu 29 Oct (#123) and 2 more. Send this one too, or discard it.',
+    )
+  })
+
+  test('a Recurring Job at the site: how often where the server said', () => {
+    const series = {
+      recurrenceId: 'r1' as Id<'recurrences'>,
+      propertyId: P('p1'),
+    }
+    expect(
+      said(
+        refused({
+          code: 'SITE_REPEATS',
+          series: [{ ...series, intervalCount: 3, intervalUnit: 'month' }],
+        }),
+      ),
+    ).toBe(
+      '12 Wattle St already has a Recurring Job, every 3 months. Send this one too, or discard it.',
+    )
+    expect(said(refused({ code: 'SITE_REPEATS', series: [series] }))).toBe(
+      '12 Wattle St already has a Recurring Job. Send this one too, or discard it.',
+    )
+    expect(
+      said(
+        refused({
+          code: 'SITE_REPEATS',
+          series: [series],
+          more: ['r2' as Id<'recurrences'>],
+        }),
+      ),
+    ).toBe(
+      '12 Wattle St already has 2 Recurring Jobs. Send this one too, or discard it.',
+    )
+  })
+
+  test('after a Send, more at the site is “More at”', () => {
+    const item = refused(
+      {
+        code: 'SITE_BOOKED',
+        rows: [
+          {
+            propertyId: P('p1'),
+            at: THU,
+            scheduledAt: THU,
+            jobId: J('j2'),
+            jobNumber: 124,
+          },
+        ],
+      },
+      { checks: { dismissed: [], seen: [], seenSeries: [], sentPast: true } },
+    )
+    expect(said(item)).toBe(
+      'More at 12 Wattle St: a job on Thu 29 Oct (#124). Send this one too, or discard it.',
+    )
+  })
+
+  test('never says “new” work, nor that it came after the booking was saved', () => {
+    const all = [
+      refused({
+        code: 'SITE_BOOKED',
+        rows: [{ propertyId: P('p1'), at: THU, scheduledAt: THU }],
+      }),
+      refused({
+        code: 'SITE_REPEATS',
+        series: [
+          { recurrenceId: 'r1' as Id<'recurrences'>, propertyId: P('p1') },
+        ],
+      }),
+    ]
+    for (const item of all) {
+      expect(said(item)).not.toMatch(/\bnew\b|after this booking was saved/i)
     }
   })
 })
@@ -586,6 +1025,16 @@ describe('the dialogs, and the refusals mid-dialog (S22b)', () => {
     expect(OUTBOX_ACTION_COPY.OUTBOX_DISCARD_ELSEWHERE).toBe(
       'It’s being changed in another PestM8 tab or window, so it wasn’t discarded. Close New Job there, then discard it here.',
     )
+  })
+
+  test('Book on, its part of PestM8 not loaded: said as an error is, “Could not”, and of nothing the person can’t picture', () => {
+    expect(OUTBOX_ACTION_COPY.OUTBOX_FIX_UNLOADED).toBe(
+      'Could not book it on that client: part of PestM8 didn’t load. Nothing was changed — reload PestM8 and try again.',
+    )
+    // The guide's §7: “Could not”, never “Couldn’t”, in a refusal of a tap.
+    for (const line of Object.values(OUTBOX_ACTION_COPY)) {
+      expect(line).not.toMatch(/couldn[’']t/i)
+    }
   })
 
   test('a Send, Discard or Book the phone’s storage hasn’t answered may land yet, so it never says nothing was changed', () => {

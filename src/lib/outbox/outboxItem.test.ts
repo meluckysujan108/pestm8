@@ -1,15 +1,20 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { checkClientRequestId } from '../../../convex/lib/clientRequest'
+import { create as createJob } from '../../../convex/jobs'
+import { create as createSeries } from '../../../convex/recurrences'
 import {
   OUTBOX_V,
   bookingCall,
+  checksToSend,
+  itemChecksOf,
   itemFromBooking,
   newRequestId,
+  sameSite,
   uuidFromBytes,
 } from './outboxItem'
 import { DISPLAY, bookingFor } from './outboxStore.fixtures'
 import type { Id } from '../../../convex/_generated/dataModel'
-import type { SendableBooking } from './outboxItem'
+import type { ItemChecks, SendableBooking } from './outboxItem'
 
 /**
  * A kept booking, and the one mapping from what New Job holds to the
@@ -225,6 +230,47 @@ describe('the mutation a booking goes as', () => {
     }
   })
 
+  test('every argument either mutation takes, and nothing else, is one a booking can go with (2c-J)', () => {
+    // Its arguments as the server declares them (Convex's own export of a
+    // function's validator), so one added there, or here, fails until the
+    // other has it: a field New Job's booking never sends is one no booking
+    // kept on the phone can carry either.
+    const declared = (fn: unknown) =>
+      Object.keys(
+        (
+          JSON.parse((fn as { exportArgs: () => string }).exportArgs()) as {
+            value: Record<string, unknown>
+          }
+        ).value,
+      ).sort()
+    const extra = {
+      clientRequestId: '6f1d3a52-1b2c-4d3e-8f4a-5b6c7d8e9f00',
+      asMembership: 'm-u1' as Id<'memberships'>,
+      refuseBackfill: true as const,
+      matchCheck: { by: 'outbox' as const, dismissed: [] },
+      siteCheck: { seen: [], seenSeries: [] },
+    }
+    const sent = (repeat: object) =>
+      [
+        ...new Set(
+          Object.values(SITES).flatMap((property) =>
+            Object.keys(
+              bookingCall(
+                bookingFor({
+                  property,
+                  ...FILLED,
+                  ...repeat,
+                }) as SendableBooking,
+                extra,
+              ).args,
+            ),
+          ),
+        ),
+      ].sort()
+    expect(sent({})).toEqual(declared(createJob))
+    expect(sent(SERIES)).toEqual(declared(createSeries))
+  })
+
   test('refuseBackfill goes only when asked', () => {
     const booking = bookingFor(SERIES) as SendableBooking
     expect(
@@ -287,5 +333,134 @@ describe('an item made from a booking', () => {
     )
     expect(item.dependsOn).toBe('local-0')
     expect(itemFromBooking(bookingFor(), at)).not.toHaveProperty('dependsOn')
+  })
+})
+
+describe('the checks it carries (2c-J)', () => {
+  const P = (id: string) => id as Id<'properties'>
+  const C = (id: string) => id as Id<'clients'>
+  const R = (id: string) => id as Id<'recurrences'>
+  const J = (id: string) => id as Id<'jobs'>
+  const CHECKS: ItemChecks = {
+    dismissed: [C('c1'), C('c2')],
+    seen: [
+      { propertyId: P('p1'), at: 1, jobId: J('j1') },
+      { propertyId: P('p2'), at: 2 },
+    ],
+    seenSeries: [R('r1')],
+  }
+
+  test('kept from what the press sent, its matcher’s clients whatever the site, each pair in the validator’s shape; none when it sent none', () => {
+    expect(
+      itemChecksOf({
+        matchCheck: { by: 'sheet', dismissed: [C('c1'), C('c1')] },
+        siteCheck: {
+          seen: [{ propertyId: P('p1'), at: 1, jobId: undefined }],
+          seenSeries: [R('r1')],
+        },
+      }),
+    ).toStrictEqual({
+      dismissed: [C('c1')],
+      seen: [{ propertyId: P('p1'), at: 1 }],
+      seenSeries: [R('r1')],
+    })
+    expect(
+      itemChecksOf({ siteCheck: { seen: [], seenSeries: [] } }),
+    ).toStrictEqual({ dismissed: [], seen: [], seenSeries: [] })
+    expect(itemChecksOf({})).toBeUndefined()
+  })
+
+  test('kept with the item it makes, and absent, never undefined, without', () => {
+    const at = {
+      localId: 'local-1',
+      requestId: '6f1d3a52-1b2c-4d3e-8f4a-5b6c7d8e9f00',
+      userId: 'u1',
+      business: { slug: 'pest-co', name: 'Pest Co' },
+      membershipId: 'm-u1' as Id<'memberships'>,
+      display: DISPLAY,
+      now: 5_000,
+    }
+    expect(
+      itemFromBooking(bookingFor(), { ...at, checks: CHECKS }).checks,
+    ).toBe(CHECKS)
+    expect(itemFromBooking(bookingFor(), at)).not.toHaveProperty('checks')
+  })
+
+  test('none kept, none go', () => {
+    expect(
+      checksToSend(undefined, { propertyId: P('p1') }, 'outbox'),
+    ).toStrictEqual({})
+  })
+
+  test('at a site that exists: the site’s check alone; with a client or site it makes, the match too, by whoever answers', () => {
+    expect(
+      checksToSend(CHECKS, { propertyId: P('p1') }, 'sheet'),
+    ).toStrictEqual({
+      siteCheck: { seen: CHECKS.seen, seenSeries: CHECKS.seenSeries },
+    })
+    for (const property of [
+      SITES['a new client'],
+      SITES['a new site for an existing client'],
+    ]) {
+      for (const by of ['sheet', 'outbox'] as const) {
+        expect(checksToSend(CHECKS, property, by)).toStrictEqual({
+          matchCheck: { by, dismissed: CHECKS.dismissed },
+          siteCheck: { seen: CHECKS.seen, seenSeries: CHECKS.seenSeries },
+        })
+      }
+    }
+  })
+
+  test('with what else is seen, each once; never one of the phone’s own keys', () => {
+    expect(
+      checksToSend(
+        { ...CHECKS, dismissed: [C('c1'), C('local-9')] },
+        SITES['a new client'],
+        'outbox',
+        {
+          seen: [
+            { propertyId: P('p2'), at: 2 },
+            { propertyId: P('p3'), at: 3, jobId: J('local-9') },
+            { propertyId: P('local-8'), at: 4 },
+          ],
+          seenSeries: [R('r1'), R('r2'), R('local-8')],
+        },
+        new Set(['local-8', 'local-9']),
+      ),
+    ).toStrictEqual({
+      matchCheck: { by: 'outbox', dismissed: [C('c1')] },
+      siteCheck: {
+        seen: CHECKS.seen,
+        seenSeries: [R('r1'), R('r2')],
+      },
+    })
+  })
+
+  test('the same site: the same one, or one made at the same address as typed, for the same client', () => {
+    const site = SITES['a new site for an existing client']
+    if (!('newProperty' in site)) throw new Error('fixture')
+    expect(sameSite({ propertyId: P('p1') }, { propertyId: P('p1') })).toBe(
+      true,
+    )
+    expect(sameSite({ propertyId: P('p1') }, { propertyId: P('p2') })).toBe(
+      false,
+    )
+    expect(sameSite({ local: 'a' }, { local: 'a' })).toBe(true)
+    expect(sameSite({ local: 'a' }, { propertyId: P('a') })).toBe(false)
+    expect(
+      sameSite(site, {
+        newProperty: {
+          ...site.newProperty,
+          addressLine: ' 3  ocean st ',
+          siteContactName: 'Someone else',
+        },
+      }),
+    ).toBe(true)
+    expect(
+      sameSite(site, {
+        newProperty: { ...site.newProperty, clientId: C('c9') },
+      }),
+    ).toBe(false)
+    expect(sameSite(site, SITES['a new client'])).toBe(false)
   })
 })
