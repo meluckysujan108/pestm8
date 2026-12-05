@@ -3,6 +3,7 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
 import type { intervalUnit, jobActivityAction, jobChange } from '../schema'
 import type { AuditAttribution } from './audit'
+import { ACTIVITY_TOPICS, activityTopics } from './jobActivityTopics'
 
 /**
  * A job's history (`jobActivity` in schema.ts): one row each time someone
@@ -123,7 +124,8 @@ export async function recordJobActivity(
   const after = await ctx.db.get(before._id)
   const changes = after ? jobChanges(before, after, extra.people) : []
   if (action === 'job.update' && changes.length === 0) return
-  await ctx.db.insert('jobActivity', {
+  const at = extra.at ?? Date.now()
+  const activityId = await ctx.db.insert('jobActivity', {
     businessId: before.businessId,
     jobId: before._id,
     action,
@@ -136,26 +138,61 @@ export async function recordJobActivity(
     ...(extra.interval !== undefined && { interval: extra.interval }),
     ...(extra.binRoot !== undefined && { binRoot: extra.binRoot }),
     ...(extra.unmatched !== undefined && { unmatched: extra.unmatched }),
-    at: extra.at ?? Date.now(),
+    at,
   })
+  // What it is about, for Settings → Activity's "What changed" filter: a
+  // row per topic, read from an index (`jobActivityTopics`).
+  for (const topic of activityTopics({ action, changes })) {
+    await ctx.db.insert('jobActivityTopics', {
+      businessId: before.businessId,
+      activityId,
+      topic,
+      actorMembershipId: by.actorMembershipId,
+      at,
+    })
+  }
 }
 
 /**
- * A wiped job's history, with it (bin.ts): up to `max` of its rows, saying
- * how many went and whether that was all of them. A step of the wipe that
- * runs out of room ends and lets the next one carry on, so a long history
- * never makes one transaction too big.
+ * A wiped job's history, with it (bin.ts): up to `max` rows, saying how many
+ * went and whether that was all of them. A line goes with its topics
+ * (`jobActivityTopics`), and both count against `max`: only a first line
+ * that doesn't fit on its own goes over, by its few topics, so a step always
+ * moves on. A step of the wipe that runs out of room ends and lets the next
+ * one carry on, so a long history never makes one transaction too big.
  */
 export async function dropJobActivity(
   ctx: MutationCtx,
   jobId: Id<'jobs'>,
   max: number,
 ): Promise<{ deleted: number; done: boolean }> {
+  // Nothing left to spend, or less than nothing: the step before went over
+  // with a first line bigger than its allowance. `take` refuses a negative.
   if (max <= 0) return { deleted: 0, done: false }
   const rows = await ctx.db
     .query('jobActivity')
     .withIndex('by_jobId_and_at', (q) => q.eq('jobId', jobId))
     .take(max)
-  for (const row of rows) await ctx.db.delete('jobActivity', row._id)
-  return { deleted: rows.length, done: rows.length < max }
+  let deleted = 0
+  for (const row of rows) {
+    const topics = await ctx.db
+      .query('jobActivityTopics')
+      .withIndex('by_activityId', (q) => q.eq('activityId', row._id))
+      .take(MAX_TOPICS_PER_LINE)
+    // A line that won't fit is left whole for the next step, which starts
+    // with the whole allowance. The first always goes, so even an
+    // allowance smaller than one line gets somewhere.
+    if (deleted > 0 && deleted + topics.length + 1 > max) {
+      return { deleted, done: false }
+    }
+    for (const topic of topics) {
+      await ctx.db.delete('jobActivityTopics', topic._id)
+    }
+    await ctx.db.delete('jobActivity', row._id)
+    deleted += topics.length + 1
+  }
+  return { deleted, done: rows.length < max }
 }
+
+/** A line is about at most every topic there is, once each. */
+const MAX_TOPICS_PER_LINE = ACTIVITY_TOPICS.length

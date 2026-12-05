@@ -7,6 +7,7 @@ import {
   joinBusiness,
   testApp,
 } from '../test/harness'
+import { dropJobActivity } from './lib/jobActivity'
 import type { Id } from './_generated/dataModel'
 import type { TestActor } from '../test/harness'
 
@@ -412,6 +413,14 @@ describe('what changes a job without opening it', () => {
       businessId: s.businessId,
       jobId,
     })
+    // Booked, then deleted: a line about each, under its topic.
+    const topics = () =>
+      s.t.run(async (ctx) =>
+        (await ctx.db.query('jobActivityTopics').collect()).map(
+          (row) => row.topic,
+        ),
+      )
+    expect((await topics()).sort()).toEqual(['bin', 'booked'])
     await s.terence.as.mutation(api.bin.wipe, {
       businessId: s.businessId,
       entryId,
@@ -425,6 +434,39 @@ describe('what changes a job without opening it', () => {
         .collect(),
     )
     expect(left).toEqual([])
+    // And what each line was about, with it.
+    expect(await topics()).toEqual([])
+  })
+
+  test('a wipe step counts a line and its topics against what it may delete', async () => {
+    const s = await setup()
+    const jobId = await book(s)
+    for (const price of [20000, 21000]) {
+      await s.terence.as.mutation(api.jobs.update, {
+        businessId: s.businessId,
+        jobId,
+        price,
+      })
+    }
+    // Three lines, each about one thing: six rows in all.
+    const drop = (max: number) =>
+      s.t.run((ctx) => dropJobActivity(ctx, jobId, max))
+    const rowsLeft = () =>
+      s.t.run(
+        async (ctx) =>
+          (await ctx.db.query('jobActivity').collect()).length +
+          (await ctx.db.query('jobActivityTopics').collect()).length,
+      )
+    expect(await rowsLeft()).toBe(6)
+
+    // Room for one line and a half: one goes, whole, and the step stops.
+    expect(await drop(3)).toEqual({ deleted: 2, done: false })
+    expect(await rowsLeft()).toBe(4)
+    // Room for less than a line: the first goes anyway, so a step always
+    // gets somewhere.
+    expect(await drop(1)).toEqual({ deleted: 2, done: false })
+    expect(await drop(10)).toEqual({ deleted: 2, done: true })
+    expect(await rowsLeft()).toBe(0)
   })
 
   test('a visit still to come, cancelled when its Recurring Job stops', async () => {

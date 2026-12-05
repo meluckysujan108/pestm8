@@ -8,6 +8,8 @@ import { inClientScope, visibleClientIds } from './lib/clientScope'
 import { jobInScope } from './lib/jobPeople'
 import { hidePrices } from './lib/prices'
 import { describeInterval } from './lib/recurrence'
+import { jobActivityTopic } from './schema'
+import type { PaginationResult } from 'convex/server'
 import type { Doc, Id } from './_generated/dataModel'
 import type { QueryCtx } from './_generated/server'
 import type { ActorEnvelope } from './lib/actor'
@@ -182,9 +184,16 @@ export type FeedEntry = ActivityEntry & {
 
 /**
  * Every change to every job in the business, newest first: the owner's
- * Settings → Activity. With `staffId`, only the changes that person made
- * (`actorMembershipId`: the real person, never the account they were
- * working in).
+ * Settings → Activity. Narrowed, as its "Filter and sort" sheet asks:
+ *
+ * - `staffId`: only the changes that person made (`actorMembershipId`: the
+ *   real person, never the account they were working in).
+ * - `since`: only lines from that moment on — the start of the first day the
+ *   page's "When" covers, worked out on the phone in the business's zone
+ *   (src/lib/activityView.ts), as a query never reads the clock.
+ * - `topic`: only lines about that (`jobActivityTopics`), read from the
+ *   topics' own index, so a rare topic costs no more than a common one.
+ * - `order`: `oldest` reads from the other end, the history's beginning.
  *
  * The owner's, as the Recycle bin is (`business.manage`): it is the answer
  * to "who changed this job?" across jobs nobody else may open. An owner
@@ -198,9 +207,15 @@ export const feed = query({
   args: {
     businessId: v.id('businesses'),
     staffId: v.optional(v.string()),
+    order: v.optional(v.union(v.literal('newest'), v.literal('oldest'))),
+    since: v.optional(v.number()),
+    topic: v.optional(jobActivityTopic),
     paginationOpts: paginationOptsValidator,
   },
-  handler: async (ctx, { businessId, staffId, paginationOpts }) => {
+  handler: async (
+    ctx,
+    { businessId, staffId, order, since, topic, paginationOpts },
+  ) => {
     const env = await requireActor(ctx, businessId)
     requireCapability(env, 'business.manage')
 
@@ -211,32 +226,91 @@ export const feed = query({
         return { page: [], isDone: true, continueCursor: '' }
       }
     }
-    const rows = await (
-      actorId === null
-        ? ctx.db
-            .query('jobActivity')
-            .withIndex('by_businessId_and_at', (q) =>
-              q.eq('businessId', businessId),
-            )
-        : ctx.db
-            .query('jobActivity')
-            .withIndex('by_businessId_and_actorMembershipId_and_at', (q) =>
-              q.eq('businessId', businessId).eq('actorMembershipId', actorId),
-            )
-    )
-      .order('desc')
-      .paginate(paginationOpts)
+    const direction = order === 'oldest' ? 'asc' : 'desc'
+
+    let lines: Array<Doc<'jobActivity'>>
+    let rest: Omit<PaginationResult<unknown>, 'page'>
+    if (topic === undefined) {
+      const { page, ...more } = await (
+        actorId === null
+          ? ctx.db
+              .query('jobActivity')
+              .withIndex('by_businessId_and_at', (q) =>
+                since === undefined
+                  ? q.eq('businessId', businessId)
+                  : q.eq('businessId', businessId).gte('at', since),
+              )
+          : ctx.db
+              .query('jobActivity')
+              .withIndex('by_businessId_and_actorMembershipId_and_at', (q) =>
+                since === undefined
+                  ? q
+                      .eq('businessId', businessId)
+                      .eq('actorMembershipId', actorId)
+                  : q
+                      .eq('businessId', businessId)
+                      .eq('actorMembershipId', actorId)
+                      .gte('at', since),
+              )
+      )
+        .order(direction)
+        .paginate(paginationOpts)
+      lines = page
+      rest = more
+    } else {
+      const { page, ...more } = await (
+        actorId === null
+          ? ctx.db
+              .query('jobActivityTopics')
+              .withIndex('by_businessId_and_topic_and_at', (q) =>
+                since === undefined
+                  ? q.eq('businessId', businessId).eq('topic', topic)
+                  : q
+                      .eq('businessId', businessId)
+                      .eq('topic', topic)
+                      .gte('at', since),
+              )
+          : ctx.db
+              .query('jobActivityTopics')
+              .withIndex(
+                'by_businessId_and_actorMembershipId_and_topic_and_at',
+                (q) =>
+                  since === undefined
+                    ? q
+                        .eq('businessId', businessId)
+                        .eq('actorMembershipId', actorId)
+                        .eq('topic', topic)
+                    : q
+                        .eq('businessId', businessId)
+                        .eq('actorMembershipId', actorId)
+                        .eq('topic', topic)
+                        .gte('at', since),
+              )
+      )
+        .order(direction)
+        .paginate(paginationOpts)
+      lines = []
+      for (const tagged of page) {
+        // Never expected: a line goes with its topics in one transaction
+        // (lib/jobActivity.ts `dropJobActivity`), and a demo's removal
+        // takes the topics before the lines (demo/cleanup.ts). Skipped
+        // rather than trusted.
+        const line = await ctx.db.get(tagged.activityId)
+        if (line !== null) lines.push(line)
+      }
+      rest = more
+    }
 
     const read = activityReader(ctx, env, businessId)
     const page: Array<FeedEntry> = []
-    for (const row of rows.page) {
+    for (const row of lines) {
       page.push({
         ...(await read.entry(row)),
         jobId: row.jobId,
         job: await read.job(row.jobId),
       })
     }
-    return { ...rows, page }
+    return { ...rest, page }
   },
 })
 
