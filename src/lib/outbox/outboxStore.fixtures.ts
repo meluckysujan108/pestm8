@@ -122,12 +122,16 @@ export class MemoryOutboxBackend implements OutboxBackend {
   }
 
   updateWhere(
-    change: (item: OutboxItem) => OutboxItem | null,
+    change: (
+      item: OutboxItem,
+      all: ReadonlyArray<OutboxItem>,
+    ) => OutboxItem | null,
   ): Promise<number | 'error'> {
     return this.run('updateWhere', () => {
       let changed = 0
-      for (const item of this.all()) {
-        const next = change(item)
+      const all = this.all()
+      for (const item of all) {
+        const next = change(item, all)
         if (next === null) continue
         this.items.set(item.localId, structuredClone(next))
         changed++

@@ -10,20 +10,25 @@ import {
 } from './outboxSet'
 import { sendsOf } from '#/lib/checkRefusals'
 import {
+  chainOf,
   checksAfterEdit,
   joinPairs,
   keptForOthers,
+  sameSite,
   showsSiteOf,
   withSiteOf,
 } from './outboxItem'
+import { bookingDisplay } from './outboxRow'
 import { browserLocks, offeredNow } from './outboxLocks'
 import type {
+  AppliedMatch,
   BookingArgs,
   CheckRefusal,
   ItemChecks,
   OutboxDisplay,
   OutboxItem,
   OutboxState,
+  TypedBooking,
 } from './outboxItem'
 import type { OutboxKind } from './outboxSet'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -143,9 +148,13 @@ export interface OutboxBackend {
     localId: string,
     change: ItemChange,
   ) => Promise<StoreResult<OutboxItem | 'deleted'>>
-  /** Every item `change` returns a new one for, in one transaction. */
+  /** Every item `change` returns a new one for, in one transaction.
+   * `all`: every item, as that transaction read them. */
   updateWhere: (
-    change: (item: OutboxItem) => OutboxItem | null,
+    change: (
+      item: OutboxItem,
+      all: ReadonlyArray<OutboxItem>,
+    ) => OutboxItem | null,
   ) => Promise<number | 'error'>
   /** Deletes every item `match` says, in one transaction: how many.
    * `all`: every item, as that transaction read them. */
@@ -504,6 +513,67 @@ export function answeredChange(
     isReadable(item) && item.state === 'sending' ? apply(item) : 'abort'
 }
 
+/**
+ * Holds the lock. The server's automatic rule refused the attempt
+ * `begun` for a client it already has (`MATCHED_CLIENT`, one `auto`
+ * candidate, 2c-J J3): the booking as `next` moves it onto them, back to
+ * waiting under the same request id, nothing counted against it, to go
+ * again at once; its card with it, and the cards of those made on it
+ * (`updateDecision`). Only while it is still that attempt's (sending,
+ * after as many attempts), unchanged since it was marked as going
+ * (`begun`, as that mark wrote it: its `updatedAt`, and the rest, as two
+ * writes can share a millisecond): an Edit, a fix, a session ended or an
+ * Edit's close landing since makes it need a look for the refusal instead,
+ * never a move made on a booking it no longer is.
+ */
+export function rewriteChange(
+  begun: OutboxItem,
+  next: {
+    booking: BookingArgs
+    display: OutboxDisplay
+    applied?: AppliedMatch
+    typed?: TypedBooking
+  },
+  refusal: CheckRefusal,
+  now: number,
+): (item: OutboxItem) => Change {
+  return (item) => {
+    if (
+      !isReadable(item) ||
+      item.state !== 'sending' ||
+      item.attempts !== begun.attempts
+    ) {
+      return 'abort'
+    }
+    if (
+      item.updatedAt !== begun.updatedAt ||
+      JSON.stringify(item) !== JSON.stringify(begun)
+    ) {
+      return {
+        ...item,
+        state: 'needsLook',
+        problem: { code: refusal.code, refusal },
+        holdUntil: null,
+        retryAt: null,
+        updatedAt: now,
+      }
+    }
+    const { applied: _applied, typed: _typed, ...rest } = item
+    return {
+      ...rest,
+      ...(next.applied !== undefined && { applied: next.applied }),
+      ...(next.typed !== undefined && { typed: next.typed }),
+      booking: next.booking,
+      display: next.display,
+      state: 'waiting',
+      problem: null,
+      holdUntil: null,
+      retryAt: null,
+      updatedAt: now,
+    }
+  }
+}
+
 /** Holds the lock. Nothing was made by any attempt: it can go again. */
 export function unlockChange(now: number): (item: OutboxItem) => Change {
   return (item) =>
@@ -593,15 +663,22 @@ export function replaceChange(
     if (!isReadable(item) || !open(item.state) || item.editing?.tab !== tab) {
       return 'abort'
     }
-    const { dependsOn: _was, checks: _checks, ...rest } = item
+    const { dependsOn: _was, checks: _checks, applied, typed, ...rest } = item
     const parent =
       'local' in next.booking.property ? next.booking.property.local : undefined
     const confirms = item.problem?.code === 'STALE' || isStale(item, now)
     const checks = checksAfterEdit(item, next)
+    // Moved onto a client by the server's rule (2c-J J3): still that move
+    // while it goes where the move put it, else the person's own choice now.
+    const moved =
+      applied !== undefined &&
+      sameSite(item.booking.property, next.booking.property)
     return {
       ...rest,
       ...(parent !== undefined && { dependsOn: parent }),
       ...(checks !== undefined && { checks }),
+      ...(moved && { applied }),
+      ...(moved && typed !== undefined && { typed }),
       booking: next.booking,
       kind: next.booking.repeat === null ? 'job' : 'series',
       display: next.display,
@@ -681,13 +758,16 @@ export function resultChange(
 
 /** A booking sent a while ago, whose card has had time to land: it goes
  * from the phone. Only one that was sent, and never while another still
- * unsent needs it (`keptForOthers`), as this transaction reads them: one
- * made on it, kept in another tab after this tab last read the phone, still
- * asks for the site it made by its request id; one made beside it on the
- * same client or site still goes with its job as seen. */
-export function forgetSentChange(): ItemChange {
+ * unsent needs it, or its flag keeps it (`keptForOthers`), as this
+ * transaction reads them: one made on it, kept in another tab after this
+ * tab last read the phone, still asks for the site it made by its request
+ * id; one made beside it on the same client or site still goes with its
+ * job as seen; and a chain any of which is flagged "Booked on {client}"
+ * (2c-J J3) stays for the flag's seven days (`FLAG_KEEP_MS`), or until
+ * Got it. */
+export function forgetSentChange(now: number = Date.now()): ItemChange {
   return (item, all) =>
-    isReadable(item) && item.state === 'sent' && !keptForOthers(item, all)
+    isReadable(item) && item.state === 'sent' && !keptForOthers(item, all, now)
       ? 'delete'
       : 'abort'
 }
@@ -830,17 +910,30 @@ export function sendPastChange(
  */
 export function bookOnChange(
   refused: CheckRefusal,
-  build: (
-    item: OutboxItem,
-  ) => { booking: BookingArgs; display: OutboxDisplay } | null,
+  build: (item: OutboxItem) => {
+    booking: BookingArgs
+    display: OutboxDisplay
+    /** Whom it is booked on: the move stands only on the client it named
+     * (`applied`), so never left out. */
+    clientId: Id<'clients'>
+  } | null,
   now: number,
 ): (item: OutboxItem) => Change {
   return (item) => {
     if (!stillRefused(item, MATCH_CODES, refused)) return 'abort'
     const next = build(item)
     if (next === null) return 'abort'
+    // One the server's rule moved (2c-J J3): booked on that client still,
+    // the move stands, with what was typed; on any other, it is the
+    // person's choice, and the move goes. A caller line the move put in
+    // the notes stays either way, never added twice (`build` adds one only
+    // for a new client typed, which a moved booking no longer is).
+    const { applied, typed, ...rest } = item
+    const keeps = applied !== undefined && next.clientId === applied.clientId
     return {
-      ...goesAgain(item, now),
+      ...goesAgain(rest, now),
+      ...(keeps && { applied }),
+      ...(keeps && typed !== undefined && { typed }),
       booking: next.booking,
       display: next.display,
     }
@@ -859,16 +952,67 @@ export function bookAsNewChange(
   return (item) => {
     if (!stillRefused(item, MATCH_CODES, refused)) return 'abort'
     const checks = item.checks ?? NO_CHECKS
+    const { applied, typed, ...rest } = item
+    const dismissed = [
+      ...new Set([
+        ...checks.dismissed,
+        ...sendsOf(refused).dismissed,
+        // The client the server's rule moved it onto (2c-J J3): booked past
+        // too, or the next send would be moved straight back.
+        ...(applied !== undefined ? [applied.clientId] : []),
+      ]),
+    ]
     return {
-      ...goesAgain(item, now),
-      checks: {
-        ...checks,
-        dismissed: [
-          ...new Set([...checks.dismissed, ...sendsOf(refused).dismissed]),
-        ],
-      },
+      ...goesAgain(rest, now),
+      ...(typed !== undefined && typedBack(item, typed)),
+      checks: { ...checks, dismissed },
     }
   }
+}
+
+/**
+ * A booking the server's rule moved (2c-J J3) as it was typed: its new
+ * client (or site) and its card, and its notes without the caller line the
+ * move put first, only while that is still their first line as it was put
+ * (`withoutCallerLine`'s rule: a line edited since is the person's).
+ */
+function typedBack(
+  item: OutboxItem,
+  typed: TypedBooking,
+): Pick<OutboxItem, 'booking' | 'display'> {
+  const notes = item.booking.notes ?? ''
+  const [first, ...after] = notes.split('\n')
+  const kept =
+    typed.line !== undefined && first.trim() === typed.line
+      ? after.join('\n')
+      : notes
+  const { notes: _notes, ...booking } = item.booking
+  const back: BookingArgs = {
+    ...booking,
+    property: typed.property,
+    ...(kept.trim() !== '' && { notes: kept }),
+  }
+  const drawn = bookingDisplay(back, {
+    sites: [],
+    // A new site for a client chosen: still that client's card.
+    siteClient: {
+      name: item.display.clientName,
+      kind: item.display.clientKind ?? 'person',
+      phone: item.display.clientPhone,
+      email: item.display.clientEmail,
+    },
+    roster: [],
+    businessState: item.display.propertyState,
+  })
+  const display: OutboxDisplay = {
+    ...drawn,
+    assigneeName: item.display.assigneeName,
+    assigneeColour: item.display.assigneeColour,
+    alsoGoing: item.display.alsoGoing,
+  }
+  if (display.clientNumber === undefined) delete display.clientNumber
+  if (display.clientKind === undefined) delete display.clientKind
+  return { booking: back, display }
 }
 
 /**
@@ -1378,7 +1522,7 @@ export const idbOutboxBackend: OutboxBackend = {
       readAll(stores, (_owner, items) => {
         let changed = 0
         for (const item of items) {
-          const next = change(item)
+          const next = change(item, items)
           if (next === null) continue
           stores.items.put({ ...next, localId: item.localId })
           changed++
@@ -1419,7 +1563,10 @@ export const idbOutboxBackend: OutboxBackend = {
 // ── This page load ─────────────────────────────────────────────────────────
 
 /** `work`, or `'error'` once `ms` has passed or it failed. */
-function withinMs<T>(ms: number, work: Promise<T>): Promise<T | 'error'> {
+export function withinMs<T>(
+  ms: number,
+  work: Promise<T>,
+): Promise<T | 'error'> {
   let timer: ReturnType<typeof setTimeout> | undefined
   return Promise.race([
     work.catch(() => 'error' as const),
@@ -1550,26 +1697,33 @@ function makesSite(item: OutboxItem): boolean {
 /**
  * A booking sent before this page load that stays on the phone: one a
  * booking made after it on its client or site still waits on, kept for the
- * sender to ask for the site it made; or one made beside a booking still
- * unsent on the same client or site, which goes with its job as seen
+ * sender to ask for the site it made; one made beside a booking still
+ * unsent on the same client or site, which goes with its job as seen; or
+ * one of a chain any of which is flagged "Booked on {client}" (2c-J J3),
+ * for the flag's seven days (`FLAG_KEEP_MS`) or until Got it
  * (`keptForOthers`). Every other is deleted by the page load's sweep, but
  * one an open New Job in another tab offers (outboxLocks.ts `offerLock`),
- * which that tab's sender forgets once it doesn't. The sender reads it; no
- * screen draws it (`sentBeforeThisLoad`), as its card is the real one by
- * now.
+ * which that tab's sender forgets once it doesn't. The sender reads it;
+ * the screens leave it out (`sentBeforeThisLoad`), as its card is the real
+ * one by now, but for the "Booked on" hooks, which read it for its flag
+ * (useOutbox.ts `useBookedOnCards`, `useBookedOnSheet`: `sentBefore`).
  */
 function sentAndDone(
   item: OutboxItem,
   all: ReadonlyArray<OutboxItem>,
+  now: number = Date.now(),
 ): boolean {
-  return item.state === 'sent' && isReadable(item) && !keptForOthers(item, all)
+  return (
+    item.state === 'sent' && isReadable(item) && !keptForOthers(item, all, now)
+  )
 }
 
 /**
- * Sent before this page load: kept only while a booking made on it waits
- * (`sentAndDone`), for the sender. The screens leave it out
- * (`useOutboxItems`): its card is the real one by now. Told by this page
- * load's first read (`sentAtLoad`), not by the clock, which can be set back.
+ * Sent before this page load: kept only while another on the phone needs
+ * it, or its flag keeps it (`sentAndDone`). The screens leave it out
+ * (`useOutboxItems`): its card is the real one by now; only the "Booked
+ * on" hooks read it, for its flag (`sentBefore`). Told by this page load's
+ * first read (`sentAtLoad`), not by the clock, which can be set back.
  */
 export function sentBeforeThisLoad(item: OutboxItem): boolean {
   return item.state === 'sent' && sentAtLoad?.has(item.localId) === true
@@ -1988,6 +2142,59 @@ export async function markSessionEnded(
     logConnection('outbox-session-ended', { why: 'session-watch', n: marked })
     notifyChanged()
   }
+}
+
+/**
+ * Got it, on a booking's "Booked on {client}" flag (2c-J J3): pressed for
+ * `localId`, it is marked on every booking of its chain (`chainOf`) that is
+ * sent, `userId`'s and this build reads, as one transaction reads them, so
+ * the flag goes from all of them at once. Only those sent: a flag is only
+ * ever a sent one's (`flagOf`), and one made on it and sent later is never
+ * flagged again, as Got it on the booking it was made on answers for it.
+ * One not sent yet is left as it is, `updatedAt` too, so an Edit's
+ * Discard putting it back (`unreplaceChange`) still finds it as it left
+ * it, and an Edit booking it as a new client carries no Got it to a move
+ * of its own. Null for every other.
+ */
+export function gotItDecision(
+  localId: string,
+  userId: string,
+  now: number,
+): (item: OutboxItem, all: ReadonlyArray<OutboxItem>) => OutboxItem | null {
+  return (item, all) => {
+    const pressed = all.find((each) => each.localId === localId)
+    if (
+      pressed === undefined ||
+      item.userId !== userId ||
+      pressed.userId !== userId ||
+      !isReadable(item) ||
+      item.state !== 'sent' ||
+      item.gotIt === true ||
+      !chainOf(pressed, all).some((each) => each.localId === item.localId)
+    ) {
+      return null
+    }
+    return { ...item, gotIt: true, updatedAt: Math.max(item.updatedAt, now) }
+  }
+}
+
+/** Got it, on the flag of `localId` (`gotItDecision`), within STORE_OP_MS:
+ * whether it landed. */
+export async function markGotIt(
+  localId: string,
+  userId: string,
+  now = Date.now(),
+): Promise<boolean> {
+  const marked = await withinMs(
+    STORE_OP_MS,
+    backend.updateWhere(gotItDecision(localId, userId, now)),
+  )
+  if (marked === 'error') {
+    logConnection('outbox-store-failed', { op: 'got-it' })
+    return false
+  }
+  if (marked > 0) notifyChanged()
+  return true
 }
 
 /**

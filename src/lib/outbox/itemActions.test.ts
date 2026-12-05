@@ -916,6 +916,64 @@ describe('a refusal of its checks (2c-J)', () => {
     expect(await bookOnItem(item.localId, refusal, next, a.deps)).toBe('taken')
   })
 
+  test('Book on the client the server’s rule moved it onto (2c-J J3): through the sheet’s own builder, the move stands, with what was typed, and no second caller line', async () => {
+    const at = { ...jane, propertyId: P('p-jane') }
+    const refusal: CheckRefusal = { code: 'MATCHED_CLIENT', candidates: [at] }
+    const line = 'Caller’s number: 0499 888 777'
+    const typed = {
+      property: {
+        newClient: {
+          clientName: 'Jane Nguyen',
+          kind: 'person' as const,
+          addressLine: '12 Wattle St',
+          suburb: 'Wellard',
+          state: 'WA',
+          postcode: '6170',
+          phone: '0499 888 777',
+        },
+      },
+      notes: 'Side gate',
+      line,
+    }
+    const item = itemFor('u1', {
+      state: 'needsLook',
+      problem: { code: 'MATCHED_CLIENT', refusal },
+      checks: KEPT,
+      booking: bookingFor({
+        notes: `${line}\nSide gate`,
+        property: {
+          newProperty: {
+            clientId: C('c-jane'),
+            addressLine: '12 Wattle St',
+            suburb: 'Wellard',
+            state: 'WA',
+            postcode: '6170',
+          },
+        },
+      }),
+      applied: { clientId: C('c-jane'), evidence: ['name'] },
+      typed,
+    })
+    const { a, backend } = await twoTabs([item])
+    const next = (stored: OutboxItem) =>
+      bookOnBooking(stored, at, { directory: null, businessState: 'WA' })
+    expect(await bookOnItem(item.localId, refusal, next, a.deps)).toBe('going')
+    const now = backend.items.get(item.localId)!
+    expect(now.booking.property).toEqual({ propertyId: P('p-jane') })
+    expect(now.booking.notes).toBe(`${line}\nSide gate`)
+    expect(now.applied).toEqual(item.applied)
+    expect(now.typed).toEqual(typed)
+    // A builder that leaves out whom it books on doesn't type-check: it
+    // would drop the move unseen.
+    const dropped = (stored: OutboxItem) => {
+      const made = next(stored)
+      return { booking: made.booking, display: made.display }
+    }
+    // @ts-expect-error: `clientId`, whom it is booked on, is required.
+    const unchecked = () => bookOnItem(item.localId, refusal, dropped, a.deps)
+    expect(unchecked).toBeTypeOf('function')
+  })
+
   test('Book on, where nothing of theirs is at the address: a new site of theirs there', async () => {
     const { refusal, item } = matched([jane])
     const { a, backend } = await twoTabs([item])

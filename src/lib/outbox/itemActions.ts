@@ -29,6 +29,7 @@ import type {
 } from './outboxItem'
 import type { Change, StoreResult } from './outboxStore'
 import type { Sender } from './sender'
+import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
  * What a booking's sheet does to the booking (plan part 2c §9.5, §9.7,
@@ -475,13 +476,17 @@ export function sendPastItem(
 
 /** Book on a client the server found (`MATCHED_CLIENT`): the booking as
  * `build` makes it (bookOn.ts `bookOnBooking`) of the booking as the
- * phone's storage holds it at the change, its card with it. */
+ * phone's storage holds it at the change, its card with it, and whom it is
+ * booked on (`clientId`): on the client the server's rule moved it onto,
+ * that move stands (2c-J J3, `bookOnChange`). */
 export function bookOnItem(
   localId: string,
   shown: CheckRefusal,
-  build: (
-    item: OutboxItem,
-  ) => { booking: BookingArgs; display: OutboxDisplay } | null,
+  build: (item: OutboxItem) => {
+    booking: BookingArgs
+    display: OutboxDisplay
+    clientId: Id<'clients'>
+  } | null,
   deps: ItemDeps,
 ): Promise<'going' | 'taken' | 'error'> {
   return fixItem(

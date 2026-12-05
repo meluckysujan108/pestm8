@@ -1,5 +1,6 @@
 import { dayKeyOf } from '../../../convex/lib/dates'
-import { OUTBOX_V } from './outboxSet'
+import { withCallerLine } from '#/lib/callerLine'
+import { FLAG_KEEP_MS, OUTBOX_V, isReadable } from './outboxSet'
 import type { FunctionArgs } from 'convex/server'
 import type { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -19,9 +20,11 @@ import type { OutboxKind } from './outboxSet'
  * A booking kept on the phone (the outbox), and the one mapping from what
  * New Job holds to the mutation that books it.
  *
- * No screens: type imports, plus outboxSet.ts and small pure helpers with
- * no imports of their own (convex/lib/dates' `dayKeyOf`, for
- * `checksAfterEdit`), so outboxStore.ts and the root route can name an
+ * No screens: type imports, plus outboxSet.ts and small pure helpers
+ * (convex/lib/dates' `dayKeyOf`, for `checksAfterEdit`; lib/callerLine.ts's
+ * `withCallerLine`, for `notesToSend`, which brings convex/lib/jobNotes'
+ * `MAX_JOB_NOTES_LENGTH` and, through it, `convex/values`, which the
+ * client has already), so outboxStore.ts and the root route can name an
  * item without bringing a screen, or anything heavy, in with it. Anything
  * more goes in the module that needs it, never here.
  */
@@ -127,6 +130,63 @@ export type ItemChecks = {
 export type CheckRefusal = MatchedClient | SiteBooked | SiteRepeats
 
 /**
+ * The client the server's automatic rule moved a booking onto, and why (the
+ * candidate's evidence), as `matchCheck.applied` sends it back (2c-J J3):
+ * never refused again for that client, and on the booking's audit row as
+ * the move (convex/lib/findSame.ts `matchedOn`).
+ */
+export type AppliedMatch = NonNullable<MatchCheck['applied']>
+
+/** Every word `matchCheck.applied.evidence` takes (convex/schema.ts
+ * `matchEvidence`): a refusal is read unchecked (lib/checkRefusals.ts), so
+ * a move is sent back with these alone, never a word the validator would
+ * refuse. */
+export const APPLIED_EVIDENCE = [
+  'name',
+  'nameNear',
+  'site',
+  'mobile',
+  'email',
+  'landline',
+] as const satisfies ReadonlyArray<AppliedMatch['evidence'][number]>
+
+/** The move onto `candidate`, as `matchCheck.applied` sends it. */
+export function appliedOf(candidate: {
+  clientId: AppliedMatch['clientId']
+  evidence: ReadonlyArray<string>
+}): AppliedMatch {
+  const words: ReadonlyArray<string> = APPLIED_EVIDENCE
+  return {
+    clientId: candidate.clientId,
+    evidence: [
+      ...new Set(
+        candidate.evidence.filter(
+          (word): word is AppliedMatch['evidence'][number] =>
+            words.includes(word),
+        ),
+      ),
+    ],
+  }
+}
+
+/** Where a booking was typed to go when it makes a client or a site. */
+export type TypedSite =
+  { newClient: NewClientArgs } | { newProperty: NewSiteArgs }
+
+/**
+ * What was typed, kept when the automatic rule moved the booking (2c-J
+ * J3): the new client (or site) as typed, the notes as typed before any
+ * caller line, and the caller line the move put first in them, only when
+ * it fitted (`withCallerLine`). For the flag's words, and for Book as a new
+ * client, which puts it back.
+ */
+export type TypedBooking = {
+  property: TypedSite
+  notes: string
+  line?: string
+}
+
+/**
  * Where an item is. `sending`: an attempt went and nothing has been heard
  * back, so it may already be booked, and it is locked until that is known.
  */
@@ -186,6 +246,15 @@ export type OutboxItem = {
   } | null
   updatedAt: number
   sentAt: number | null
+  /** The client the server's automatic rule moved it onto (2c-J J3),
+   * sent back with every attempt after (`checksToSend`): absent on one
+   * never moved, and on one a tap has since put elsewhere. */
+  applied?: AppliedMatch
+  /** What was typed before that move (2c-J J3): with `applied`. */
+  typed?: TypedBooking
+  /** Got it was pressed on its "Booked on {client}" flag, here or on one of
+   * its chain (`flagOf`). */
+  gotIt?: true
 }
 
 /**
@@ -248,14 +317,17 @@ export function waitedOn(
  * 2c-J's D7): one a booking not sent yet waits on (`waitedOn`); or one made
  * on another's client or site while another made there too isn't sent yet,
  * whose job, and what it was booked past, that one goes with as seen
- * (`Sender.seenBeside`), however long after, and after a reload. Where a
- * sent one would otherwise go (the page load's sweep, ten minutes after it
- * was sent); not for a refusal's booking the sheet takes off the phone,
- * which only `waitedOn` keeps (book.ts `leftDropChange`).
+ * (`Sender.seenBeside`), however long after, and after a reload; or one of
+ * a chain (`chainOf`) any of which is flagged "Booked on {client}" (2c-J
+ * J3, `flagOf`), for as long as it is. Where a sent one would otherwise go
+ * (the page load's sweep, ten minutes after it was sent); not for a
+ * refusal's booking the sheet takes off the phone, which only `waitedOn`
+ * keeps (book.ts `leftDropChange`).
  */
 export function keptForOthers(
   item: Pick<OutboxItem, 'localId' | 'dependsOn'>,
   all: ReadonlyArray<OutboxItem>,
+  now: number = Date.now(),
 ): boolean {
   const parent = item.dependsOn
   return (
@@ -266,8 +338,126 @@ export function keptForOthers(
           other.localId !== item.localId &&
           other.dependsOn === parent &&
           other.state !== 'sent',
-      ))
+      )) ||
+    // Flagged "Booked on {client}" (2c-J J3), it or one of its chain: the
+    // whole chain stays for its seven days, or until Got it, as the flag
+    // of one made on it is read from the booking it was made on.
+    chainOf(item, all).some((each) => flagOf(each, all, now) !== null)
   )
+}
+
+/**
+ * A booking and those made on it (2c-I), as `all` holds them: for one made
+ * on another, that one and every one made on it, itself included. What a
+ * move's flag covers (2c-J J3): one Got it clears it from all of them.
+ */
+export function chainOf(
+  item: Pick<OutboxItem, 'localId' | 'dependsOn'>,
+  all: ReadonlyArray<OutboxItem>,
+): Array<OutboxItem> {
+  const root = item.dependsOn ?? item.localId
+  return all.filter(
+    (other) => other.localId === root || other.dependsOn === root,
+  )
+}
+
+/**
+ * The client a booking made on another (2c-I) goes as moved onto, worked
+ * out as it goes and never kept on it (2c-J J3, §5.2): the one that booking
+ * holds (`applied`), while it holds one. Undefined for any other.
+ */
+export function inheritedApplied(
+  item: Pick<OutboxItem, 'dependsOn'>,
+  all: ReadonlyArray<OutboxItem>,
+): AppliedMatch | undefined {
+  if (item.dependsOn === undefined) return undefined
+  return all.find((other) => other.localId === item.dependsOn)?.applied
+}
+
+/**
+ * The caller line the server's rule put first in a moved booking's notes
+ * (`typed.line`, 2c-J J3), while it is still their first line as it was
+ * put: one edited or taken out since (an Edit keeping where it goes) is the
+ * person's, and nothing says it is there.
+ */
+export function callerLineOf(
+  item: Pick<OutboxItem, 'typed' | 'booking'>,
+): string | undefined {
+  const line = item.typed?.line
+  if (line === undefined) return undefined
+  const first = (item.booking.notes ?? '').split('\n')[0].trim()
+  return first === line ? line : undefined
+}
+
+/**
+ * The notes a booking goes with: its own; and for one made on a booking the
+ * server's rule moved (2c-I; 2c-J J3, §5.5), that one's caller line first
+ * too, where it fits (`withCallerLine`), while that one holds the move and
+ * the line is still first in its notes (`callerLineOf`). Worked out as it
+ * goes, as its move is (`inheritedApplied`), never kept on it.
+ */
+export function notesToSend(
+  item: Pick<OutboxItem, 'applied' | 'dependsOn' | 'booking'>,
+  all: ReadonlyArray<OutboxItem>,
+): string | undefined {
+  const notes = item.booking.notes
+  if (item.applied !== undefined || item.dependsOn === undefined) return notes
+  const parent = all.find((other) => other.localId === item.dependsOn)
+  const line = parent?.applied === undefined ? undefined : callerLineOf(parent)
+  if (line === undefined) return notes
+  const next = withCallerLine(notes ?? '', line)
+  return next.trim() === '' ? notes : next
+}
+
+/** A booking flagged "Booked on {client}" (2c-J J3), for its card and its
+ * job's sheet. */
+export type BookedOnFlag = {
+  /** The booking flagged. */
+  localId: string
+  /** The client it was moved onto, and why. */
+  applied: AppliedMatch
+  /** One made on another (2c-I), flagged for that one's move. */
+  inherited: boolean
+}
+
+/**
+ * Whether `item` is flagged "Booked on {client}" now (2c-J J3): sent,
+ * moved onto a client by the server's automatic rule (`applied`, its own,
+ * or, for one made on another, that one's: `inheritedApplied`), within
+ * FLAG_KEEP_MS of being sent, and Got it not pressed (on it, or for one
+ * made on another, on that one). A New site for
+ * {client} sent on at that client's own site holds no `applied`, so is
+ * never flagged.
+ */
+export function flagOf(
+  item: OutboxItem,
+  all: ReadonlyArray<OutboxItem>,
+  now: number,
+): BookedOnFlag | null {
+  if (
+    !isReadable(item) ||
+    item.state !== 'sent' ||
+    item.result === null ||
+    item.sentAt === null ||
+    item.gotIt === true ||
+    now >= item.sentAt + FLAG_KEEP_MS
+  ) {
+    return null
+  }
+  const inherited = item.applied === undefined
+  // Got it on the booking it was made on answers for it too: Got it marks
+  // the whole chain, so only one made on it after (chosen in New Job) could
+  // be without it, and that one was booked there knowingly.
+  if (
+    inherited &&
+    all.some((other) => other.localId === item.dependsOn && other.gotIt)
+  ) {
+    return null
+  }
+  const applied = item.applied ?? inheritedApplied(item, all)
+  return applied === undefined
+    ? null
+    : { localId: item.localId, applied, inherited }
 }
 
 /**
@@ -472,6 +662,14 @@ export type CheckedBy = 'sheet' | 'outbox'
  * made on another's client or site, that one's and its siblings', D7), and
  * `matchCheck` only with a client or site it makes. Nothing in `local` (the
  * phone's own keys) ever goes.
+ *
+ * One moved onto a client by the server's automatic rule (`moved`, 2c-J
+ * J3) sends `matchCheck` with that move (`applied`) whatever it goes to,
+ * stored checks or none, and always as the outbox's (`by: 'outbox'`): a
+ * sheet's `applied` is ignored, and the move would go unrecorded. One made
+ * on such a booking (2c-I) sends it too, as inherited (`inherited`), with
+ * nothing dismissed: it goes to that booking's site, where nobody is
+ * matched.
  */
 export function checksToSend(
   checks: ItemChecks | undefined,
@@ -482,17 +680,24 @@ export function checksToSend(
     seenSeries: ReadonlyArray<Id<'recurrences'>>
   } = { seen: [], seenSeries: [] },
   local: ReadonlySet<string> = new Set(),
+  moved?: { applied: AppliedMatch; inherited: boolean },
 ): Pick<BookingCallExtra, 'matchCheck' | 'siteCheck'> {
-  if (checks === undefined) return {}
   const real = (id: string) => !local.has(id)
+  const dismissed = [...new Set(checks?.dismissed ?? [])].filter(real)
+  const matchCheck: BookingCallExtra['matchCheck'] =
+    moved !== undefined
+      ? {
+          by: 'outbox',
+          dismissed: moved.inherited ? [] : dismissed,
+          applied: moved.applied,
+        }
+      : undefined
+  if (checks === undefined) return matchCheck ? { matchCheck } : {}
   const makes = 'newClient' in property || 'newProperty' in property
   return {
-    ...(makes && {
-      matchCheck: {
-        by,
-        dismissed: [...new Set(checks.dismissed)].filter(real),
-      },
-    }),
+    ...(matchCheck
+      ? { matchCheck }
+      : makes && { matchCheck: { by, dismissed } }),
     siteCheck: {
       seen: joinPairs(checks.seen, also.seen).filter(
         (pair) =>

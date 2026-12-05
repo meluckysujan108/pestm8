@@ -33,8 +33,10 @@ import type {
  * phone outside a test holds an item), a change of shape updates these
  * lists and leaves OUTBOX_V at 1, as 2c-J's checks did (`checks`,
  * `problem.refusal`: both optional, a field absent rather than undefined, so
- * a build from before reads an item as it always did). Bumps resume with
- * 2c-G, which turns it on.
+ * a build from before reads an item as it always did), and 2c-J J3's move
+ * did after them (`applied`, `typed`, `gotIt`: optional and absent the same
+ * way, set only by the sender's automatic move and Got it). Bumps resume
+ * with 2c-G, which turns it on.
  */
 
 const CHANGED =
@@ -81,6 +83,17 @@ const ITEM_KEYS: Same<
   | 'updatedAt'
   | 'sentAt'
   | 'checks'
+  | 'applied'
+  | 'typed'
+  | 'gotIt'
+> = true
+const TYPED_KEYS: Same<
+  keyof NonNullable<OutboxItem['typed']>,
+  'property' | 'notes' | 'line'
+> = true
+const APPLIED_KEYS: Same<
+  keyof NonNullable<OutboxItem['applied']>,
+  'clientId' | 'evidence'
 > = true
 const CHECKS_KEYS: Same<
   keyof ItemChecks,
@@ -283,9 +296,22 @@ const FULL_ITEM = {
     seenSeries: ['r2' as Id<'recurrences'>],
     sentPast: true,
   },
+  applied: {
+    clientId: 'c2' as Id<'clients'>,
+    evidence: ['name', 'mobile', 'site'],
+  },
+  typed: {
+    property: NEW_CLIENT,
+    notes: 'Side gate code 4411',
+    line: 'Caller’s number: 0400 111 222',
+  },
+  gotIt: true,
 } satisfies Required<OutboxItem>
 
 const ITEM_PATHS = [
+  'applied',
+  'applied.clientId',
+  'applied.evidence',
   'attempts',
   'booking',
   'booking.alsoGoing',
@@ -351,6 +377,7 @@ const ITEM_PATHS = [
   'editing',
   'editing.tab',
   'editing.until',
+  'gotIt',
   'holdUntil',
   'kind',
   'lastAttemptAt',
@@ -384,6 +411,24 @@ const ITEM_PATHS = [
   'sessionEndedAt',
   'slug',
   'state',
+  'typed',
+  'typed.line',
+  'typed.notes',
+  'typed.property',
+  'typed.property.newClient',
+  'typed.property.newClient.abn',
+  'typed.property.newClient.addressCheck',
+  'typed.property.newClient.addressLine',
+  'typed.property.newClient.clientName',
+  'typed.property.newClient.contactPerson',
+  'typed.property.newClient.email',
+  'typed.property.newClient.kind',
+  'typed.property.newClient.phone',
+  'typed.property.newClient.postcode',
+  'typed.property.newClient.siteContactName',
+  'typed.property.newClient.siteContactPhone',
+  'typed.property.newClient.state',
+  'typed.property.newClient.suburb',
   'updatedAt',
   'userId',
   'v',
@@ -488,7 +533,9 @@ describe('the shape of a kept booking', () => {
       DISPLAY_KEYS,
       CHECKS_KEYS,
       PROBLEM_KEYS,
-    ]).toEqual([true, true, true, true, true])
+      TYPED_KEYS,
+      APPLIED_KEYS,
+    ]).toEqual([true, true, true, true, true, true, true])
   })
 
   test('a fully filled item has exactly the key paths written at SHAPE_AT', () => {

@@ -15,8 +15,8 @@ import {
   matchNewClient,
   matchNewSite,
 } from '../../convex/lib/clientMatch'
-import { MAX_JOB_NOTES_LENGTH } from '../../convex/lib/jobNotes'
 import { abnDigits } from '../../convex/lib/abn'
+import { withCallerLine, withoutCallerLine } from './callerLine'
 import { formatUpdated } from './format'
 import { pickerName } from './propertyOptions'
 import type {
@@ -1698,29 +1698,9 @@ export function callerLine(
   return null
 }
 
-/**
- * Notes with the caller's line first, where it fits: never past the notes'
- * limit (`MAX_JOB_NOTES_LENGTH`), so nothing claims a line was added that
- * wasn't, and never twice.
- */
-export function withCallerLine(notes: string, line: string | null): string {
-  if (!line) return notes
-  if (notes.split('\n')[0].trim() === line) return notes
-  const next = notes.trim() === '' ? line : `${line}\n${notes}`
-  return next.length <= MAX_JOB_NOTES_LENGTH ? next : notes
-}
-
-/**
- * Notes with the caller's line a fix put first (`line`) taken off again,
- * while it is still there as it was put: another fix says who rang afresh,
- * and a booking taken back to the New client tab is the caller's own. A line
- * the person has since edited is theirs, and stays.
- */
-export function withoutCallerLine(notes: string, line: string | null): string {
-  if (!line) return notes
-  const [first, ...rest] = notes.split('\n')
-  return first.trim() === line ? rest.join('\n') : notes
-}
+// Where a fix puts the caller's line in the notes, and takes it off again:
+// in their own module, which the outbox's sender shares (2c-J J3).
+export { withCallerLine, withoutCallerLine }
 
 /**
  * A new site for a business client: the typed person as its site contact,

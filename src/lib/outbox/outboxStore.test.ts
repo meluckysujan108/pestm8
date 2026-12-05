@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { logConnection } from '#/lib/connectionLog'
 import { FakeIndexedDb } from './fakeIndexedDb.fixtures'
 import { FakeLockManager } from './fakeLocks.fixtures'
-import { OUTBOX_V } from './outboxItem'
+import { OUTBOX_V, flagOf } from './outboxItem'
 import { offerLock, takeLock } from './outboxLocks'
 import {
   EDIT_LEASE_MS,
+  FLAG_KEEP_MS,
   PEEK_RETRY_MS,
   PEEK_TIMEOUT_MS,
   STALE_AFTER_MS,
@@ -28,6 +29,7 @@ import {
   idbOutboxBackend,
   keepOutboxItem,
   localNotesWork,
+  markGotIt,
   markSessionEnded,
   newRequestIdChange,
   onOutboxChanged,
@@ -45,6 +47,7 @@ import {
   bookOnChange,
   sendPastChange,
   retryOutbox,
+  rewriteChange,
   sentBeforeThisLoad,
   setOutboxBackendForTests,
   stillKept,
@@ -1674,6 +1677,7 @@ describe('a change to an item', () => {
       const next = {
         booking: bookingFor({ property: { propertyId: P('p9') } }),
         display: { ...DISPLAY, clientName: 'Jane Nguyen' },
+        clientId: C('c5'),
       }
       expect(
         await phone.change(bookOnChange(MATCHED, () => next, NOW)),
@@ -1708,6 +1712,7 @@ describe('a change to an item', () => {
         return {
           booking: { ...stored.booking, property: { propertyId: P('p9') } },
           display: { ...stored.display, clientName: 'Jane Nguyen' },
+          clientId: C('c5'),
         }
       }
       expect(
@@ -1748,6 +1753,7 @@ describe('a change to an item', () => {
           () => ({
             booking: bookingFor({ property: { propertyId: P('p9') } }),
             display,
+            clientId: C('c5'),
           }),
           NOW,
         ),
@@ -1756,6 +1762,413 @@ describe('a change to an item', () => {
         clientName: 'Jane Nguyen',
         addressLine: '9 Elm St',
       })
+    })
+  })
+})
+
+describe('a booking the server moved (2c-J J3)', () => {
+  const C = (id: string) => id as Id<'clients'>
+  const P = (id: string) => id as Id<'properties'>
+  const JANE_TYPED = {
+    newClient: {
+      clientName: 'Jane Nguyen',
+      kind: 'person' as const,
+      addressLine: '12 Wattle St',
+      suburb: 'Bayswater',
+      state: 'WA',
+      postcode: '6053',
+      phone: '0499 888 777',
+    },
+  }
+  const LINE = 'Caller’s number: 0499 888 777'
+  const APPLIED = {
+    clientId: C('c-jane'),
+    evidence: ['name' as const, 'email' as const],
+  }
+  const TYPED = { property: JANE_TYPED, notes: 'Side gate', line: LINE }
+  /** Moved onto a new site of Jane's, the caller line first in its notes,
+   * then refused for her once more (another phone made her site there). */
+  const AGAIN: CheckRefusal = {
+    code: 'MATCHED_CLIENT',
+    candidates: [
+      {
+        clientId: C('c-jane'),
+        name: 'Jane Nguyen',
+        propertyId: P('p-jane'),
+        evidence: ['site'],
+        auto: true,
+      },
+    ],
+    more: [C('c-more')],
+  }
+  function moved(extra: Partial<OutboxItem> = {}): OutboxItem {
+    return itemFor('u1', {
+      booking: bookingFor({
+        property: {
+          newProperty: {
+            clientId: C('c-jane'),
+            addressLine: '12 Wattle St',
+            suburb: 'Bayswater',
+            state: 'WA',
+            postcode: '6053',
+          },
+        },
+        notes: `${LINE}\nSide gate`,
+      }),
+      display: { ...DISPLAY, clientName: 'Jane Nguyen', clientPhone: '' },
+      applied: APPLIED,
+      typed: TYPED,
+      state: 'needsLook',
+      problem: { code: 'MATCHED_CLIENT', refusal: AGAIN },
+      checks: { dismissed: [C('c-ray')], seen: [], seenSeries: [] },
+      ...extra,
+    })
+  }
+  async function phoneWith(...items: Array<OutboxItem>) {
+    const backend = await outboxOf('u1', items)
+    const epoch = backend.owner?.epoch ?? ''
+    return {
+      backend,
+      change: (fn: Parameters<typeof backend.update>[2], localId: string) =>
+        backend.update(epoch, localId, fn),
+    }
+  }
+
+  describe('the move as it lands (`rewriteChange`)', () => {
+    const REFUSAL: CheckRefusal = { ...AGAIN, more: undefined }
+    delete (REFUSAL as { more?: unknown }).more
+    const sending = () =>
+      itemFor('u1', {
+        booking: bookingFor({ property: JANE_TYPED }),
+        state: 'sending',
+        attempts: 1,
+        updatedAt: NOW,
+      })
+    const next = {
+      booking: bookingFor({ property: { propertyId: P('p-jane') } }),
+      display: { ...DISPLAY, clientName: 'Jane Nguyen' },
+      applied: APPLIED,
+      typed: { property: JANE_TYPED, notes: '' },
+    }
+
+    test('unchanged since it was marked: moved, back to waiting, nothing counted', async () => {
+      const begun = sending()
+      const phone = await phoneWith(begun)
+      expect(
+        await phone.change(
+          rewriteChange(begun, next, REFUSAL, NOW + 5),
+          begun.localId,
+        ),
+      ).toStrictEqual({
+        ...begun,
+        booking: next.booking,
+        display: next.display,
+        applied: APPLIED,
+        typed: next.typed,
+        state: 'waiting',
+        problem: null,
+        holdUntil: null,
+        retryAt: null,
+        updatedAt: NOW + 5,
+      })
+    })
+
+    test('changed since, even in the same millisecond: a look for the refusal instead', async () => {
+      const begun = sending()
+      const changed = { ...begun, sessionEndedAt: NOW }
+      const phone = await phoneWith(changed)
+      expect(
+        await phone.change(
+          rewriteChange(begun, next, REFUSAL, NOW + 5),
+          begun.localId,
+        ),
+      ).toMatchObject({
+        state: 'needsLook',
+        booking: begun.booking,
+        problem: { code: 'MATCHED_CLIENT', refusal: REFUSAL },
+        updatedAt: NOW + 5,
+      })
+    })
+
+    test('no longer this attempt’s: nothing changes', async () => {
+      const begun = sending()
+      for (const now of [
+        { ...begun, state: 'waiting' as const },
+        { ...begun, attempts: 2 },
+      ]) {
+        const phone = await phoneWith(now)
+        expect(
+          await phone.change(
+            rewriteChange(begun, next, REFUSAL, NOW + 5),
+            begun.localId,
+          ),
+        ).toBe('refused')
+      }
+    })
+
+    test('the cards of those made on it follow, in the same transaction', async () => {
+      const begun = sending()
+      const child = itemFor('u1', {
+        dependsOn: begun.localId,
+        booking: bookingFor({ property: { local: begun.localId } }),
+      })
+      const phone = await phoneWith(begun, child)
+      await phone.change(
+        rewriteChange(begun, next, REFUSAL, NOW + 5),
+        begun.localId,
+      )
+      expect(phone.backend.items.get(child.localId)?.display).toMatchObject({
+        clientName: 'Jane Nguyen',
+      })
+    })
+  })
+
+  test('Book on the client it was moved onto: the move and what was typed stand, and no second caller line', async () => {
+    const item = moved()
+    const phone = await phoneWith(item)
+    const next = {
+      booking: {
+        ...item.booking,
+        property: { propertyId: P('p-jane') },
+      },
+      display: item.display,
+      clientId: C('c-jane'),
+    }
+    expect(
+      await phone.change(
+        bookOnChange(AGAIN, () => next, NOW),
+        item.localId,
+      ),
+    ).toMatchObject({
+      state: 'waiting',
+      applied: APPLIED,
+      typed: TYPED,
+      booking: { notes: `${LINE}\nSide gate` },
+    })
+  })
+
+  test('Book on any other client: the move and what was typed go, the caller line stays', async () => {
+    const item = moved()
+    const phone = await phoneWith(item)
+    const next = {
+      booking: { ...item.booking, property: { propertyId: P('p-ann') } },
+      display: { ...item.display, clientName: 'Ann Bell' },
+      clientId: C('c-ann'),
+    }
+    const after = await phone.change(
+      bookOnChange(AGAIN, () => next, NOW),
+      item.localId,
+    )
+    expect(after).toMatchObject({
+      state: 'waiting',
+      booking: { notes: `${LINE}\nSide gate` },
+    })
+    expect(after).not.toHaveProperty('applied')
+    expect(after).not.toHaveProperty('typed')
+  })
+
+  test('Book as a new client: back as typed, its card and notes too, past every client named, the rest and the one it was moved onto', async () => {
+    const item = moved()
+    const phone = await phoneWith(item)
+    const after = await phone.change(bookAsNewChange(AGAIN, NOW), item.localId)
+    expect(after).toMatchObject({
+      state: 'waiting',
+      problem: null,
+      booking: { property: JANE_TYPED, notes: 'Side gate' },
+      display: {
+        clientName: 'Jane Nguyen',
+        clientPhone: '0499 888 777',
+        addressLine: '12 Wattle St',
+        suburb: 'Bayswater',
+        assigneeName: DISPLAY.assigneeName,
+      },
+      checks: { dismissed: [C('c-ray'), C('c-jane'), C('c-more')] },
+    })
+    expect(after).not.toHaveProperty('applied')
+    expect(after).not.toHaveProperty('typed')
+  })
+
+  test('Book as a new client leaves a caller line the person has changed since, and notes that were only the line go', async () => {
+    const edited = moved({
+      booking: { ...moved().booking, notes: `${LINE} (her husband)\nGate` },
+    })
+    const phone = await phoneWith(edited)
+    expect(
+      await phone.change(bookAsNewChange(AGAIN, NOW), edited.localId),
+    ).toMatchObject({ booking: { notes: `${LINE} (her husband)\nGate` } })
+    const only = moved({ booking: { ...moved().booking, notes: LINE } })
+    const other = await phoneWith(only)
+    const after = await other.change(bookAsNewChange(AGAIN, NOW), only.localId)
+    expect(typeof after === 'object' && after.booking).not.toHaveProperty(
+      'notes',
+    )
+  })
+
+  test('Send past a double booking keeps the move', async () => {
+    const BOOKED: CheckRefusal = {
+      code: 'SITE_BOOKED',
+      rows: [{ propertyId: P('p-jane'), at: NOW, scheduledAt: NOW }],
+    }
+    const item = moved({ problem: { code: 'SITE_BOOKED', refusal: BOOKED } })
+    const phone = await phoneWith(item)
+    expect(
+      await phone.change(sendPastChange(BOOKED, NOW), item.localId),
+    ).toMatchObject({ state: 'waiting', applied: APPLIED, typed: TYPED })
+  })
+
+  test('an Edit keeping where it goes keeps the move; one putting it elsewhere drops it, and every client booked past stays booked past', async () => {
+    const item = moved({ editing: { tab: 'tab-a', until: NOW + 60_000 } })
+    const same = await phoneWith(item)
+    expect(
+      await same.change(
+        replaceChange(
+          'tab-a',
+          {
+            booking: { ...item.booking, notes: 'Side gate, dog' },
+            display: item.display,
+            checks: { dismissed: [], seen: [], seenSeries: [] },
+          },
+          NOW,
+        ),
+        item.localId,
+      ),
+    ).toMatchObject({ applied: APPLIED, typed: TYPED })
+    const elsewhere = await phoneWith(item)
+    const after = await elsewhere.change(
+      replaceChange(
+        'tab-a',
+        {
+          booking: bookingFor({ property: { propertyId: P('p1') } }),
+          display: DISPLAY,
+          checks: { dismissed: [], seen: [], seenSeries: [] },
+        },
+        NOW,
+      ),
+      item.localId,
+    )
+    expect(after).toMatchObject({ checks: { dismissed: [C('c-ray')] } })
+    expect(after).not.toHaveProperty('applied')
+    expect(after).not.toHaveProperty('typed')
+  })
+
+  describe('its flag', () => {
+    // One time for every booking of a test, so a chain's flags end together.
+    let at = 0
+    beforeEach(() => {
+      at = Date.now() - 60_000
+    })
+    const sentAt = () => at
+    const sentMoved = () =>
+      itemFor('u1', {
+        state: 'sent',
+        sentAt: sentAt(),
+        result: { id: 'job-jane' },
+        booking: bookingFor({ property: { propertyId: P('p-jane') } }),
+        applied: APPLIED,
+        typed: TYPED,
+      })
+
+    test('Got it marks every booking of its chain, and nobody else’s', async () => {
+      const parent = sentMoved()
+      const child = itemFor('u1', {
+        dependsOn: parent.localId,
+        state: 'sent',
+        sentAt: sentAt(),
+        result: { id: 'job-child' },
+      })
+      const waitingChild = itemFor('u1', { dependsOn: parent.localId })
+      const other = sentMoved()
+      const backend = await outboxOf('u1', [parent, child, waitingChild, other])
+      await pageFor(backend, 'u1')
+      const changed = vi.fn()
+      const stop = onOutboxChanged(changed)
+      expect(await markGotIt(child.localId, 'u1')).toBe(true)
+      stop()
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)?.gotIt).toBe(true)
+      }
+      // One not sent yet is left as it was, `updatedAt` too: an Edit's
+      // Discard still puts it back, and it carries no Got it to a move of
+      // its own. Sent later, it is no more flagged for its parent's move.
+      expect(backend.items.get(waitingChild.localId)).toEqual(waitingChild)
+      const later = {
+        ...waitingChild,
+        state: 'sent' as const,
+        sentAt: sentAt(),
+        result: { id: 'job-later' },
+      }
+      const all = [...backend.items.values()].map((each) =>
+        each.localId === later.localId ? later : each,
+      )
+      expect(flagOf(later, all, Date.now())).toBeNull()
+      expect(backend.items.get(other.localId)).not.toHaveProperty('gotIt')
+      expect(changed).toHaveBeenCalled()
+      // Someone else's chain: nothing.
+      expect(await markGotIt(other.localId, 'u2')).toBe(true)
+      expect(backend.items.get(other.localId)).not.toHaveProperty('gotIt')
+    })
+
+    test('keeps its chain through the ten minutes’ forget, until Got it, or seven days', async () => {
+      const parent = sentMoved()
+      const child = itemFor('u1', {
+        dependsOn: parent.localId,
+        state: 'sent',
+        sentAt: sentAt(),
+        result: { id: 'job-child' },
+      })
+      const phone = await phoneWith(parent, child)
+      const now = Date.now()
+      for (const each of [parent, child]) {
+        expect(await phone.change(forgetSentChange(now), each.localId)).toBe(
+          'refused',
+        )
+      }
+      expect(
+        await phone.change(
+          forgetSentChange(parent.sentAt! + FLAG_KEEP_MS),
+          child.localId,
+        ),
+      ).toBe('deleted')
+      // Got it marks the chain; one made on it after is never flagged for it.
+      const gotIt = await phoneWith({ ...parent, gotIt: true }, child)
+      for (const each of [parent, child]) {
+        expect(await gotIt.change(forgetSentChange(now), each.localId)).toBe(
+          'deleted',
+        )
+      }
+    })
+
+    test('kept by the page load’s sweep with its chain, as sent before this load', async () => {
+      const parent = sentMoved()
+      const child = itemFor('u1', {
+        dependsOn: parent.localId,
+        state: 'sent',
+        sentAt: sentAt(),
+        result: { id: 'job-child' },
+      })
+      const old = { ...sentMoved(), sentAt: Date.now() - FLAG_KEEP_MS - 1 }
+      const done = { ...sentMoved(), gotIt: true as const }
+      const backend = await outboxOf('u1', [parent, child, old, done])
+      await pageFor(backend, 'u1')
+      expect([...backend.items.keys()].sort()).toEqual(
+        [parent.localId, child.localId].sort(),
+      )
+      const read = await peekOutbox()
+      expect(
+        read !== 'error' && read.items.map((i) => i.localId).sort(),
+      ).toEqual([parent.localId, child.localId].sort())
+      expect(sentBeforeThisLoad(parent)).toBe(true)
+    })
+
+    test('a sign-out, someone else signing in, or a business left still takes it', async () => {
+      const item = sentMoved()
+      const backend = await outboxOf('u1', [item])
+      await pageFor(backend, 'u1')
+      await wipeOutboxForBusiness({ businessId: B1 }, 'u1', 'no-access')
+      expect(backend.items.size).toBe(0)
+      const again = await outboxOf('u1', [sentMoved()])
+      await pageFor(again, 'u2')
+      expect(again.items.size).toBe(0)
     })
   })
 })

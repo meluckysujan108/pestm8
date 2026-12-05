@@ -149,9 +149,12 @@ export function classify(error: unknown, ctx: AnswerContext): Classified {
   if (ASSIGNEE_CODES.has(code)) return answer('ASSIGNEE', 'needsLook')
   if (SITE_GONE_CODES.has(code)) return answer('SITE_GONE', 'needsLook')
   // The server's backstop (convex/lib/findSame.ts), for a booking sent with
-  // its checks: one the server says is booked on an existing client (an
-  // `auto` candidate included: nothing moves without a tap, D4), or beside
-  // work already at the site.
+  // its checks: one the server says is booked on an existing client, or
+  // beside work already at the site. Nothing moves without a tap (D4) but
+  // one: a refusal with exactly one `auto` candidate, for a booking the
+  // outbox answers for and never moved before, is moved onto that client by
+  // the sender before it would need a look (2c-J J3, sender.ts `rewrite`).
+  // Any other comes here.
   if (code === 'MATCHED_CLIENT') return answer('MATCH', 'needsLook')
   if (DOUBLE_BOOKED_CODES.has(code)) {
     return answer('DOUBLE_BOOKED', 'needsLook')

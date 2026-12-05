@@ -26,7 +26,8 @@ import {
 } from './latchSlots'
 import { browserLocks, offerLock, takeLock } from './outboxLocks'
 import { firstDrawOffers, listAddRule } from './outboxList'
-import { newRequestId } from './outboxItem'
+import { bookedOnCards, bookedOnSheetOf } from './bookedOn'
+import { flagOf, newRequestId } from './outboxItem'
 import { bookingDay, outboxRow } from './outboxRow'
 import { OUTBOX_ENABLED, isReadable } from './outboxSet'
 import {
@@ -34,6 +35,7 @@ import {
   giveUpKeep,
   keptBefore,
   localNotesWork,
+  markGotIt,
   outboxReadable,
   sentBeforeThisLoad,
 } from './outboxStore'
@@ -42,6 +44,7 @@ import { sender } from './sender'
 import { dayKeyOf } from '../../../convex/lib/dates'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { JobRow } from '#/components/schedule/JobCard'
+import type { BookedOnWords, FlaggedJob } from './bookedOn'
 import type { BookingDraft, BookingPath, BookingSheet } from './book'
 import type { ItemDeps } from './itemActions'
 import type { DayRow } from '#/lib/offline/keeper'
@@ -200,6 +203,7 @@ export function useOutboxItems(
   {
     foreign = false,
     keep = null,
+    sentBefore = false,
   }: {
     /** Those saved by a newer build too, which this one can't read
      * (`isReadable`): for their sheet and today's group (plan D13). */
@@ -209,6 +213,9 @@ export function useOutboxItems(
      * booking made on its client or site opens on (2c-I, D-I4), which New
      * Job's picker offers as that booking's site. */
     keep?: string | null
+    /** Every one sent before this page load too: those kept for their
+     * "Booked on" flag (2c-J J3, `useBookedOnCards`). */
+    sentBefore?: boolean
   } = {},
 ): ReadonlyArray<OutboxItem> | null {
   const hydrated = useClientRender()
@@ -229,10 +236,115 @@ export function useOutboxItems(
         (foreign || isReadable(item)) &&
         // Kept only for a booking made on it to be sent (2c-I): its card
         // is the real one by now.
-        (!sentBeforeThisLoad(item) || item.localId === keep),
+        (sentBefore || !sentBeforeThisLoad(item) || item.localId === keep),
     )
     // `revision` is what says the outbox changed.
-  }, [hydrated, revision, ownLens, businessId, foreign, keep])
+  }, [hydrated, revision, ownLens, businessId, foreign, keep, sentBefore])
+}
+
+// ── "Booked on {client}" (2c-J J3) ─────────────────────────────────────────
+
+const NO_CARDS: ReadonlyMap<string, string> = new Map()
+
+/**
+ * The cards of `rows` (a list's jobs) flagged "Booked on {client}", by the
+ * job's id (`bookedOnCards`): undefined while the phone's bookings can't be
+ * read (a hydrating render), and none in a build with keeping switched off,
+ * which never moves one (sender.ts `rewrite`). A card draws its line only
+ * from its first drawing (`useBookedOnShown`).
+ */
+export function useBookedOnCards(
+  businessId: Id<'businesses'>,
+  rows: ReadonlyArray<FlaggedJob>,
+): ReadonlyMap<string, string> | undefined {
+  const items = useOutboxItems(businessId, { sentBefore: true })
+  return useMemo(() => {
+    if (!OUTBOX_ENABLED) return NO_CARDS
+    if (items === null) return undefined
+    return bookedOnCards(items, rows, Date.now())
+  }, [items, rows])
+}
+
+/** A job's sheet's "Booked on" panel (`BookedOnPanel`). */
+export type BookedOnSheet = {
+  words: BookedOnWords
+  /** Got it pressed, here or in another tab, or its seven days up; or
+   * nobody signed in to press it for. */
+  done: boolean
+  /** The last Got it wasn't kept in time: the phone's storage didn't
+   * answer within STORE_OP_MS (`markGotIt`), and may still keep it. Till
+   * the next press. */
+  failed: boolean
+  gotIt: () => void
+}
+
+/**
+ * The "Booked on" panel of the job open (`job`: which it is and whose, once
+ * known; null before), decided as the sheet first has both the job and the
+ * phone's bookings, and kept for the opening: one flagged while it is open
+ * comes the next time, so nothing under the Property card moves. The panel
+ * goes in under the card, so it comes only within ADD_AFTER_DRAW_MS of the
+ * sheet first having the job, as a card's line does (`useBookedOnShown`):
+ * the phone's bookings read later than that (a reload opening on the job,
+ * a slow read) leave it out of this opening. After Got it the panel stays,
+ * done, until the sheet is opened again. Null with keeping switched off.
+ */
+export function useBookedOnSheet(
+  businessId: Id<'businesses'>,
+  job: FlaggedJob | null,
+): BookedOnSheet | null {
+  const items = useOutboxItems(businessId, { sentBefore: true })
+  // `since`: when the sheet first had the job; `words` once decided.
+  const [decided, setDecided] = useState<{
+    since: number
+    words?: BookedOnWords | null
+  } | null>(null)
+  const [pressed, setPressed] = useState(false)
+  const [failed, setFailed] = useState(false)
+  if (OUTBOX_ENABLED && job !== null && decided?.words === undefined) {
+    const now = Date.now()
+    const since = decided?.since ?? now
+    if (items !== null) {
+      setDecided({
+        since,
+        words:
+          now - since <= ADD_AFTER_DRAW_MS
+            ? bookedOnSheetOf(items, job, now)
+            : null,
+      })
+    } else if (decided === null) {
+      setDecided({ since })
+    }
+  }
+  const words = decided?.words ?? null
+  if (words === null) return null
+  const flagged =
+    items?.some(
+      (item) =>
+        item.localId === words.localId &&
+        flagOf(item, items, Date.now()) !== null,
+    ) ?? false
+  // Nobody signed in, nobody's flag to clear: greyed out, never a press
+  // that does nothing.
+  const userId = signedInUserId()
+  return {
+    words,
+    done: pressed || !flagged || userId === null,
+    failed,
+    gotIt: () => {
+      if (userId === null) return
+      setPressed(true)
+      setFailed(false)
+      // Kept on the phone alone: nothing to wait for but its storage.
+      // Should that not answer in time, the buttons come back and the
+      // panel says so (`GOT_IT_UNSURE`): it may yet keep it.
+      void markGotIt(words.localId, userId).then((marked) => {
+        if (marked) return
+        setPressed(false)
+        setFailed(true)
+      })
+    },
+  }
 }
 
 /**
