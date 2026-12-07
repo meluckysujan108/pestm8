@@ -10,13 +10,14 @@ import {
   StatTile,
   StatTilePending,
 } from '#/components/analytics/StatTile'
-import { changeOf, rangeSearch } from '#/lib/analyticsView'
+import { changeOf, offersPeopleOn, rangeSearch } from '#/lib/analyticsView'
 import { formatDateRange, formatMoney } from '#/lib/format'
 import type { ReactNode } from 'react'
 import type { FunctionReturnType } from 'convex/server'
 import type { api } from '../../../convex/_generated/api'
 import type { Compare } from '../../../convex/lib/analyticsRange'
 import type { AnalyticsSearch, ResolvedRange } from '#/lib/analyticsView'
+import type { ViewMode } from '#/lib/access'
 
 // A chunk of its own, so `recharts` (~150KB gzipped) loads only for whoever
 // opens Analytics, and the tiles above it never wait for it.
@@ -59,6 +60,7 @@ export function AnalyticsOverview({
   failed = false,
   onRetry,
   ready = true,
+  viewMode,
   onSearch,
   children,
 }: {
@@ -72,6 +74,9 @@ export function AnalyticsOverview({
   report: AnalyticsReport | undefined
   /** The figures shown are for the choice before this one. */
   stale?: boolean
+  /** Whose jobs the header's menu shows (`useViewMode`), for the filter
+   * until the figures say whose they are (`offersPeopleOn`). */
+  viewMode: ViewMode | null
   failed?: boolean
   onRetry?: () => void
   /** Hydrated: the controls answer a tap. */
@@ -101,6 +106,8 @@ export function AnalyticsOverview({
             staffId={search.staff ?? 'all'}
             services={report?.services ?? []}
             people={report?.people ?? []}
+            // The server narrows to a person only on the whole business's.
+            offersPeople={offersPeopleOn(report?.scope, viewMode)}
             disabled={!ready}
             onChange={onSearch}
           />

@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { PageHeader } from '#/components/shell/PageHeader'
+import { useViewMode } from '#/lib/access'
 import { FiguresScopeNote } from '#/components/shell/FiguresScopeNote'
 import {
   AnalyticsOverview,
@@ -74,6 +75,7 @@ function AnalyticsPage() {
   const search = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
   const hydrated = useHydrated()
+  const viewMode = useViewMode()
 
   const today = todayKey(business.timezone)
   const range = resolveRange(search, today)
@@ -125,6 +127,7 @@ function AnalyticsPage() {
         search={search}
         report={report.data ?? undefined}
         stale={report.isPlaceholderData}
+        viewMode={viewMode}
         failed={report.isError}
         onRetry={() => void report.refetch()}
         ready={hydrated}

@@ -2,6 +2,7 @@ import { addDaysToKey } from './format'
 import { isValidRange } from '../../convex/lib/analyticsRange'
 import type { Compare, DayRange } from '../../convex/lib/analyticsRange'
 import type { Id } from '../../convex/_generated/dataModel'
+import type { ViewMode } from './access'
 
 /**
  * What the Analytics page is looking at, as its address says it: which days,
@@ -193,4 +194,18 @@ export function analyticsSearchOf(
     staff: read('staff') || undefined,
     service: read('service') || undefined,
   }
+}
+
+/**
+ * Whether Analytics' filter offers a person, and counts one in the address:
+ * only on the whole business's figures, the one scope the server narrows to
+ * a person (`report.scope`). Until the figures come, by the header's view, so
+ * the icon doesn't change its count when they land: a person left in the
+ * address from Overview is on there, and nothing in My jobs.
+ */
+export function offersPeopleOn(
+  scope: 'business' | 'assignee' | undefined,
+  viewMode: ViewMode | null,
+): boolean {
+  return scope ? scope === 'business' : viewMode !== 'mine'
 }

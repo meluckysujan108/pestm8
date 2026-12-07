@@ -389,10 +389,16 @@ function JobListPage() {
           />
         ) : view === 'empty' ? (
           // With bookings on the phone above, "No jobs yet" would be untrue.
+          // In My jobs the list is only the viewer's, as the Schedule's
+          // "Nothing booked for you" says.
           !unsentDrawn && (
             <EmptyState
-              title="No jobs yet"
-              body="Jobs you book appear here, newest first."
+              title={mode === 'mine' ? 'No jobs for you yet' : 'No jobs yet'}
+              body={
+                mode === 'mine'
+                  ? 'Jobs you’re on appear here, newest first — Overview shows everyone’s.'
+                  : 'Jobs you book appear here, newest first.'
+              }
               action={
                 // Jobs are booked on the schedule; this opens New Job there.
                 <Link
