@@ -77,6 +77,7 @@ import { useBusinessDay } from '#/lib/useBusinessDay'
 import { JobDetailSheet } from '#/components/schedule/JobDetailSheet'
 import { JobActivitySection } from '#/components/schedule/JobActivity'
 import { ActivityFeed } from '#/components/settings/ActivityFeed'
+import type { ActivityFilters, ActivitySort } from '#/lib/activityView'
 import {
   NewJobNotOnPhone,
   NewJobSheet,
@@ -460,11 +461,20 @@ function activity(jobId: string) {
  * The owner's Settings → Activity (`activityFixtures`, by business): a busy
  * business with more to load, the same narrowed to Kevin's changes, a short
  * history read to its end, nothing yet, the reader's own changes with
- * nothing in them, a failed read, and the first page on its way.
+ * nothing in them, a failed read, and the first page on its way. With
+ * Filter and sort: Kevin's price and payment changes in the last 7 days, the
+ * busy one oldest first (where its history began, at the top), and today's
+ * deletes and restores by Kevin, of which there are none.
  */
-function activityFeed(businessId: string, staff?: string) {
+function activityFeed(
+  businessId: string,
+  initial: Omit<ActivityFilters, 'sort'> & { sort?: ActivitySort } = {},
+) {
   return function ActivityFeedSpecimen() {
-    const [staffId, setStaffId] = useState(staff)
+    const [filters, setFilters] = useState<ActivityFilters>({
+      sort: 'newest',
+      ...initial,
+    })
     return (
       <Phone>
         <Header kicker="Settings" title="Activity" />
@@ -474,8 +484,9 @@ function activityFeed(businessId: string, staff?: string) {
             businessSlug="demo"
             timezone={TZ}
             viewerId="m_owner"
-            staffId={staffId}
-            onStaff={setStaffId}
+            today={perthTodayKey()}
+            filters={filters}
+            onFilters={setFilters}
           />
         </SettingsBody>
       </Phone>
@@ -5158,10 +5169,23 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'jobdetail-paid': jobDetail('jp1'),
   activity: activity('ja1'),
   'settings-activity': activityFeed('biz_demo'),
-  'settings-activity-kevin': activityFeed('biz_demo', 'm_kev'),
+  'settings-activity-kevin': activityFeed('biz_demo', { staffId: 'm_kev' }),
+  'settings-activity-filtered': activityFeed('biz_demo', {
+    staffId: 'm_kev',
+    topic: 'money',
+    when: '7d',
+  }),
+  'settings-activity-oldest': activityFeed('biz_demo', { sort: 'oldest' }),
+  'settings-activity-none': activityFeed('biz_demo', {
+    staffId: 'm_kev',
+    topic: 'bin',
+    when: 'today',
+  }),
   'settings-activity-end': activityFeed('biz_act_end'),
   'settings-activity-empty': activityFeed('biz_act_empty'),
-  'settings-activity-you': activityFeed('biz_act_empty', 'm_owner'),
+  'settings-activity-you': activityFeed('biz_act_empty', {
+    staffId: 'm_owner',
+  }),
   'settings-activity-failed': activityFeed('biz_act_fail'),
   'settings-activity-loading': activityFeed('biz_act_loading'),
   'activity-all': activity('ja1'),

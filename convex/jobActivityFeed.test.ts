@@ -9,6 +9,7 @@ import {
 } from '../test/harness'
 import type { Id } from './_generated/dataModel'
 import type { FeedEntry } from './jobActivity'
+import type { ActivityTopic } from './lib/jobActivityTopics'
 import type { TestActor } from '../test/harness'
 
 /**
@@ -101,6 +102,12 @@ async function setup() {
 
 type Setup = Awaited<ReturnType<typeof setup>>
 
+/** A member's colour as Settings → Team has it. */
+async function colourOf(s: Setup, id: Id<'memberships'>) {
+  const member = await s.t.run((ctx) => ctx.db.get('memberships', id))
+  return member?.colour.toUpperCase()
+}
+
 async function book(
   s: Setup,
   opts: { lead?: Id<'memberships'>; jobType?: string } = {},
@@ -131,27 +138,33 @@ async function lengthen(
   })
 }
 
+/** What the page's Filter and sort sheet narrows the feed by. */
+type Narrowed = {
+  staffId?: string
+  order?: 'newest' | 'oldest'
+  since?: number
+  topic?: ActivityTopic
+}
+
 function feed(
   s: Setup,
   who: TestActor = s.terence,
-  opts: { staffId?: string; numItems?: number; cursor?: string | null } = {},
+  opts: Narrowed & { numItems?: number; cursor?: string | null } = {},
 ) {
+  const { numItems, cursor, ...narrowed } = opts
   return who.as.query(api.jobActivity.feed, {
     businessId: s.businessId,
-    ...(opts.staffId !== undefined && { staffId: opts.staffId }),
-    paginationOpts: {
-      numItems: opts.numItems ?? 30,
-      cursor: opts.cursor ?? null,
-    },
+    ...narrowed,
+    paginationOpts: { numItems: numItems ?? 30, cursor: cursor ?? null },
   })
 }
 
 /** Every page, followed to the end. */
-async function wholeFeed(s: Setup, numItems: number) {
+async function wholeFeed(s: Setup, numItems: number, narrowed: Narrowed = {}) {
   const lines: Array<FeedEntry> = []
   let cursor: string | null = null
   for (let pages = 0; pages < 20; pages++) {
-    const read = await feed(s, s.terence, { numItems, cursor })
+    const read = await feed(s, s.terence, { ...narrowed, numItems, cursor })
     lines.push(...read.page)
     if (read.isDone) return { lines, pages: pages + 1 }
     cursor = read.continueCursor
@@ -319,9 +332,11 @@ describe('what a line says', () => {
       jobId,
     })
     const page = (await feed(s)).page
-    expect(page.map(({ job: _job, jobId: _jobId, ...line }) => line)).toEqual(
-      own!.entries,
-    )
+    expect(
+      page.map(
+        ({ job: _job, jobId: _jobId, byColour: _byColour, ...line }) => line,
+      ),
+    ).toEqual(own!.entries)
     // The owner sees every figure, as on the job.
     expect(page[0].payment).toEqual({
       method: 'cash',
@@ -465,6 +480,33 @@ describe('one person’s changes', () => {
       by: { name: 'Terence', you: true },
       inAccountOf: { name: 'Kevin', you: false },
     })
+    // Tinted with his colour, not the account's.
+    expect(mine.byColour).toBe(await colourOf(s, s.ownerId))
+  })
+
+  test('each line carries the colour of whoever made it, as Settings → Team has it', async () => {
+    const s = await setup()
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch('memberships', s.ownerId, { colour: '#0a84ff' })
+      await ctx.db.patch('memberships', s.kevinId, { colour: '#DC2626' })
+    })
+    const jobId = await book(s, { lead: s.kevinId })
+    await lengthen(s, s.kevin, jobId, 90)
+
+    const lines = (await feed(s, s.terence)).page
+    expect(lines.map((line) => [line.by.name, line.byColour] as const)).toEqual(
+      [
+        ['Kevin', '#DC2626'],
+        // Upper-cased, as every colour the page draws is.
+        ['Terence', '#0A84FF'],
+      ],
+    )
+
+    // Something that is no colour is no colour, never a style.
+    await s.t.run((ctx) =>
+      ctx.db.patch('memberships', s.kevinId, { colour: 'red; x' }),
+    )
+    expect((await feed(s, s.terence)).page[0].byColour).toBeNull()
   })
 
   test('a page at a time, as the whole log is', async () => {
@@ -498,6 +540,178 @@ describe('one person’s changes', () => {
 
     expect(
       await feed(s, s.terence, { staffId: 'not-a-membership-id' }),
+    ).toEqual({ page: [], isDone: true, continueCursor: '' })
+  })
+})
+
+describe('sorted and narrowed, as its Filter and sort sheet asks', () => {
+  /** Each line's changes by field, as a topic's lines read. */
+  async function fieldsUnder(s: Setup, topic: ActivityTopic) {
+    return (await feed(s, s.terence, { topic })).page.map((line) => [
+      line.action,
+      line.changes.map((change) => change.field),
+    ])
+  }
+
+  async function edit(
+    s: Setup,
+    jobId: Id<'jobs'>,
+    change: { price?: number; scheduledAt?: number; durationMinutes?: number },
+  ) {
+    tick()
+    await s.terence.as.mutation(api.jobs.update, {
+      businessId: s.businessId,
+      jobId,
+      ...change,
+    })
+  }
+
+  test('oldest first: from the history’s beginning, every line once, across pages', async () => {
+    const s = await setup()
+    const first = await book(s)
+    const second = await book(s, { jobType: 'Termite Inspection' })
+    await lengthen(s, s.terence, first, 90)
+    await lengthen(s, s.terence, second, 120)
+    await lengthen(s, s.terence, first, 30)
+
+    const newest = (await wholeFeed(s, 2)).lines
+    const { lines, pages } = await wholeFeed(s, 2, { order: 'oldest' })
+    expect(pages).toBe(3)
+    expect(lines.map((line) => line._id)).toEqual(
+      newest.map((line) => line._id).reverse(),
+    )
+  })
+
+  test('from a moment on: only the lines since, either way round', async () => {
+    const s = await setup()
+    const jobId = await book(s)
+    await lengthen(s, s.terence, jobId, 90)
+    await lengthen(s, s.terence, jobId, 120)
+    await lengthen(s, s.terence, jobId, 45)
+    // A minute after the first change: each is a minute after the last.
+    const [, , lengthened] = (await feed(s)).page
+    const since = lengthened.at + 1
+
+    const newest = (await feed(s, s.terence, { since })).page
+    expect(newest.map((line) => line.changes)).toEqual([
+      [{ field: 'durationMinutes', from: 120, to: 45 }],
+      [{ field: 'durationMinutes', from: 90, to: 120 }],
+    ])
+    const oldest = (await feed(s, s.terence, { since, order: 'oldest' })).page
+    expect(oldest.map((line) => line._id)).toEqual(
+      newest.map((line) => line._id).reverse(),
+    )
+    // The moment itself is in: it is the first the range covers.
+    expect((await feed(s, s.terence, { since: newest[1].at })).page).toEqual(
+      newest,
+    )
+  })
+
+  test('what changed: one topic’s lines, and a line about two things under each', async () => {
+    const s = await setup()
+    const jobId = await book(s)
+    await edit(s, jobId, { price: 22000 })
+    await edit(s, jobId, { scheduledAt: Date.now() + 3 * DAY })
+    await edit(s, jobId, { durationMinutes: 90, price: 25000 })
+
+    expect(await fieldsUnder(s, 'booked')).toEqual([['job.create', []]])
+    expect(await fieldsUnder(s, 'moved')).toEqual([
+      ['job.update', ['durationMinutes', 'price']],
+      ['job.update', ['scheduledAt']],
+    ])
+    expect(await fieldsUnder(s, 'money')).toEqual([
+      ['job.update', ['durationMinutes', 'price']],
+      ['job.update', ['price']],
+    ])
+    expect(await fieldsUnder(s, 'people')).toEqual([])
+    // Read word for word as the whole log reads it.
+    const all = (await feed(s)).page
+    expect((await feed(s, s.terence, { topic: 'money' })).page).toEqual(
+      all.filter((line) => line.changes.some((c) => c.field === 'price')),
+    )
+  })
+
+  test('a job finished and paid: its status, then the money and the status it settled', async () => {
+    const s = await setup()
+    const jobId = await book(s)
+    tick()
+    await s.terence.as.mutation(api.jobs.complete, {
+      businessId: s.businessId,
+      jobId,
+    })
+    tick()
+    await s.terence.as.mutation(api.payments.record, {
+      businessId: s.businessId,
+      jobId,
+      method: 'cash',
+      amount: 19500,
+      clientRequestId: crypto.randomUUID(),
+    })
+
+    expect(await fieldsUnder(s, 'money')).toEqual([
+      ['payment.record', ['status']],
+    ])
+    expect(await fieldsUnder(s, 'status')).toEqual([
+      ['payment.record', ['status']],
+      ['job.complete', ['status']],
+    ])
+  })
+
+  test('deleted and restored', async () => {
+    const s = await setup()
+    const jobId = await book(s)
+    tick()
+    const entryId = await s.terence.as.mutation(api.bin.deleteJob, {
+      businessId: s.businessId,
+      jobId,
+    })
+    tick()
+    await s.terence.as.mutation(api.bin.restore, {
+      businessId: s.businessId,
+      entryId,
+    })
+
+    expect(await fieldsUnder(s, 'bin')).toEqual([
+      ['bin.restore', []],
+      ['bin.delete', []],
+    ])
+  })
+
+  test('one person’s, about one thing, from a moment on, oldest first, a page at a time', async () => {
+    const s = await setup()
+    const jobId = await book(s, { lead: s.kevinId })
+    for (const minutes of [70, 80, 90]) {
+      await lengthen(s, s.kevin, jobId, minutes)
+      await lengthen(s, s.terence, jobId, minutes + 5)
+    }
+    const kevins: Narrowed = {
+      staffId: s.kevinId,
+      topic: 'moved',
+      order: 'oldest',
+    }
+
+    const { lines, pages } = await wholeFeed(s, 2, kevins)
+    expect(pages).toBe(2)
+    expect(lines.map((line) => line.changes[0])).toEqual([
+      { field: 'durationMinutes', from: 60, to: 70 },
+      { field: 'durationMinutes', from: 75, to: 80 },
+      { field: 'durationMinutes', from: 85, to: 90 },
+    ])
+    const since = lines[1].at
+    expect(
+      (await feed(s, s.terence, { ...kevins, since })).page.map(
+        (line) => line.changes[0],
+      ),
+    ).toEqual([
+      { field: 'durationMinutes', from: 75, to: 80 },
+      { field: 'durationMinutes', from: 85, to: 90 },
+    ])
+    // Nobody here by that name: nothing, under a topic as without one.
+    expect(
+      await feed(s, s.terence, {
+        staffId: 'not-a-membership-id',
+        topic: 'moved',
+      }),
     ).toEqual({ page: [], isDone: true, continueCursor: '' })
   })
 })

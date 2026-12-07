@@ -113,6 +113,11 @@
      enough to say whose it is, little enough that ink on it stays far past
      AA. Dark needs more of the colour to show against #1c1c1e. */
   --block-tint: 14%;
+  /* How much of a person's colour tints each of their lines in Settings →
+     Activity: lighter than a block, as every line of a long list carries
+     one, and light enough that muted text (a line's time) keeps its 2.8:1
+     on any of the palette's colours. */
+  --person-tint: 8%;
 
   /* Sticky headers and the mobile dock: a tint over a blurred backdrop
      (`chrome-blur`, `chrome-bar`, `chrome-dock` below). The blur is what
@@ -219,6 +224,7 @@
   --grey-ink: #aeaeb2;
 
   --block-tint: 24%;
+  --person-tint: 16%;
 
   /* Denser than light's share of see-through suggests: over black, what
      leaks is coloured job blocks rather than grey text, and 18% of those

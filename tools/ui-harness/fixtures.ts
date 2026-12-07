@@ -1271,7 +1271,7 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
     state.reportPicker ? [reportPickerVisit()] : [],
   'jobActivity:list': (args: { jobId: string }) =>
     jobActivityFixture(args.jobId),
-  'jobActivity:feed': (args: { businessId: string; staffId?: string }) =>
+  'jobActivity:feed': (args: Parameters<typeof jobActivityFeedFixture>[0]) =>
     jobActivityFeedFixture(args),
   'jobActivity:feedStart': (args: { businessId: string }) =>
     jobActivityFeedStartFixture(args.businessId),

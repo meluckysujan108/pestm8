@@ -73,9 +73,10 @@ import {
  * nothing — and a client with this many records needs a different tool
  * than a tap on their sheet.
  *
- * A job writes twice — its own mark and a line on its Activity
- * (lib/jobActivity.ts) — so a group of jobs alone is up to 8,000 writes,
- * half of what one Convex transaction may make.
+ * A job writes three times — its own mark, a line on its Activity and that
+ * line's one topic, "Deleted and restored" (lib/jobActivity.ts) — so a
+ * group of jobs alone is up to 12,000 writes, three quarters of what one
+ * Convex transaction may make.
  */
 export const MAX_GROUP_ROWS = 4000
 
