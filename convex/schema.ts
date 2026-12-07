@@ -327,6 +327,24 @@ export const jobActivityAction = v.union(
 )
 
 /**
+ * What a line of a job's Activity is about, as Settings → Activity's "What
+ * changed" filter asks (`activityTopics` in lib/jobActivityTopics.ts says
+ * which a line is): booked; moved (its day, time or length); its status;
+ * who's on it; its price or a payment; its details (service, site, work
+ * order, photos); deleted or restored; its Recurring Job.
+ */
+export const jobActivityTopic = v.union(
+  v.literal('booked'),
+  v.literal('moved'),
+  v.literal('status'),
+  v.literal('people'),
+  v.literal('money'),
+  v.literal('details'),
+  v.literal('bin'),
+  v.literal('recurring'),
+)
+
+/**
  * One fact of a job as a write left it: what it was, and what it became.
  * Ids rather than names, read into words for whoever opens the job
  * (`jobActivity.list`), so a renamed person or a site's corrected address
@@ -1403,6 +1421,35 @@ export default defineSchema({
     .index('by_businessId_and_actorMembershipId_and_at', [
       'businessId',
       'actorMembershipId',
+      'at',
+    ]),
+
+  /**
+   * What each line of a job's Activity is about: a row for each of its
+   * topics (`jobActivityTopic`), so Settings → Activity's "What changed"
+   * reads one topic's lines from an index rather than reading every line
+   * and dropping the rest. A line that moved a job and changed its price is
+   * a row under each. Written with the line (lib/jobActivity.ts
+   * `recordJobActivity`), wiped with it (`dropJobActivity`), and copied from
+   * the line's own `at` and `actorMembershipId`, which never change.
+   */
+  jobActivityTopics: defineTable({
+    businessId: v.id('businesses'),
+    activityId: v.id('jobActivity'),
+    topic: jobActivityTopic,
+    actorMembershipId: v.id('memberships'),
+    at: v.number(),
+  })
+    // A line's own rows: to wipe them with it, and for the backfill
+    // (migrations/activityTopicsV1.ts) to see a line already done.
+    .index('by_activityId', ['activityId'])
+    // Settings → Activity narrowed to one topic, newest or oldest first.
+    .index('by_businessId_and_topic_and_at', ['businessId', 'topic', 'at'])
+    // The same, narrowed to one person's changes too.
+    .index('by_businessId_and_actorMembershipId_and_topic_and_at', [
+      'businessId',
+      'actorMembershipId',
+      'topic',
       'at',
     ]),
 

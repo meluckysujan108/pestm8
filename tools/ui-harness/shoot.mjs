@@ -276,7 +276,33 @@ const PLAN = {
     spec: 'settings-activity',
     before: async (p) => {
       await p.waitForTimeout(500)
-      await p.getByRole('button', { name: 'Filters' }).click()
+      await p.getByRole('button', { name: /^Filter and sort/ }).click()
+      await p.waitForTimeout(500)
+    },
+  },
+  // Filter and sort: Kevin's price and payment changes this week, the busy
+  // business oldest first, nothing that matches, and the sheet as the
+  // filtered page has it.
+  'settings-activity-filtered': {
+    viewport: PHONE_375,
+    before: async (p) => p.waitForTimeout(500),
+  },
+  'settings-activity-oldest': {
+    viewport: PHONE_375,
+    full: true,
+    before: async (p) => p.waitForTimeout(500),
+  },
+  'settings-activity-none': {
+    viewport: PHONE_375,
+    before: async (p) => p.waitForTimeout(500),
+  },
+  'settings-activity-filtered-sheet': {
+    viewport: PHONE_375,
+    spec: 'settings-activity-filtered',
+    full: true,
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: /^Filter and sort/ }).click()
       await p.waitForTimeout(500)
     },
   },
@@ -841,6 +867,22 @@ const PLAN = {
   // A card's forecast on its way and landed: each the same height.
   'jobcard-weather': { full: true },
   jobdetail: { before: async (p) => p.waitForTimeout(900) },
+  // The Repeats row: Stop repeating for its lead, and who may stop it for
+  // someone going on a visit of it.
+  'jobdetail-repeats': {
+    before: async (p) => {
+      await p.waitForTimeout(900)
+      await p.getByText('Repeats', { exact: true }).scrollIntoViewIfNeeded()
+      await p.waitForTimeout(300)
+    },
+  },
+  'jobdetail-repeats-not-lead': {
+    before: async (p) => {
+      await p.waitForTimeout(900)
+      await p.getByText('Repeats', { exact: true }).scrollIntoViewIfNeeded()
+      await p.waitForTimeout(300)
+    },
+  },
   // Three services and a note: the title, the Notes section, and a report
   // shortcut for each form the job produces.
   'jobdetail-services': { before: async (p) => p.waitForTimeout(900) },

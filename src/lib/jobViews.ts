@@ -57,17 +57,26 @@ export const RECURRING_JOB_SORTS = ['next', 'client'] as const
 
 /**
  * Whose Recurring Jobs and in what order, as the Recurring Job view's
- * address says, read where that view's own route isn't the one asking (the
- * section's switch row, which draws its filter icon). Anything else there is
- * the default: everyone's, to book first.
+ * address says, read by that view and by the section's switch row, which
+ * draws its filter icon. Anything else there is the default: everyone's, to
+ * book first.
+ *
+ * In My jobs (`offersPerson` false) the filter offers no one, so a person
+ * left in the address from Overview is no filter: read as one, the view said
+ * "No Recurring Jobs match these filters." over the viewer's own, with no
+ * filter shown on — as the Job tab already ignores one (§5).
  */
-export function recurringJobFiltersOf(search: Record<string, unknown>): {
+export function recurringJobFiltersOf(
+  search: Record<string, unknown>,
+  { offersPerson = true }: { offersPerson?: boolean } = {},
+): {
   staffId: string
   sort: 'toBook' | (typeof RECURRING_JOB_SORTS)[number]
 } {
   const { staff, sort } = search
   return {
-    staffId: typeof staff === 'string' && staff !== '' ? staff : 'all',
+    staffId:
+      offersPerson && typeof staff === 'string' && staff !== '' ? staff : 'all',
     sort: RECURRING_JOB_SORTS.find((s) => s === sort) ?? 'toBook',
   }
 }

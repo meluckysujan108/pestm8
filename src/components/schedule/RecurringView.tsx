@@ -134,7 +134,10 @@ export function RecurringView({
 }) {
   const day = useBusinessDay(business.timezone)
   const hydrated = useHydrated()
-  const olderBackend = listsEverythingOf(useAccess()) === undefined
+  const access = useAccess()
+  const olderBackend = listsEverythingOf(access) === undefined
+  // My jobs reads only the viewer's: its empty view says so.
+  const mine = access.view?.mode === 'mine'
 
   // The window the services are read over is fixed where the view opened:
   // a new day would otherwise be a new query, and the view would blank to
@@ -196,6 +199,7 @@ export function RecurringView({
             notKeptAction={notKeptAction}
             staffId={staffId}
             onClearFilters={onClearFilters}
+            mine={mine}
           />
         ) : (
           <ByService
@@ -207,6 +211,7 @@ export function RecurringView({
             sort={sort}
             first={first}
             onClearFilters={onClearFilters}
+            mine={mine}
           />
         )}
       </Suspense>
@@ -352,6 +357,7 @@ function ByService({
   sort,
   first,
   onClearFilters,
+  mine,
 }: {
   business: RecurringBusiness
   day: ReturnType<typeof useBusinessDay>
@@ -361,6 +367,7 @@ function ByService({
   sort: RecurringSort
   first?: string
   onClearFilters?: () => void
+  mine: boolean
 }) {
   const { data: services } = useSuspenseQuery(
     rq.recurringServices(business._id, readFrom),
@@ -368,12 +375,7 @@ function ByService({
   const { data: roster } = useQuery(rq.roster(business._id))
 
   if (services.services.length === 0 && services.loose.length === 0) {
-    return (
-      <EmptyState
-        title="No Recurring Jobs yet"
-        body="Open a job and choose “Make recurring” to repeat it on any interval."
-      />
-    )
+    return <NoRecurringJobs mine={mine} />
   }
   const shown =
     staffId === 'all'
@@ -404,6 +406,24 @@ function ByService({
       onOpenJob={onOpenJob}
       sort={sort}
       first={first}
+    />
+  )
+}
+
+/**
+ * None at all. In My jobs, none of the viewer's: Pest M8's staff member,
+ * whose owner leads all ten of theirs, read "No Recurring Jobs yet" there.
+ */
+function NoRecurringJobs({ mine }: { mine: boolean }) {
+  return mine ? (
+    <EmptyState
+      title="No Recurring Jobs for you yet"
+      body="Recurring Jobs you lead appear here — Overview shows everyone’s."
+    />
+  ) : (
+    <EmptyState
+      title="No Recurring Jobs yet"
+      body="Open a job and choose “Make recurring” to repeat it on any interval."
     />
   )
 }
@@ -499,12 +519,14 @@ function VisitsByDate({
   notKeptAction,
   staffId,
   onClearFilters,
+  mine,
 }: {
   business: RecurringBusiness
   onOpenJob: (id: string) => void
   notKeptAction?: ReactNode
   staffId: string
   onClearFilters?: () => void
+  mine: boolean
 }) {
   const visits = useQuery(rq.recurringJobs(business._id))
   const readable = useReadable(rq.recurringJobs(business._id).queryKey)
@@ -549,16 +571,11 @@ function VisitsByDate({
   }
 
   if (jobs.length === 0) {
+    if (seriesCount === 0) return <NoRecurringJobs mine={mine} />
     return (
       <EmptyState
-        title={
-          seriesCount === 0 ? 'No Recurring Jobs yet' : 'Nothing projected yet'
-        }
-        body={
-          seriesCount === 0
-            ? 'Open a job and choose “Make recurring” to repeat it on any interval.'
-            : `Every visit of your ${seriesCount === 1 ? 'Recurring Job' : 'Recurring Jobs'} falls beyond the next ${months} months. They will appear here as their dates come within it.`
-        }
+        title="Nothing projected yet"
+        body={`Every visit of your ${seriesCount === 1 ? 'Recurring Job' : 'Recurring Jobs'} falls beyond the next ${months} months. They will appear here as their dates come within it.`}
       />
     )
   }

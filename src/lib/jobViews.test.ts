@@ -51,6 +51,17 @@ describe('the Recurring Job view’s filters, read from its address', () => {
       sort: 'toBook',
     })
   })
+
+  test('in My jobs, a person left from Overview is no filter; the order is kept', () => {
+    // It read "No Recurring Jobs match these filters." over the viewer's
+    // own, with the person picker hidden there (Dec 2026).
+    expect(
+      recurringJobFiltersOf(
+        { staff: 'm_kev', sort: 'client' },
+        { offersPerson: false },
+      ),
+    ).toEqual({ staffId: 'all', sort: 'client' })
+  })
 })
 
 describe('the Job tab’s filters, read from its address', () => {

@@ -6,14 +6,15 @@ import {
   signInViaUi,
   skipNearPerthMidnight,
 } from './fixtures'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 /**
  * The owner's Settings → Activity (convex/jobActivity.ts `feed`): every
  * change to every job, newest first, each line the job's own Activity line
- * under the job it is about. A line opens its job's sheet; one person's
- * changes are a filter away; a job in the Recycle bin is named and opens
- * nothing; and nobody but the owner reads it.
+ * under the job it is about. A line opens its job's sheet; it sorts the
+ * other way round and narrows to one kind of change, a few days, or one
+ * person's changes from its Filter and sort sheet; a job in the Recycle bin
+ * is named and opens nothing; and nobody but the owner reads it.
  *
  * The fixture's owner is Terence, who reads his own changes as "You", and
  * Kevin is his subcontractor.
@@ -120,7 +121,7 @@ test('narrowed to one person, only the changes they made', async ({ page }) => {
   const lines = feedLines(page)
   await expect(lines).toHaveCount(4)
 
-  const filters = page.getByRole('button', { name: 'Filters' })
+  const filters = page.getByRole('button', { name: /^Filter and sort/ })
   await expect(filters).toBeEnabled()
   await filters.click()
   const sheet = page.getByRole('dialog')
@@ -138,7 +139,7 @@ test('narrowed to one person, only the changes they made', async ({ page }) => {
   )
   await expect(page.getByText('Nothing earlier by Kevin.')).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Filters, 1 on' }),
+    page.getByRole('button', { name: 'Filter and sort, 1 on' }),
   ).toBeVisible()
 
   // Opened again from the address, it is still Kevin's.
@@ -152,7 +153,102 @@ test('narrowed to one person, only the changes they made', async ({ page }) => {
   await expect(
     page.getByText('Every change to every job, newest first.'),
   ).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Filters' })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Filter and sort', exact: true }),
+  ).toBeVisible()
+})
+
+test('oldest first, one kind of change, today: the address keeps them, and Clear filters keeps the order', async ({
+  page,
+}) => {
+  skipNearPerthMidnight('“Today” is the day the changes were made')
+  const s = await setupBusinessWithSub('activity-sorted')
+  await changeTwoJobs(s)
+
+  await openActivity(page, s)
+  const lines = feedLines(page)
+  await expect(lines).toHaveCount(4)
+
+  const icon = page.getByRole('button', { name: /^Filter and sort/ })
+  const sheet = page.getByRole('dialog', { name: 'Filter and sort' })
+  /** Opens the sheet, makes each choice in turn, and closes it. */
+  async function choose(...choices: Array<Locator>) {
+    await expect(icon).toBeEnabled()
+    await clickUntil(icon, () => expect(sheet).toBeVisible({ timeout: 2_000 }))
+    for (const choice of choices) await choice.click()
+    await sheet.getByRole('button', { name: 'Done' }).click()
+    await expect(sheet).toBeHidden()
+  }
+  const chip = (name: string) =>
+    sheet.getByRole('button', { name, exact: true })
+
+  // The other way round: the bookings first, the new price last. The order
+  // hides nothing, so it isn't counted.
+  await choose(sheet.getByRole('radio', { name: 'Oldest first' }))
+  await expect(page).toHaveURL(/[?&]sort=oldest/)
+  await expect(
+    page.getByText('Every change to every job, oldest first.'),
+  ).toBeVisible()
+  await expect(lines.first()).toContainText('Booked this job')
+  await expect(lines.last()).toContainText('Changed the price')
+  await expect(icon).toHaveAccessibleName('Filter and sort')
+
+  // One kind of change: the new price, and only that; then both bookings.
+  await choose(chip('Price and payments'))
+  await expect(page).toHaveURL(/[?&]what=money/)
+  await expect(lines).toHaveCount(1)
+  await expect(lines.first()).toContainText(
+    'Changed the price from $380 to $420',
+  )
+  await choose(chip('Booked'))
+  await expect(page).toHaveURL(/[?&]what=booked/)
+  await expect(lines).toHaveCount(2)
+
+  // Kevin's longer visit, and only today's, which every change is.
+  await choose(chip('Moved'), chip('Today'))
+  await expect(page).toHaveURL(/[?&]when=today/)
+  await expect(
+    page.getByText('Changes to day, time or length today, oldest first.'),
+  ).toBeVisible()
+  await expect(lines).toHaveCount(1)
+  await expect(lines.first()).toContainText(
+    'Changed the length from 1 hr to 2 hr',
+  )
+  await expect(
+    page.getByText('Nothing later matches these filters.'),
+  ).toBeVisible()
+  await expect(icon).toHaveAccessibleName('Filter and sort, 2 on')
+
+  // Its job opens over the list, and closes back to the same list.
+  await clickUntil(lines.first().getByRole('link'), () =>
+    expect(page).toHaveURL(/[?&]jobId=/, { timeout: 3_000 }),
+  )
+  await expect(page).toHaveURL(/[?&]what=moved/)
+  await page.keyboard.press('Escape')
+  await expect(page).not.toHaveURL(/jobId=/)
+  await expect(page).toHaveURL(/[?&]what=moved/)
+  await expect(lines).toHaveCount(1)
+
+  // Opened again from the address, it is still the same list.
+  await page.reload()
+  await expect(lines).toHaveCount(1)
+  await expect(
+    page.getByText('Changes to day, time or length today, oldest first.'),
+  ).toBeVisible()
+
+  // Nothing deleted: said so, with Clear filters, which keeps the order.
+  await page.goto(`/${s.slug}/settings/activity?sort=oldest&what=bin`)
+  await expect(page.getByText('No deletes or restores.')).toBeVisible()
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Clear filters' })
+    .click()
+  await expect(lines).toHaveCount(4)
+  await expect(page).toHaveURL(/[?&]sort=oldest/)
+  await expect(page).not.toHaveURL(/what=/)
+  await expect(
+    page.getByText('Every change to every job, oldest first.'),
+  ).toBeVisible()
 })
 
 test('a job in the Recycle bin is named, and opens nothing', async ({

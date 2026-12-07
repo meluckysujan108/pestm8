@@ -14,6 +14,7 @@ import {
   uniqueEmail,
 } from './fixtures'
 import { weatherKeyOf } from '../convex/lib/forecastWindow'
+import type { Locator } from '@playwright/test'
 
 /**
  * The Phase 2 core loop (§6.2), driven through the UI rather than the API:
@@ -373,15 +374,44 @@ test('a job card keeps its height when its forecast lands', async ({
   await signInViaUi(page, email)
   await page.goto(`/${slug}/schedule`)
 
+  // Hydrated before anything is measured. The server draws the phone's
+  // layout at every width, placeholder included (the forecast is never asked
+  // for there), and a desktop swaps in its month and agenda once hydrated
+  // (`useMediaQuery` starts false): another card, in a narrower column. A
+  // height read across that swap came back null, or was the phone layout's.
+  // New job enables in the same render (`useHydrated`).
+  await expect(page.getByRole('button', { name: 'New job' })).toBeEnabled()
+
   const card = page.getByRole('button', { name: /Termite Inspection/ })
   await expect(card.getByTestId('weather-pending')).toBeVisible()
-  const pending = (await card.boundingBox())!.height
+  const pending = await settledHeight(card)
 
   release()
   await expect(card).toContainText('Snow showers · rest of today')
   await expect(card.getByTestId('weather-pending')).toHaveCount(0)
-  expect((await card.boundingBox())!.height).toBeCloseTo(pending, 1)
+  expect(await settledHeight(card)).toBeCloseTo(pending, 1)
 })
+
+/**
+ * The height of what `locator` finds once two reads 100ms apart agree, so a
+ * card caught mid re-render (no box, or another element's) is read again
+ * rather than measured.
+ */
+async function settledHeight(locator: Locator) {
+  let last: number | null = null
+  await expect
+    .poll(
+      async () => {
+        const was = last
+        // Read optionally: a throw would end the poll at once.
+        last = (await locator.boundingBox().catch(() => null))?.height ?? null
+        return last !== null && last === was
+      },
+      { intervals: [100] },
+    )
+    .toBe(true)
+  return last!
+}
 
 /** A Perth day, as the schedule's `?date=` names it. */
 function perthKey(ts: number) {

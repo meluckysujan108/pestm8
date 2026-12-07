@@ -24,6 +24,7 @@ export function AnalyticsFilterButton({
   staffId,
   services,
   people,
+  offersPeople = true,
   disabled = false,
   onChange,
 }: {
@@ -34,10 +35,19 @@ export function AnalyticsFilterButton({
   services: ReadonlyArray<AnalyticsService>
   /** Empty for anyone whose figures are their own jobs already. */
   people: ReadonlyArray<AnalyticsPerson>
+  /**
+   * Whether the figures are the whole business's, where a person narrows
+   * them. Not in My jobs: the server answers with the viewer's own whatever
+   * `?staff=` says, so a person left there from Overview is neither shown
+   * nor counted as on — it read "Filters, 1 on" over a Technician section
+   * with nobody ticked.
+   */
+  offersPeople?: boolean
   disabled?: boolean
   onChange: (next: { service?: string; staff?: string }) => void
 }) {
-  const showPeople = people.length > 1 || staffId !== 'all'
+  const personOn = offersPeople && staffId !== 'all'
+  const showPeople = offersPeople && (people.length > 1 || personOn)
   // The address may name a service in another case than the jobs do.
   const chosen = services.find(
     (offered) => offered.name.toLowerCase() === service?.trim().toLowerCase(),
@@ -47,7 +57,7 @@ export function AnalyticsFilterButton({
     chosen || service === undefined
       ? services
       : [...services, { name: service, count: 0 }]
-  const on = Number(service !== undefined) + Number(staffId !== 'all')
+  const on = Number(service !== undefined) + Number(personOn)
 
   return (
     <FilterButton

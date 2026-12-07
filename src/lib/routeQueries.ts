@@ -8,6 +8,8 @@ import { isOffline } from './online'
 import type { LibraryFilter } from '#/components/notes/NoteList'
 import type { Segment } from '#/components/reports/ReportsLibrary'
 import type { MatchFilter } from '#/components/xero/xeroCopy'
+import type { ActivitySort } from './activityView'
+import type { ActivityTopic } from '../../convex/lib/jobActivityTopics'
 
 type B = Id<'businesses'>
 
@@ -369,16 +371,37 @@ export const jobsFirstPage = (
     paginationOpts: { numItems: JOBS_PAGE, cursor: null },
   })
 
-/** The owner's Settings → Activity, all of it or one person's changes
- * (`jobActivity.feed`). */
-export const activityFeedArgs = (businessId: B, staffId?: string) => ({
+/**
+ * The owner's Settings → Activity as its Filter and sort sheet narrows it
+ * (`jobActivity.feed`): whose changes, which way round, since when — the
+ * first instant of "When", worked out on the phone (`activitySince`) — and
+ * what changed. Newest first and everything are left out, so the plain list
+ * is one query wherever it is asked for.
+ */
+export type ActivityFeedQuery = {
+  staffId?: string
+  sort?: ActivitySort
+  since?: number
+  topic?: ActivityTopic
+}
+
+export const activityFeedArgs = (
+  businessId: B,
+  query: ActivityFeedQuery = {},
+) => ({
   businessId,
-  ...(staffId !== undefined && { staffId }),
+  ...(query.staffId !== undefined && { staffId: query.staffId }),
+  ...(query.sort === 'oldest' && { order: 'oldest' as const }),
+  ...(query.since !== undefined && { since: query.since }),
+  ...(query.topic !== undefined && { topic: query.topic }),
 })
 
-export const activityFirstPage = (businessId: B, staffId?: string) =>
+export const activityFirstPage = (
+  businessId: B,
+  query: ActivityFeedQuery = {},
+) =>
   convexQuery(api.jobActivity.feed, {
-    ...activityFeedArgs(businessId, staffId),
+    ...activityFeedArgs(businessId, query),
     paginationOpts: { numItems: ACTIVITY_PAGE, cursor: null },
   })
 

@@ -662,6 +662,18 @@ async function seedFiles(
   return [...ids]
 }
 
+/** What each line of a job's history is about (`jobActivityTopics`), by the
+ * business: before the lines, so no topic outlives its line. */
+const clearJobActivityTopics: Step = (run) =>
+  sweep(run, 'jobActivityTopics', (n) =>
+    run.ctx.db
+      .query('jobActivityTopics')
+      .withIndex('by_businessId_and_topic_and_at', (q) =>
+        q.eq('businessId', run.business._id),
+      )
+      .take(n),
+  )
+
 /** Every job's history (`jobActivity`), by the business: before the jobs,
  * so no line outlives the job it is about. */
 const clearJobActivity: Step = (run) =>
@@ -767,6 +779,7 @@ const STEPS: Array<Step> = [
   clearCustomTemplates,
   clearReportSettings,
   clearProducts,
+  clearJobActivityTopics,
   clearJobActivity,
   clearJobs,
   clearClients,
@@ -1045,6 +1058,14 @@ export const status = internalQuery({
         await ctx.db
           .query('jobActivity')
           .withIndex('by_businessId_and_at', (q) =>
+            q.eq('businessId', businessId),
+          )
+          .take(STATUS_CAP)
+      ).length,
+      jobActivityTopics: (
+        await ctx.db
+          .query('jobActivityTopics')
+          .withIndex('by_businessId_and_topic_and_at', (q) =>
             q.eq('businessId', businessId),
           )
           .take(STATUS_CAP)

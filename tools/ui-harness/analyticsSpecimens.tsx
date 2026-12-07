@@ -322,6 +322,7 @@ function overview(
           }
           failed={opts.failed}
           onRetry={() => {}}
+          viewMode="everyone"
           onSearch={(next) => setSearch((prev) => ({ ...prev, ...next }))}
         >
           {(report || opts.breakdown) && (

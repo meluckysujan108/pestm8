@@ -43,7 +43,7 @@ test('the Job tab draws no empty or no-matches state under its group', () => {
   const text = read('routes/$businessSlug/job/index.tsx')
   expect(text).toMatch(/const unsentDrawn = unsentDay\.slots\.length > 0/)
   expect(text).toMatch(
-    /view === 'empty' \?[\s\S]*?!unsentDrawn && \(\s+<EmptyState\s+title="No jobs yet"/,
+    /view === 'empty' \?[\s\S]*?!unsentDrawn && \(\s+<EmptyState\s+title=\{mode === 'mine' \? 'No jobs for you yet' : 'No jobs yet'\}/,
   )
   expect(text).toMatch(
     /view === 'noMatches' \? \(\s+!unsentDrawn && \(\s+<NoMatches\s+hint="No jobs match these filters\."/,

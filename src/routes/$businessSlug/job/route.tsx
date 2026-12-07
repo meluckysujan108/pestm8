@@ -140,7 +140,9 @@ function RecurringJobFilters({
   const hydrated = useHydrated()
   const mode = useViewMode()
   const search = useRouterState({ select: (s) => s.location.search })
-  const { staffId, sort } = recurringJobFiltersOf(search)
+  const { staffId, sort } = recurringJobFiltersOf(search, {
+    offersPerson: mode !== 'mine',
+  })
   const byDate = search.view === 'date'
   // Warmed with the view by its loader (`warmRecurring`); never suspended
   // on here, where it would hold the switch.
