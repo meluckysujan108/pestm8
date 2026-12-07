@@ -367,6 +367,18 @@ export function filterSearchOf(
  * The person is the Week's and the Recurring view's filter too, so Kevin's
  * day, Kevin's week and Kevin's services are one choice. Status and service
  * are the day's alone.
+ *
+ * `offersPerson` false is My jobs, where every job shown is the viewer's and
+ * no filter offers a person: a person in the address is then no filter
+ * (§5: a person in the address is applied only where the filter offers one),
+ * and is taken out of it. One gets there without the view changing under the
+ * page, so the reset below never sees it: Back to a day opened from the week
+ * in Overview (`openDay` is a push that carries the person), or the switch
+ * made on another page and Back to the Schedule. Pest M8's owner, filtered to
+ * Kevin, came back to My jobs showing only the jobs Kevin was also going on,
+ * with no filter icon in the week to say why (Dec 2026). The sort by
+ * technician is the person picker's too: My jobs offers Time and Suburb, so
+ * it is by time there, and by technician again back in Overview.
  */
 export function useScheduleFilters<
   T extends DayJob & {
@@ -380,6 +392,7 @@ export function useScheduleFilters<
   onSearchChange,
   defaultStaffId = 'all',
   resetKey = '',
+  offersPerson = true,
 }: {
   jobs: Array<T>
   search: ScheduleFilterSearch
@@ -387,6 +400,8 @@ export function useScheduleFilters<
   onSearchChange: (next: ScheduleFilterSearch) => void
   defaultStaffId?: string
   resetKey?: string
+  /** Whether any filter offers a person: not in My jobs. */
+  offersPerson?: boolean
 }): ScheduleFilters<T> {
   /**
    * And start over when the view changes. Filtered to Kevin in Overview, then
@@ -422,17 +437,37 @@ export function useScheduleFilters<
     search.staff !== undefined ||
     search.service !== undefined
   const sortParam = search.sort
+  const shown = outdated ? {} : search
+  // A person left in the address where none is offered: taken out, the rest
+  // kept. One write, after the reset's if both are due, so neither undoes
+  // the other.
+  const strayPerson = !offersPerson && shown.staff !== undefined
   useEffect(() => {
     if (outdated && written) onSearchChange({ sort: sortParam })
-  }, [outdated, written, sortParam, onSearchChange])
+    else if (strayPerson)
+      onSearchChange({
+        status: search.status,
+        service: search.service,
+        sort: sortParam,
+      })
+  }, [
+    outdated,
+    written,
+    strayPerson,
+    search.status,
+    search.service,
+    sortParam,
+    onSearchChange,
+  ])
 
-  const shown = outdated ? {} : search
   const status: StatusFilter = shown.status ?? 'all'
   // Defaults to the viewer's own jobs on the phone, not everyone's —
   // "Everyone" is a deliberate switch there, not the starting point.
-  const staffId = shown.staff ?? defaultStaffId
+  const staffId = offersPerson ? (shown.staff ?? defaultStaffId) : 'all'
   const service = shown.service ?? 'all'
-  const sort = daySortOf(sortParam)
+  const sortAsked = daySortOf(sortParam)
+  const sort: DaySort =
+    !offersPerson && sortAsked === 'technician' ? 'time' : sortAsked
   const write = (
     next: Partial<{
       status: StatusFilter
@@ -440,16 +475,19 @@ export function useScheduleFilters<
       service: string
       sort: SortParam | undefined
     }>,
-  ) =>
+  ) => {
+    const filtered = filterSearchOf(
+      next.status ?? status,
+      next.staffId ?? staffId,
+      defaultStaffId,
+      next.service ?? service,
+    )
     onSearchChange({
-      ...filterSearchOf(
-        next.status ?? status,
-        next.staffId ?? staffId,
-        defaultStaffId,
-        next.service ?? service,
-      ),
+      ...filtered,
+      staff: offersPerson ? filtered.staff : undefined,
       sort: 'sort' in next ? next.sort : sortParam,
     })
+  }
 
   return {
     status,

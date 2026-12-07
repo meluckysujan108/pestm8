@@ -113,6 +113,75 @@ test('changing view starts the filters over', async ({ page }) => {
   await expect(page).not.toHaveURL(/[?&]staff=/)
 })
 
+/**
+ * The view can change with no Schedule on screen to start its filters over:
+ * a day opened from the week is a push that carries the person, and a switch
+ * made on another page leaves the Schedule's last address in the history.
+ * Back then lands on Kevin's filter in My jobs, where nothing offers a
+ * person. Pest M8's owner saw his own jobs gone, with no filter icon in the
+ * week to say why (Dec 2026).
+ */
+test('Back to a day opened in Overview, now in My jobs, drops the person', async ({
+  page,
+}) => {
+  const { owner, slug, ownerJobDay, subMembershipId } =
+    await ownerWithKevinsJob('view-back-week')
+
+  await signInViaUi(page, owner.email)
+  await page.goto(
+    `/${slug}/schedule?date=${ownerJobDay}&view=week&staff=${subMembershipId}`,
+  )
+  await expect(page.getByRole('heading', { name: 'Schedule' })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Whose jobs to show' }),
+  ).toBeEnabled()
+  // The day's own heading in the week: a push to that day.
+  await page.locator(`#week-day-${ownerJobDay} button`).first().click()
+  await expect(page).toHaveURL(/view=job/)
+  await expect(kevinsJob(page)).toBeVisible()
+  await expect(ownJob(page)).toBeHidden()
+
+  await choose(page, /My jobs/)
+  await expect(page.getByRole('heading', { name: 'My jobs' })).toBeVisible()
+  await expect(ownJob(page)).toBeVisible()
+
+  await page.goBack()
+  await expect(page).toHaveURL(/view=week/)
+  await expect(
+    page.locator(`#week-day-${ownerJobDay}`).getByText(/Termite Inspection/),
+  ).toHaveCount(1)
+  await expect(page).not.toHaveURL(/[?&]staff=/)
+})
+
+test('a switch made on another page, then Back, drops the person', async ({
+  page,
+}) => {
+  const { owner, slug, ownerJobDay, subMembershipId } =
+    await ownerWithKevinsJob('view-back-page')
+
+  await signInViaUi(page, owner.email)
+  await page.goto(
+    `/${slug}/schedule?date=${ownerJobDay}&staff=${subMembershipId}`,
+  )
+  await expect(kevinsJob(page)).toBeVisible()
+  await expect(ownJob(page)).toBeHidden()
+  const menu = page.getByRole('button', { name: 'Whose jobs to show' })
+  await expect(menu).toBeEnabled()
+
+  // In the app, not a fresh document, so the Schedule's address stays in
+  // the history behind Clients.
+  await page.getByRole('link', { name: 'Clients', exact: true }).first().click()
+  await expect(page).toHaveURL(/\/clients/)
+  await choose(page, /My jobs/)
+  // Saved before going back, so the Schedule opens already in My jobs.
+  await expect(menu).toContainText('My jobs')
+
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: 'My jobs' })).toBeVisible()
+  await expect(ownJob(page)).toBeVisible()
+  await expect(page).not.toHaveURL(/[?&]staff=/)
+})
+
 test('the choice belongs to this device: another sign-in opens in My jobs', async ({
   page,
   browser,

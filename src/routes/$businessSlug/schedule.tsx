@@ -537,6 +537,8 @@ function ScheduleBody({
     onSearchChange: setFilterSearch,
     defaultStaffId,
     resetKey: `${mode ?? ''}:${acting.membershipId}`,
+    // My jobs hides the person from every view's filters below.
+    offersPerson: mode !== 'mine',
   })
   const { staffId, filteredJobs } = filters
   // The Recurring view's sort, beside the day's in the one parameter.

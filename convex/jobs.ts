@@ -1301,6 +1301,15 @@ export const get = query({
         // `frequency` enum instead.
         interval: intervalOf(recurrence),
         active: recurrence.active,
+        // Who leads it: the sheet names them where it can't offer the stop.
+        leadMembershipId: recurrence.assignedMembershipId,
+        // Stopping it ends the whole Recurring Job, so it asks what
+        // `recurrences.stopFromJob` asks of the series (`requireEditableSeries`)
+        // as well as of this visit. Pest M8's staff member, also going on
+        // visits of the owner's Recurring Jobs, was offered Stop repeating on
+        // `canEdit` alone, and refused (Dec 2026). Absent from a backend
+        // before it; the sheet then reads `canEdit`, as it did.
+        canStop: canEdit && (await mayEditJob(ctx, env, recurrence)),
       },
       // No licence number: nothing renders it, and it is exactly the detail
       // the roster withholds from people who do not manage the team.

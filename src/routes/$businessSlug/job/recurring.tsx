@@ -5,9 +5,9 @@ import {
   RecurringView,
   warmRecurring,
 } from '#/components/schedule/RecurringView'
-import { useCan } from '#/lib/access'
+import { useCan, useViewMode } from '#/lib/access'
 import { searchParam } from '#/lib/routeQueries'
-import { RECURRING_JOB_SORTS } from '#/lib/jobViews'
+import { RECURRING_JOB_SORTS, recurringJobFiltersOf } from '#/lib/jobViews'
 
 export const Route = createFileRoute('/$businessSlug/job/recurring')({
   validateSearch: z.object({
@@ -46,6 +46,12 @@ function RecurringJobPage() {
   const canManageClients = useCan('clients.manage')
   const { jobId, view, staff, sort, series } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
+  const mode = useViewMode()
+  // As the section's filter icon reads it: no person in My jobs.
+  const filters = recurringJobFiltersOf(
+    { staff, sort },
+    { offersPerson: mode !== 'mine' },
+  )
 
   return (
     <>
@@ -53,8 +59,8 @@ function RecurringJobPage() {
         <RecurringView
           business={business}
           byDate={view === 'date'}
-          staffId={staff ?? 'all'}
-          sort={sort ?? 'toBook'}
+          staffId={filters.staffId}
+          sort={filters.sort}
           first={series}
           onClearFilters={() =>
             navigate({
