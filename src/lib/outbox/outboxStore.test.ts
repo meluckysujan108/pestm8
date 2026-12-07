@@ -30,6 +30,7 @@ import {
   keepOutboxItem,
   localNotesWork,
   markGotIt,
+  markPutBack,
   markSessionEnded,
   newRequestIdChange,
   onOutboxChanged,
@@ -2169,6 +2170,263 @@ describe('a booking the server moved (2c-J J3)', () => {
       const again = await outboxOf('u1', [sentMoved()])
       await pageFor(again, 'u2')
       expect(again.items.size).toBe(0)
+    })
+  })
+
+  describe('"Book as a new client instead"’s answer (2c-J J4)', () => {
+    let at = 0
+    beforeEach(() => {
+      at = Date.now() - 60_000
+    })
+    const sentMoved = (extra: Partial<OutboxItem> = {}) =>
+      itemFor('u1', {
+        state: 'sent',
+        sentAt: at,
+        result: { id: 'job-jane' },
+        booking: bookingFor({ property: { propertyId: P('p-jane') } }),
+        applied: APPLIED,
+        typed: TYPED,
+        ...extra,
+      })
+    const chainOn = (parent: OutboxItem) =>
+      itemFor('u1', {
+        dependsOn: parent.localId,
+        state: 'sent',
+        sentAt: at,
+        result: { id: 'job-child' },
+      })
+
+    test('put back (or answered as done): every booking of its chain, sent and the person’s, in one transaction; a refusal kept before goes', async () => {
+      const parent = sentMoved({ putBackRefused: 'JOB_MOVED' })
+      const child = chainOn(parent)
+      const waitingChild = itemFor('u1', { dependsOn: parent.localId })
+      const other = sentMoved()
+      const backend = await outboxOf('u1', [parent, child, waitingChild, other])
+      await pageFor(backend, 'u1')
+      const changed = vi.fn()
+      const stop = onOutboxChanged(changed)
+      const before = backend.done.length
+      expect(await markPutBack(child.localId, 'u1', { putBack: true })).toBe(
+        true,
+      )
+      stop()
+      expect(backend.done.slice(before)).toEqual(['updateWhere'])
+      for (const each of [parent, child]) {
+        const now = backend.items.get(each.localId)
+        expect(now?.putBack).toBe(true)
+        expect(now).not.toHaveProperty('putBackRefused')
+        expect(flagOf(now!, [...backend.items.values()], Date.now())).toBeNull()
+      }
+      // One not sent yet is left as it is, and is never flagged once sent:
+      // the booking it was made on was put back.
+      expect(backend.items.get(waitingChild.localId)).toEqual(waitingChild)
+      const later = {
+        ...waitingChild,
+        state: 'sent' as const,
+        sentAt: at,
+        result: { id: 'job-later' },
+      }
+      const all = [...backend.items.values()].map((each) =>
+        each.localId === later.localId ? later : each,
+      )
+      expect(flagOf(later, all, Date.now())).toBeNull()
+      expect(backend.items.get(other.localId)).toEqual(other)
+      expect(changed).toHaveBeenCalled()
+      // Someone else's: nothing.
+      expect(await markPutBack(other.localId, 'u2', { putBack: true })).toBe(
+        true,
+      )
+      expect(backend.items.get(other.localId)).toEqual(other)
+    })
+
+    test('put back with the others of the same caller the server carried (`with`): those too, sent and the person’s; never for NOT_ALLOWED, nor for a refusal of the one tapped as moved since (JOB_MOVED: gone from the site, it leaves them free to go)', async () => {
+      const tapped = sentMoved()
+      const mate = sentMoved({ result: { id: 'job-mate' } })
+      const unsent = itemFor('u1', { applied: APPLIED, typed: TYPED })
+      const theirs = itemFor('u2', {
+        state: 'sent',
+        sentAt: at,
+        result: { id: 'job-theirs' },
+        applied: APPLIED,
+        typed: TYPED,
+      })
+      const backend = await outboxOf('u1', [tapped, mate, unsent, theirs])
+      await pageFor(backend, 'u1')
+      const all = () => [...backend.items.values()]
+      for (const mark of [
+        { refused: 'JOB_MOVED' as const, with: [mate.localId] },
+        { noMove: true as const, with: [mate.localId] },
+      ]) {
+        await markPutBack(tapped.localId, 'u1', mark)
+        expect(backend.items.get(mate.localId)).toEqual(mate)
+      }
+      expect(
+        await markPutBack(tapped.localId, 'u1', {
+          putBack: true,
+          with: [mate.localId, unsent.localId, theirs.localId],
+        }),
+      ).toBe(true)
+      for (const each of [tapped, mate]) {
+        expect(backend.items.get(each.localId)?.putBack).toBe(true)
+        expect(
+          flagOf(backend.items.get(each.localId)!, all(), Date.now()),
+        ).toBe(null)
+      }
+      expect(backend.items.get(unsent.localId)).toEqual(unsent)
+      expect(backend.items.get(theirs.localId)).toEqual(theirs)
+    })
+
+    test('refused, with the others of the same caller the server would have carried (`with`, R7-1): each keeps that it was booked the same way (JOB_HAS_FOLLOW_UPS), whatever the code, as PestM8 refuses them so while the one tapped stays, their flags kept; a refusal of its own kept; never another person’s, nor one not sent', async () => {
+      for (const code of [
+        'JOB_HAS_FOLLOW_UPS',
+        'JOB_IN_SERIES',
+        'JOB_HAS_REPORT',
+        'JOB_INVOICED',
+        'JOB_PAID',
+        'NO_ACCESS',
+      ] as const) {
+        const tapped = sentMoved()
+        const mate = sentMoved({ result: { id: 'job-mate' } })
+        const madeOnMate = chainOn(mate)
+        const ownRefusal = sentMoved({
+          result: { id: 'job-own' },
+          putBackRefused: 'JOB_PAID',
+        })
+        const unsent = itemFor('u1', { applied: APPLIED, typed: TYPED })
+        const theirs = itemFor('u2', {
+          state: 'sent',
+          sentAt: at,
+          result: { id: 'job-theirs' },
+          applied: APPLIED,
+          typed: TYPED,
+        })
+        const backend = await outboxOf('u1', [
+          tapped,
+          mate,
+          madeOnMate,
+          ownRefusal,
+          unsent,
+          theirs,
+        ])
+        await pageFor(backend, 'u1')
+        expect(
+          await markPutBack(tapped.localId, 'u1', {
+            refused: code,
+            with: [
+              mate.localId,
+              madeOnMate.localId,
+              ownRefusal.localId,
+              unsent.localId,
+              theirs.localId,
+            ],
+          }),
+        ).toBe(true)
+        expect(backend.items.get(tapped.localId)?.putBackRefused).toBe(code)
+        const all = [...backend.items.values()]
+        for (const each of [mate, madeOnMate]) {
+          const now = backend.items.get(each.localId)!
+          expect(now.putBackRefused).toBe('JOB_HAS_FOLLOW_UPS')
+          expect(now.updatedAt).toBeGreaterThan(each.updatedAt)
+          expect(flagOf(now, all, Date.now())).not.toBeNull()
+        }
+        expect(backend.items.get(ownRefusal.localId)).toEqual(ownRefusal)
+        expect(backend.items.get(unsent.localId)).toEqual(unsent)
+        expect(backend.items.get(theirs.localId)).toEqual(theirs)
+      }
+    })
+
+    test('NOT_ALLOWED: that booking alone, its flag gone; the rest of its chain still flagged', async () => {
+      const parent = sentMoved()
+      const child = chainOn(parent)
+      const backend = await outboxOf('u1', [parent, child])
+      await pageFor(backend, 'u1')
+      expect(await markPutBack(child.localId, 'u1', { noMove: true })).toBe(
+        true,
+      )
+      const all = [...backend.items.values()]
+      expect(backend.items.get(child.localId)?.noMove).toBe(true)
+      expect(backend.items.get(parent.localId)).toEqual(parent)
+      expect(flagOf(backend.items.get(child.localId)!, all, Date.now())).toBe(
+        null,
+      )
+      expect(
+        flagOf(backend.items.get(parent.localId)!, all, Date.now()),
+      ).not.toBeNull()
+    })
+
+    test('refused: on every booking of the chain, the flag kept until Got it, and kept through a reload', async () => {
+      const parent = sentMoved()
+      const child = chainOn(parent)
+      const backend = await outboxOf('u1', [parent, child])
+      await pageFor(backend, 'u1')
+      expect(
+        await markPutBack(parent.localId, 'u1', {
+          refused: 'JOB_HAS_FOLLOW_UPS',
+        }),
+      ).toBe(true)
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)?.putBackRefused).toBe(
+          'JOB_HAS_FOLLOW_UPS',
+        )
+      }
+      const all = [...backend.items.values()]
+      expect(flagOf(all[0], all, Date.now())).not.toBeNull()
+      // The same again changes nothing, `updatedAt` included.
+      const stamped = backend.items.get(parent.localId)!.updatedAt
+      const changed = vi.fn()
+      const stop = onOutboxChanged(changed)
+      await markPutBack(parent.localId, 'u1', { refused: 'JOB_HAS_FOLLOW_UPS' })
+      stop()
+      expect(changed).not.toHaveBeenCalled()
+      expect(backend.items.get(parent.localId)?.updatedAt).toBe(stamped)
+      // A page load later: still there, and its chain kept for its flag.
+      await pageFor(backend, 'u1')
+      const read = await peekOutbox()
+      expect(
+        read !== 'error' &&
+          read.items.map((each) => each.putBackRefused).sort(),
+      ).toEqual(['JOB_HAS_FOLLOW_UPS', 'JOB_HAS_FOLLOW_UPS'])
+    })
+
+    test('refused for a reason of the job tapped alone (its report, invoice, payment, move or Recurring Job): that code on it; on every other of the chain, that it was booked with one that stays (`JOB_HAS_FOLLOW_UPS`), so none says its own job has what it hasn’t, or, the one tapped moved since, only that one booked with it was (`BOOKED_WITH_MOVED`), never that it is still there; who may edit stands for each', async () => {
+      for (const [code, others] of [
+        ['JOB_HAS_REPORT', 'JOB_HAS_FOLLOW_UPS'],
+        ['JOB_MOVED', 'BOOKED_WITH_MOVED'],
+        ['JOB_IN_SERIES', 'JOB_HAS_FOLLOW_UPS'],
+        ['JOB_INVOICED', 'JOB_HAS_FOLLOW_UPS'],
+        ['JOB_PAID', 'JOB_HAS_FOLLOW_UPS'],
+      ] as const) {
+        const parent = sentMoved()
+        const child = chainOn(parent)
+        const backend = await outboxOf('u1', [parent, child])
+        await pageFor(backend, 'u1')
+        expect(await markPutBack(child.localId, 'u1', { refused: code })).toBe(
+          true,
+        )
+        expect(backend.items.get(child.localId)?.putBackRefused).toBe(code)
+        expect(backend.items.get(parent.localId)?.putBackRefused).toBe(others)
+      }
+      const parent = sentMoved()
+      const child = chainOn(parent)
+      const backend = await outboxOf('u1', [parent, child])
+      await pageFor(backend, 'u1')
+      await markPutBack(parent.localId, 'u1', { refused: 'NO_ACCESS' })
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)?.putBackRefused).toBe(
+          'NO_ACCESS',
+        )
+      }
+    })
+
+    test('storage not answering: noted, and false', async () => {
+      const item = sentMoved()
+      const backend = await outboxOf('u1', [item])
+      await pageFor(backend, 'u1')
+      backend.unavailable = true
+      expect(await markPutBack(item.localId, 'u1', { putBack: true })).toBe(
+        false,
+      )
+      expect(notes('outbox-store-failed')).toEqual([{ op: 'put-back' }])
     })
   })
 })

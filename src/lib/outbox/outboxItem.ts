@@ -1,6 +1,6 @@
 import { dayKeyOf } from '../../../convex/lib/dates'
 import { withCallerLine } from '#/lib/callerLine'
-import { FLAG_KEEP_MS, OUTBOX_V, isReadable } from './outboxSet'
+import { FLAG_KEEP_MS, OUTBOX_V, SENT_KEEP_MS, isReadable } from './outboxSet'
 import type { FunctionArgs } from 'convex/server'
 import type { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -187,6 +187,37 @@ export type TypedBooking = {
 }
 
 /**
+ * Why the server kept a moved booking's job on the client it was moved onto
+ * when "Book as a new client instead" was pressed (2c-J J4; convex/jobs.ts
+ * `bookAsNewClient`, docs/plans/m6-undo-deferred.md): each a refusal that
+ * stands for every booking of its chain, so the button goes from all of them
+ * and the panel says why in its place (lib/outbox/bookedOn.ts
+ * `putBackRefusalWords`). `NOT_ALLOWED` is not one: it says the server
+ * knows no move on that one job, whose flag goes instead (`noMove`).
+ */
+export const PUT_BACK_REFUSALS = [
+  'JOB_HAS_FOLLOW_UPS',
+  'JOB_MOVED',
+  'JOB_IN_SERIES',
+  'JOB_HAS_REPORT',
+  'JOB_INVOICED',
+  'JOB_PAID',
+  'NO_ACCESS',
+] as const
+
+export type PutBackRefusal = (typeof PUT_BACK_REFUSALS)[number]
+
+/**
+ * The refusal a booking keeps (`putBackRefused`): the server's, on the one
+ * tapped and, where it stands for each, on every other of its chain; or,
+ * on every other where the one tapped was moved since (`JOB_MOVED`), the
+ * phone's own `BOOKED_WITH_MOVED`: that one has gone from the site, so
+ * never that the others are booked with one still there
+ * (outboxStore.ts `refusalOf`). Never sent anywhere.
+ */
+export type KeptRefusal = PutBackRefusal | 'BOOKED_WITH_MOVED'
+
+/**
  * Where an item is. `sending`: an attempt went and nothing has been heard
  * back, so it may already be booked, and it is locked until that is known.
  */
@@ -255,6 +286,20 @@ export type OutboxItem = {
   /** Got it was pressed on its "Booked on {client}" flag, here or on one of
    * its chain (`flagOf`). */
   gotIt?: true
+  /** "Book as a new client instead" went through for its chain (2c-J J4):
+   * the server put the move back, so the flag and the button go from every
+   * booking of it (`flagOf`). Set by the tap's answer, on each of the chain
+   * that is sent. */
+  putBack?: true
+  /** The server knows no move on this one's job (`NOT_ALLOWED` to "Book as
+   * a new client instead", 2c-J J4), or its live sheet shows it on another
+   * client by now (the office's, lib/outbox/bookedOn.ts `movedOffFlags`):
+   * its flag goes, it alone. */
+  noMove?: true
+  /** "Book as a new client instead" was refused for its chain (2c-J J4),
+   * with the server's reason (`KeptRefusal`): the button goes from every
+   * booking of it, the flag stays until Got it, and the panel says why. */
+  putBackRefused?: KeptRefusal
 }
 
 /**
@@ -319,10 +364,14 @@ export function waitedOn(
  * whose job, and what it was booked past, that one goes with as seen
  * (`Sender.seenBeside`), however long after, and after a reload; or one of
  * a chain (`chainOf`) any of which is flagged "Booked on {client}" (2c-J
- * J3, `flagOf`), for as long as it is. Where a sent one would otherwise go
- * (the page load's sweep, ten minutes after it was sent); not for a
- * refusal's booking the sheet takes off the phone, which only `waitedOn`
- * keeps (book.ts `leftDropChange`).
+ * J3, `flagOf`), for as long as it is; or one of a chain put back by "Book
+ * as a new client instead" (2c-J J4, `putBack`), for SENT_KEEP_MS after it
+ * was marked (`updatedAt`), so another tab with its sheet open reads the
+ * mark before it goes, and says the job is on a new client rather than
+ * only greying the panel. Where a sent one would otherwise go (the page
+ * load's sweep, ten minutes after it was sent); not for a refusal's booking
+ * the sheet takes off the phone, which only `waitedOn` keeps (book.ts
+ * `leftDropChange`).
  */
 export function keptForOthers(
   item: Pick<OutboxItem, 'localId' | 'dependsOn'>,
@@ -341,8 +390,13 @@ export function keptForOthers(
       )) ||
     // Flagged "Booked on {client}" (2c-J J3), it or one of its chain: the
     // whole chain stays for its seven days, or until Got it, as the flag
-    // of one made on it is read from the booking it was made on.
-    chainOf(item, all).some((each) => flagOf(each, all, now) !== null)
+    // of one made on it is read from the booking it was made on. Put back
+    // (2c-J J4): ten minutes from the mark, for every tab to read it.
+    chainOf(item, all).some(
+      (each) =>
+        flagOf(each, all, now) !== null ||
+        (each.putBack === true && now < each.updatedAt + SENT_KEEP_MS),
+    )
   )
 }
 
@@ -428,6 +482,11 @@ export type BookedOnFlag = {
  * made on another, on that one). A New site for
  * {client} sent on at that client's own site holds no `applied`, so is
  * never flagged.
+ *
+ * Nor once "Book as a new client instead" put the move back (2c-J J4): on
+ * it, or on the booking it was made on (`putBack`, marked on each of the
+ * chain), so one made on it and sent after says nothing of a move either;
+ * nor on one whose job the server knows no move on (`noMove`).
  */
 export function flagOf(
   item: OutboxItem,
@@ -440,7 +499,15 @@ export function flagOf(
     item.result === null ||
     item.sentAt === null ||
     item.gotIt === true ||
+    item.putBack === true ||
+    item.noMove === true ||
     now >= item.sentAt + FLAG_KEEP_MS
+  ) {
+    return null
+  }
+  if (
+    item.dependsOn !== undefined &&
+    all.some((other) => other.localId === item.dependsOn && other.putBack)
   ) {
     return null
   }

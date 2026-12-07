@@ -45,6 +45,7 @@ import {
   checkOutboxOwner,
   confirmStaleChange,
   endEditChange,
+  markPutBack,
   markSessionEnded,
   replaceChange,
   setOutboxBackendForTests,
@@ -1736,6 +1737,33 @@ describe('the server’s automatic move (2c-J J3)', () => {
     expect(stored(p, item)).toBeDefined()
     await vi.advanceTimersByTimeAsync(FLAG_KEEP_MS)
     p.sender.kick()
+    await flush()
+    expect(stored(p, item)).toBeUndefined()
+  })
+
+  test('put back by "Book as a new client instead" (2c-J J4): kept ten minutes from the mark, through the tidy the mark itself wakes, for another tab with its sheet open to read it; then let go, with nothing else to wake the sender', async () => {
+    const item = janeTyped()
+    const p = await phone([item])
+    p.convex.calls[0].reject(matched())
+    await flush()
+    p.convex.calls[1].resolve('job-jane')
+    await flush()
+    // An hour on: well past the ten minutes a sent one is kept, its flag
+    // keeping it.
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    p.sender.kick()
+    await flush()
+    expect(stored(p, item)).toBeDefined()
+    // The tap's answer, kept on the phone; its change wakes the sender.
+    expect(await markPutBack(item.localId, 'u1', { putBack: true })).toBe(true)
+    await p.model.refresh()
+    p.sender.kick()
+    await flush()
+    expect(stored(p, item)?.putBack).toBe(true)
+    await vi.advanceTimersByTimeAsync(SENT_KEEP_MS - 1_000)
+    expect(stored(p, item)).toBeDefined()
+    // Ten minutes from the mark: the sender's own wake lets it go.
+    await vi.advanceTimersByTimeAsync(1_000)
     await flush()
     expect(stored(p, item)).toBeUndefined()
   })

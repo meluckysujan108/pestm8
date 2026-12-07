@@ -9,7 +9,9 @@ import {
 import { useQueryClient } from '@tanstack/react-query'
 import { useAccess } from '#/lib/access'
 import { cameByHistory } from '#/lib/installPrompt'
+import { logConnection } from '#/lib/connectionLog'
 import { keeper } from '#/lib/offline/keeper'
+import { subscribeLineDown } from '#/lib/offline/useLineDown'
 import { lensOf } from '#/lib/offline/keptSet'
 import { signedInUserId } from '#/lib/rootState'
 import { rq } from '#/lib/routeQueries'
@@ -26,7 +28,28 @@ import {
 } from './latchSlots'
 import { browserLocks, offerLock, takeLock } from './outboxLocks'
 import { firstDrawOffers, listAddRule } from './outboxList'
-import { bookedOnCards, bookedOnSheetOf } from './bookedOn'
+import {
+  BOOK_AS_NEW_NO_MOVE,
+  BOOK_AS_NEW_NO_SIGNAL,
+  bookAsNewConfirm,
+  bookAsNewFailed,
+  bookAsNewLocked,
+  bookAsNewWaiting,
+  bookedAsNew,
+  bookedOnCards,
+  bookedOnSheetOf,
+  movedOffFlags,
+  putBackRefusalWords,
+} from './bookedOn'
+import {
+  LIVE_LOCKS,
+  ROW_GATES,
+  bookAsNewAnswer,
+  bookAsNewClientOf,
+  bookAsNewOf,
+  liveLockFor,
+  siteMatesOf,
+} from './bookAsNew'
 import { flagOf, newRequestId } from './outboxItem'
 import { bookingDay, outboxRow } from './outboxRow'
 import { OUTBOX_ENABLED, isReadable } from './outboxSet'
@@ -36,6 +59,7 @@ import {
   keptBefore,
   localNotesWork,
   markGotIt,
+  markPutBack,
   outboxReadable,
   sentBeforeThisLoad,
 } from './outboxStore'
@@ -44,12 +68,14 @@ import { sender } from './sender'
 import { dayKeyOf } from '../../../convex/lib/dates'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { JobRow } from '#/components/schedule/JobCard'
-import type { BookedOnWords, FlaggedJob } from './bookedOn'
+import type { BookAsNewRow, BookedOnWords, FlaggedJob } from './bookedOn'
+import type { BookAsNewAnswer, BookAsNewState, LiveLock } from './bookAsNew'
+import type { NewClientArgs } from '#/components/clients/NewClientFields'
 import type { BookingDraft, BookingPath, BookingSheet } from './book'
 import type { ItemDeps } from './itemActions'
 import type { DayRow } from '#/lib/offline/keeper'
 import type { DrawnSlot, ForeignLatch, LatchRow, SlotLatch } from './latchSlots'
-import type { BookingCall, OutboxItem } from './outboxItem'
+import type { BookingCall, KeptRefusal, OutboxItem } from './outboxItem'
 import type { HeldLock } from './outboxLocks'
 import type { RosterPerson } from './outboxRow'
 
@@ -269,14 +295,56 @@ export function useBookedOnCards(
 export type BookedOnSheet = {
   words: BookedOnWords
   /** Got it pressed, here or in another tab, or its seven days up; or
-   * nobody signed in to press it for. */
+   * nobody signed in to press it for; or put back by "Book as a new client
+   * instead" (2c-J J4), or its call out. */
   done: boolean
   /** The last Got it wasn't kept in time: the phone's storage didn't
    * answer within STORE_OP_MS (`markGotIt`), and may still keep it. Till
    * the next press. */
   failed: boolean
   gotIt: () => void
+  /** "Book as a new client instead" (2c-J J4): its row, or null where the
+   * panel has none (`ROW_GATES`, decided as it is first drawn). */
+  bookAsNew: BookAsNewRow | null
 }
+
+/** What "Book as a new client instead" (2c-J J4) needs of the live sheet:
+ * none on the copy kept on the phone, which has no line to PestM8. */
+export type BookedOnLive = {
+  /** Whether the person may change the job (the server's `canEdit`). */
+  canEdit: boolean
+  /** Why the server would refuse it, as the sheet shows the job: a
+   * Recurring Job's visit, invoiced, paid, or with a report
+   * (lib/outbox/bookAsNew.ts `liveLockOf`); null or absent for none. The
+   * job on another client by now the panel reads itself, from the job's
+   * client (`liveLockFor`). */
+  locked?: LiveLock | null
+  /** The job's site's reports, as its Report & photos card lists them
+   * (`reports.listByProperty`); undefined while the sheet still asks. One on
+   * another job booked with it there the panel reads itself
+   * (`liveLockFor`, `BOOKED_WITH_REPORT`). */
+  reports?: ReadonlyArray<{ jobId?: string }>
+  /** The sheet is still asking PestM8 for what `locked` reads (the job's
+   * reports): the button greyed out till it has, never offered on a guess
+   * the answer may refuse. */
+  asking?: boolean
+  /** The job sheet's own call: `jobs.update` with `newClient` alone, for
+   * the job the sheet shows, failing fast with no signal; never the
+   * outbox's. */
+  send: (newClient: NewClientArgs) => Promise<unknown>
+}
+
+/** What a tap on "Book as a new client instead" came to, kept for the
+ * opening, from this tab's answer or the phone's storage (another tab's):
+ * ranked, so a later one only ever says more (`OUTCOME_RANK`). */
+type BookAsNewOutcome =
+  | { kind: 'put-back' }
+  | { kind: 'refused'; code: KeptRefusal }
+  | { kind: 'no-move' }
+
+const OUTCOME_RANK = { 'no-move': 1, refused: 2, 'put-back': 3 } as const
+
+const noLine = () => () => {}
 
 /**
  * The "Booked on" panel of the job open (`job`: which it is and whose, once
@@ -288,35 +356,157 @@ export type BookedOnSheet = {
  * the phone's bookings read later than that (a reload opening on the job,
  * a slow read) leave it out of this opening. After Got it the panel stays,
  * done, until the sheet is opened again. Null with keeping switched off.
+ *
+ * Its "Book as a new client instead" (2c-J J4): the row decided with the
+ * panel, there where the gate is one it can be offered from (`ROW_GATES`),
+ * then the button or its line in it as the gate says, asked again on every
+ * change to the phone's bookings and to the line (`bookAsNewOf`). `live`:
+ * the live sheet's, null on the copy kept on the phone. With a panel drawn,
+ * the live sheet showing the job on another client than the one it names
+ * (the kept copy drew it, or the office moved the job with the sheet open),
+ * at another of that client's sites than it was booked at, or with a report
+ * on another job booked with it there, is a refusal the phone can see
+ * (`liveLockFor`): its line, nothing sent. Where a tap whose answer the
+ * phone never kept leaves it (`putBackWithChain`: on a client with the name
+ * typed at the address typed, alone in its chain or still at the site the
+ * chain was booked at), the button, as a tap is answered as done.
+ *
+ * And no panel this opening, the live sheet showing the job on a client
+ * other than the one a flagged booking of the phone's moved it onto
+ * (`movedOffFlags`): where a tap whose answer the phone never kept leaves
+ * it (`putBackWithChain`), that booking and its chain are marked put back;
+ * anywhere else (the office since), another client of the same name at
+ * another address included, and one of a chain on a client with the name
+ * typed at another site than the chain's, that booking alone (`noMove`),
+ * the rest of its chain still flagged where the move put them. Either way
+ * its card's line goes too.
  */
 export function useBookedOnSheet(
   businessId: Id<'businesses'>,
   job: FlaggedJob | null,
+  live: BookedOnLive | null = null,
 ): BookedOnSheet | null {
   const items = useOutboxItems(businessId, { sentBefore: true })
-  // `since`: when the sheet first had the job; `words` once decided.
+  // The button's gate reads a newer build's bookings too (`foreign`), by
+  // what every build keeps of them, so one of the chain saved by it and
+  // not sent yet holds the button back as this build's would (U7).
+  const every = useOutboxItems(businessId, { sentBefore: true, foreign: true })
+  // Why the line to PestM8 is down, for the button (the keeper's: no
+  // network, or the socket not back in time), followed as the app's signal
+  // captions follow it (`useLineDown`); null while it is up. Nothing
+  // followed with keeping switched off.
+  const down = useSyncExternalStore(
+    OUTBOX_ENABLED ? subscribeLineDown : noLine,
+    () => (OUTBOX_ENABLED ? keeper.downReason() : null),
+    () => null,
+  )
+  // `since`: when the sheet first had the job; `words` once decided, with
+  // the row (`reserve`: the lines held unseen in it) or null for none.
   const [decided, setDecided] = useState<{
     since: number
     words?: BookedOnWords | null
+    row?: { reserve: ReadonlyArray<string> } | null
   } | null>(null)
   const [pressed, setPressed] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [outcome, setOutcome] = useState<BookAsNewOutcome | null>(null)
+  const [pending, setPending] = useState(false)
+  const [tapFailed, setTapFailed] = useState<string | null>(null)
+  const [unsure, setUnsure] = useState(false)
+  const out = useRef(false)
+  // Whether the latest drawing has an answer for the flag (`failed`'s
+  // terms), read when a call out fails.
+  const answered = useRef(false)
+  const gateOf = (words: BookedOnWords) =>
+    bookAsNewOf(words.localId, every ?? [], Date.now(), {
+      canEdit: live?.canEdit,
+      online: live !== null && down === null,
+      // The job's client first, as the server asks: on another by now (the
+      // panel drawn by the kept copy, or the office moving it with the
+      // sheet open), JOB_MOVED, nothing sent and nothing kept; then its
+      // site, then the job itself, then a report on another job booked
+      // with it there.
+      locked:
+        live === null || job === null
+          ? null
+          : liveLockFor(
+              words.localId,
+              every ?? [],
+              words.clientId,
+              job,
+              live.locked ?? null,
+              live.reports,
+            ),
+    })
+  const asking = live?.asking === true
   if (OUTBOX_ENABLED && job !== null && decided?.words === undefined) {
     const now = Date.now()
     const since = decided?.since ?? now
     if (items !== null) {
+      const words =
+        now - since <= ADD_AFTER_DRAW_MS
+          ? bookedOnSheetOf(items, job, now)
+          : null
+      const first = words === null ? null : gateOf(words)
       setDecided({
         since,
-        words:
-          now - since <= ADD_AFTER_DRAW_MS
-            ? bookedOnSheetOf(items, job, now)
-            : null,
+        words,
+        row:
+          words === null || first === null || !ROW_GATES.has(first.gate)
+            ? null
+            : { reserve: reserveOf(first, words) },
       })
     } else if (decided === null) {
       setDecided({ since })
     }
   }
   const words = decided?.words ?? null
+  const state = words === null || items === null ? null : gateOf(words)
+  // The flagged one-offs the live sheet shows on another client by now,
+  // where it has no panel for them (`movedOffFlags`), each with how much of
+  // its flag goes: its chain (`+`), or it alone (`-`), a newer build's
+  // counted in its chain, as the button's gate counts it (`liveLockFor`).
+  const movedOff =
+    OUTBOX_ENABLED &&
+    live !== null &&
+    job !== null &&
+    decided?.words === null &&
+    items !== null &&
+    every !== null
+      ? movedOffFlags(every, job, Date.now())
+          .map((each) => `${each.chain ? '+' : '-'}${each.localId}`)
+          .join(' ')
+      : ''
+  useEffect(() => {
+    if (movedOff === '') return
+    const userId = signedInUserId()
+    if (userId === null) return
+    for (const each of movedOff.split(' ')) {
+      void markPutBack(
+        each.slice(1),
+        userId,
+        each.startsWith('+') ? { putBack: true } : { noMove: true },
+      )
+    }
+  }, [movedOff])
+  // What another tab's tap kept, or this tab's, once the phone has it.
+  const seen: BookAsNewOutcome | null =
+    state === null
+      ? null
+      : state.putBack
+        ? { kind: 'put-back' }
+        : state.refused !== null
+          ? { kind: 'refused', code: state.refused }
+          : state.noMove
+            ? { kind: 'no-move' }
+            : null
+  if (
+    decided?.row &&
+    seen !== null &&
+    (outcome === null || OUTCOME_RANK[seen.kind] > OUTCOME_RANK[outcome.kind])
+  ) {
+    setOutcome(seen)
+  }
   if (words === null) return null
   const flagged =
     items?.some(
@@ -324,17 +514,33 @@ export function useBookedOnSheet(
         item.localId === words.localId &&
         flagOf(item, items, Date.now()) !== null,
     ) ?? false
+  // Answered for since: an answer kept (here or in another tab), Got it,
+  // or the flag gone. A failure has nothing left to say then.
+  const hasAnswer = outcome !== null || pressed || !flagged
+  answered.current = hasAnswer
   // Nobody signed in, nobody's flag to clear: greyed out, never a press
   // that does nothing.
   const userId = signedInUserId()
+  const booked = outcome?.kind === 'put-back' ? outcome : null
+  const row = decided?.row ?? null
+  // Kept on the phone for the chain, as Got it is; should its storage not
+  // answer in time, the panel says so (`BOOK_AS_NEW_UNSURE`), keeping what
+  // the server answered for the opening.
+  const keep = (who: string, mark: Parameters<typeof markPutBack>[2]) => {
+    void markPutBack(words.localId, who, mark).then((marked) => {
+      if (!marked) setUnsure(true)
+    })
+  }
   return {
     words,
-    done: pressed || !flagged || userId === null,
+    done: pressed || !flagged || userId === null || pending || booked !== null,
     failed,
     gotIt: () => {
       if (userId === null) return
       setPressed(true)
       setFailed(false)
+      // An answer: Book as a new client instead's last failure goes.
+      setTapFailed(null)
       // Kept on the phone alone: nothing to wait for but its storage.
       // Should that not answer in time, the buttons come back and the
       // panel says so (`GOT_IT_UNSURE`): it may yet keep it.
@@ -344,7 +550,201 @@ export function useBookedOnSheet(
         setFailed(true)
       })
     },
+    bookAsNew:
+      row === null
+        ? null
+        : {
+            now: pending
+              ? { kind: 'button', greyed: true }
+              : outcome !== null
+                ? outcome.kind === 'put-back'
+                  ? { kind: 'button', greyed: true }
+                  : {
+                      kind: 'line',
+                      text:
+                        outcome.kind === 'refused'
+                          ? putBackRefusalWords(outcome.code, words)
+                          : BOOK_AS_NEW_NO_MOVE,
+                    }
+                : state === null
+                  ? { kind: 'button', greyed: true }
+                  : nowOf(state, words, pressed, asking),
+            reserve: row.reserve,
+            pending,
+            // Said till anything answers since (`hasAnswer`), and till it
+            // is asked again (`clear`).
+            failed: hasAnswer ? null : tapFailed,
+            unsure,
+            booked: booked === null ? null : bookedAsNew(words),
+            confirm: bookAsNewConfirm(words),
+            clear: () => setTapFailed(null),
+            press: async () => {
+              // A second tap while the first is out does nothing.
+              if (out.current || items === null) return 'gone'
+              const asked = gateOf(words)
+              if (asked.gate === 'no-signal') {
+                // A network with no answer from PestM8 is not "no signal".
+                setTapFailed(
+                  bookAsNewFailed(
+                    down === 'unreachable' ? 'unreachable' : 'offline',
+                  ),
+                )
+                return 'failed'
+              }
+              const newClient = bookAsNewClientOf(words.localId, items)
+              // Those the server carries with it, as the phone holds them
+              // as it goes: marked put back with the chain once it has, or
+              // refused with it, as PestM8 then refuses them on their own.
+              const carried = siteMatesOf(words.localId, items).map(
+                (each) => each.localId,
+              )
+              if (
+                asked.gate !== 'offer' ||
+                asking ||
+                pressed ||
+                newClient === null ||
+                live === null ||
+                userId === null
+              ) {
+                return 'gone'
+              }
+              out.current = true
+              setPending(true)
+              setTapFailed(null)
+              let answer: BookAsNewAnswer
+              try {
+                await live.send(newClient)
+                answer = bookAsNewAnswer(null)
+              } catch (error) {
+                answer = bookAsNewAnswer(error)
+              }
+              out.current = false
+              setPending(false)
+              logConnection('outbox-book-as-new', {
+                answer: answer.kind,
+                ...('code' in answer && answer.code !== null
+                  ? { code: answer.code }
+                  : {}),
+                n: asked.total,
+                ...(carried.length > 0 && { mates: carried.length }),
+              })
+              // The server has answered whatever the phone's storage does,
+              // so this opening says so either way (`keep`).
+              switch (answer.kind) {
+                case 'put-back':
+                  setOutcome({ kind: 'put-back' })
+                  keep(userId, { putBack: true, with: carried })
+                  return 'booked'
+                case 'no-move':
+                  setOutcome({ kind: 'no-move' })
+                  keep(userId, { noMove: true })
+                  return 'kept'
+                case 'refused':
+                  setOutcome({ kind: 'refused', code: answer.code })
+                  keep(userId, { refused: answer.code, with: carried })
+                  return 'kept'
+                case 'failed':
+                  // Answered for while it was out (Got it, or a tap, in
+                  // another tab; its seven days up): a failure would go
+                  // unsaid, so the confirm closes on what the panel says
+                  // now, never held up with no reason.
+                  if (answered.current) return 'gone'
+                  setTapFailed(bookAsNewFailed(answer.code))
+                  return 'failed'
+              }
+            },
+          },
   }
+}
+
+/**
+ * The lines a row holds unseen from its first drawing (`reserve`), so the
+ * row is as tall as the tallest from the start and nothing under the panel
+ * moves as they take the button's place: the first line it drew; drawn
+ * waiting for bookings not sent yet, each it can turn into as they are sent
+ * or taken off the phone one by one (`bookAsNewWaiting`, fewer waiting, and
+ * fewer of them all, worded for the same caller's too where those were
+ * waiting); and those that can come with no tap here, the line
+ * going down (`no-signal`), the live sheet saying the person can't edit the
+ * job (`not-editable`), or showing the job as the server would refuse it
+ * (`liveLockFor`, `liveLockOf`: on another client by now, at another
+ * site, a Recurring Job's visit, invoiced, paid, with a report, or another
+ * job booked with it there with one), after the kept copy drew the row, or
+ * as the job changes. An answer's line (a refusal,
+ * here or in another tab) isn't held here: it follows a tap, as the failed
+ * line under the panel's buttons does; but once the question is closed
+ * with the call out, when the answer has no tap to follow, the panel holds
+ * every answer's room from then on (schedule/BookedOn.tsx,
+ * `bookAsNewAnswers`).
+ */
+function reserveOf(
+  first: BookAsNewState,
+  words: BookedOnWords,
+): ReadonlyArray<string> {
+  const waiting: Array<string> = []
+  if (first.gate === 'chain-waiting') {
+    const all = first.total + first.mates
+    // Drawn waiting for others of the same caller too, worded so till the
+    // last of them is sent, then as those booked with it.
+    const callers =
+      first.matesWaiting > 0 ? [undefined, words.clientName] : [undefined]
+    for (let left = 1; left <= first.waiting; left++) {
+      // One taken off the phone takes one from them all; one sent, none.
+      const gone = first.waiting - left
+      for (let of = all - gone; of <= all; of++) {
+        for (const caller of callers) {
+          waiting.push(bookAsNewWaiting(left, of, caller))
+        }
+      }
+    }
+  }
+  const lines = [
+    lineOf(first, words),
+    ...waiting,
+    BOOK_AS_NEW_NO_SIGNAL,
+    putBackRefusalWords('NO_ACCESS', words),
+    ...LIVE_LOCKS.map(bookAsNewLocked),
+  ]
+  return [...new Set(lines.filter((line) => line !== null))]
+}
+
+/** The line a gate puts in the button's place, or null for the button. */
+function lineOf(state: BookAsNewState, words: BookedOnWords): string | null {
+  switch (state.gate) {
+    case 'chain-waiting':
+      return bookAsNewWaiting(
+        state.waiting,
+        state.total + state.mates,
+        state.matesWaiting > 0 ? words.clientName : undefined,
+      )
+    case 'no-signal':
+      return BOOK_AS_NEW_NO_SIGNAL
+    case 'refused':
+      return state.refused !== null
+        ? putBackRefusalWords(state.refused, words)
+        : state.locked !== null
+          ? bookAsNewLocked(state.locked)
+          : null
+    case 'not-editable':
+      return putBackRefusalWords('NO_ACCESS', words)
+    default:
+      return null
+  }
+}
+
+/** What the row holds by the gate alone: the button, offered or greyed
+ * out (Got it pressed, nothing to offer by now, or the sheet still asking
+ * for what the gate reads: `asking`), or a line. */
+function nowOf(
+  state: BookAsNewState,
+  words: BookedOnWords,
+  gotIt: boolean,
+  asking: boolean,
+): BookAsNewRow['now'] {
+  const line = gotIt ? null : lineOf(state, words)
+  return line !== null
+    ? { kind: 'line', text: line }
+    : { kind: 'button', greyed: gotIt || asking || state.gate !== 'offer' }
 }
 
 /**

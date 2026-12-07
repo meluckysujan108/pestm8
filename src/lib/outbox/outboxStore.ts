@@ -25,9 +25,11 @@ import type {
   BookingArgs,
   CheckRefusal,
   ItemChecks,
+  KeptRefusal,
   OutboxDisplay,
   OutboxItem,
   OutboxState,
+  PutBackRefusal,
   TypedBooking,
 } from './outboxItem'
 import type { OutboxKind } from './outboxSet'
@@ -2191,6 +2193,124 @@ export async function markGotIt(
   )
   if (marked === 'error') {
     logConnection('outbox-store-failed', { op: 'got-it' })
+    return false
+  }
+  if (marked > 0) notifyChanged()
+  return true
+}
+
+/**
+ * What the answer to "Book as a new client instead" (2c-J J4) keeps:
+ * `putBack`, done (or answered as done), with `with`, the person's other
+ * bookings the server carried with it (lib/outbox/bookAsNew.ts
+ * `siteMatesOf`); `noMove`, NOT_ALLOWED, for the booking tapped alone;
+ * `refused`, a refusal that stands for its chain (`bookAsNewAnswer`), with
+ * `with`, those same others, which the server would have carried and so
+ * refuses on their own while the one tapped stays.
+ */
+export type PutBackMark =
+  | { putBack: true; with?: ReadonlyArray<string> }
+  | { noMove: true }
+  | { refused: PutBackRefusal; with?: ReadonlyArray<string> }
+
+/**
+ * The answer to "Book as a new client instead", tapped on the flag of
+ * `localId` (2c-J J4), as one transaction reads the phone: `putBack` and
+ * `refused` on every booking of its chain (`chainOf`), each with its own
+ * reason (`refusalOf`), and on those it names `with` too, `noMove` on that
+ * one alone; each only where it is sent, `userId`'s and this build reads,
+ * as Got it is (`gotItDecision`), and only where it changes something. Put
+ * back answers for any refusal kept before it. Null for every other.
+ *
+ * Refused, those named `with` (the person's others of the same caller at
+ * the site, `siteMatesOf`) keep `JOB_HAS_FOLLOW_UPS`: the server hands the
+ * site over only with every job there that came of a move onto that
+ * client, and the one tapped stays, so a tap on one of them would leave
+ * the caller on two clients, and PestM8 refuses it so (convex/jobs.ts
+ * `siteToHandOver`, `followUpsAt`). A refusal of its own kept before
+ * stays, as its own job's reason. Not where the one tapped was moved since
+ * (`JOB_MOVED`): it has gone from the site, and leaves them free to go.
+ */
+export function putBackDecision(
+  localId: string,
+  userId: string,
+  mark: PutBackMark,
+  now: number,
+): (item: OutboxItem, all: ReadonlyArray<OutboxItem>) => OutboxItem | null {
+  return (item, all) => {
+    const tapped = all.find((each) => each.localId === localId)
+    if (
+      tapped === undefined ||
+      item.userId !== userId ||
+      tapped.userId !== userId ||
+      !isReadable(item) ||
+      item.state !== 'sent'
+    ) {
+      return null
+    }
+    // Always later than it was, the clock set back included: another tab
+    // takes a booking in again only once its `updatedAt` has changed
+    // (outbox.ts `take`).
+    const updatedAt = Math.max(item.updatedAt + 1, now)
+    if ('noMove' in mark) {
+      return item.localId === localId && item.noMove !== true
+        ? { ...item, noMove: true, updatedAt }
+        : null
+    }
+    const inChain = chainOf(tapped, all).some(
+      (each) => each.localId === item.localId,
+    )
+    if (!inChain && mark.with?.includes(item.localId) !== true) return null
+    if ('putBack' in mark) {
+      if (item.putBack === true) return null
+      const { putBackRefused: _refused, ...rest } = item
+      return { ...rest, putBack: true, updatedAt }
+    }
+    if (!inChain) {
+      return mark.refused === 'JOB_MOVED' ||
+        item.putBack === true ||
+        item.putBackRefused !== undefined
+        ? null
+        : { ...item, putBackRefused: 'JOB_HAS_FOLLOW_UPS', updatedAt }
+    }
+    const refused = refusalOf(mark.refused, item.localId === localId)
+    return item.putBack === true || item.putBackRefused === refused
+      ? null
+      : { ...item, putBackRefused: refused, updatedAt }
+  }
+}
+
+/**
+ * The refusal a booking of the chain keeps (`putBackRefused`), each its own
+ * reason, so its panel says what is true of its own job: the one tapped,
+ * the server's code; every other, that it was booked with one that stays
+ * (`JOB_HAS_FOLLOW_UPS`, whose words name the others at its site), as a
+ * report, an invoice, a payment or a Recurring Job is the tapped job's
+ * alone, and that job stays at the site. Not where the tapped job was moved
+ * since (`JOB_MOVED`): it has gone from the site, maybe off the client, so
+ * every other says only that one booked with it was moved
+ * (`BOOKED_WITH_MOVED`). `NO_ACCESS`, who may edit, stands for each as it
+ * is.
+ */
+function refusalOf(code: PutBackRefusal, tapped: boolean): KeptRefusal {
+  if (tapped || code === 'NO_ACCESS') return code
+  return code === 'JOB_MOVED' ? 'BOOKED_WITH_MOVED' : 'JOB_HAS_FOLLOW_UPS'
+}
+
+/** The answer to "Book as a new client instead" on the flag of `localId`
+ * (`putBackDecision`), kept within STORE_OP_MS: whether it landed. */
+export async function markPutBack(
+  localId: string,
+  userId: string,
+  mark: PutBackMark,
+  now = Date.now(),
+): Promise<boolean> {
+  const marked = await withinMs(
+    STORE_OP_MS,
+    backend.updateWhere(putBackDecision(localId, userId, mark, now)),
+  )
+  if (marked === 'error') {
+    logConnection('outbox-store-failed', { op: 'put-back' })
     return false
   }
   if (marked > 0) notifyChanged()
