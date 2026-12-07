@@ -822,6 +822,22 @@ const PLAN = {
   // A card's forecast on its way and landed: each the same height.
   'jobcard-weather': { full: true },
   jobdetail: { before: async (p) => p.waitForTimeout(900) },
+  // The Repeats row: Stop repeating for its lead, and who may stop it for
+  // someone going on a visit of it.
+  'jobdetail-repeats': {
+    before: async (p) => {
+      await p.waitForTimeout(900)
+      await p.getByText('Repeats', { exact: true }).scrollIntoViewIfNeeded()
+      await p.waitForTimeout(300)
+    },
+  },
+  'jobdetail-repeats-not-lead': {
+    before: async (p) => {
+      await p.waitForTimeout(900)
+      await p.getByText('Repeats', { exact: true }).scrollIntoViewIfNeeded()
+      await p.waitForTimeout(300)
+    },
+  },
   // Three services and a note: the title, the Notes section, and a report
   // shortcut for each form the job produces.
   'jobdetail-services': { before: async (p) => p.waitForTimeout(900) },

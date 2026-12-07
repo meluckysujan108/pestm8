@@ -265,6 +265,7 @@ import {
   FLAGGED_JOB_NOTES,
   JOBS,
   MEMBERS,
+  NOT_LEAD,
   PAYMENT_JOBS,
   SAMPLE_LOGO,
   TZ,
@@ -5169,6 +5170,10 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'activity-more': activity('ja3'),
   'activity-unmatch': activity('ja4'),
   'jobdetail-completed': jobDetail('jp3'),
+  // A visit of a Recurring Job: the viewer's own, with Stop repeating; and
+  // one Kevin leads, whose visit the viewer may change but not stop.
+  'jobdetail-repeats': jobDetail('j4'),
+  'jobdetail-repeats-not-lead': jobDetail(`j4${NOT_LEAD}`),
   'payment-ask': PaymentAskSpecimen,
   'payment-offered': PaymentOffered,
   'payment-offered-other': PaymentOfferedOther,

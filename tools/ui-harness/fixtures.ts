@@ -504,11 +504,17 @@ export const PAYMENT_JOBS = [
   price: over.payment.paid + over.payment.owing,
 }))
 
+/** A job's id with this after it: the visit opened by someone going on it,
+ * whose it is to change but not its Recurring Job to stop (`canStop`). */
+export const NOT_LEAD = ':not-lead'
+
 function jobGet(args: { jobId: string }) {
   if (args.jobId === 'loading') return undefined
+  const notLead = args.jobId.endsWith(NOT_LEAD)
+  const jobId = notLead ? args.jobId.slice(0, -NOT_LEAD.length) : args.jobId
   const row =
-    PAYMENT_JOBS.find((j) => j._id === args.jobId) ??
-    JOBS.find((j) => j._id === args.jobId) ??
+    PAYMENT_JOBS.find((j) => j._id === jobId) ??
+    JOBS.find((j) => j._id === jobId) ??
     JOBS[1]
   return {
     ...row,
@@ -545,6 +551,10 @@ function jobGet(args: { jobId: string }) {
           _id: row.recurrenceId,
           interval: { count: 3, unit: 'month' },
           active: true,
+          // Not the viewer's to stop: someone else's on the roster leads it
+          // (the viewer leading it is the owner in another's account).
+          leadMembershipId: notLead ? 'm_kev' : row.assignedMembershipId,
+          canStop: !notLead,
         }
       : null,
     assignee: {

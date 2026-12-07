@@ -290,6 +290,19 @@ describe('stopping a repeating service', () => {
       assignedMembershipId: s.kevinMembershipId,
     })
 
+    // The sheet asks first, so it never offers what this refuses: his visit
+    // to change, Terence's Recurring Job to stop.
+    const kevinsSheet = await s.kevin.as.query(api.jobs.get, {
+      businessId: s.coastal.businessId,
+      jobId: covered._id,
+    })
+    expect(kevinsSheet?.canEdit).toBe(true)
+    expect(kevinsSheet?.recurrence).toMatchObject({
+      active: true,
+      canStop: false,
+      leadMembershipId: s.coastal.ownerMembershipId,
+    })
+
     await expect(
       s.kevin.as.mutation(api.recurrences.stopFromJob, {
         businessId: s.coastal.businessId,
@@ -299,6 +312,54 @@ describe('stopping a repeating service', () => {
 
     const stillActive = await s.t.run(async (ctx) => ctx.db.get(recurrenceId))
     expect(stillActive?.active).toBe(true)
+
+    // Terence, who leads it, is offered the stop on the same visit.
+    const terencesSheet = await s.terence.as.query(api.jobs.get, {
+      businessId: s.coastal.businessId,
+      jobId: covered._id,
+    })
+    expect(terencesSheet?.recurrence?.canStop).toBe(true)
+  })
+
+  test('going along on a visit is not authority over the series either', async () => {
+    // Pest M8, Dec 2026: Kevin "also going" on visits of Terence's Recurring
+    // Jobs was offered Stop repeating, and refused without a word.
+    const s = await twoBusinesses()
+    const recurrenceId = await s.terence.as.mutation(api.recurrences.create, {
+      businessId: s.coastal.businessId,
+      propertyId: s.property,
+      assignedMembershipId: s.coastal.ownerMembershipId,
+      intervalCount: 4,
+      intervalUnit: 'week',
+      jobType: 'General Pest Control',
+      price: 18000,
+      anchorDate: Date.now() + 86_400_000,
+      durationMinutes: 60,
+    })
+    const [visit] = await s.t.run(async (ctx) =>
+      ctx.db
+        .query('jobs')
+        .withIndex('by_recurrence', (q) => q.eq('recurrenceId', recurrenceId))
+        .collect(),
+    )
+    await s.terence.as.mutation(api.jobs.update, {
+      businessId: s.coastal.businessId,
+      jobId: visit._id,
+      alsoGoing: [s.kevinMembershipId],
+    })
+
+    const sheet = await s.kevin.as.query(api.jobs.get, {
+      businessId: s.coastal.businessId,
+      jobId: visit._id,
+    })
+    expect(sheet?.canEdit).toBe(true)
+    expect(sheet?.recurrence?.canStop).toBe(false)
+    await expect(
+      s.kevin.as.mutation(api.recurrences.stopFromJob, {
+        businessId: s.coastal.businessId,
+        jobId: visit._id,
+      }),
+    ).rejects.toThrow(/NO_ACCESS/)
   })
 
   test('the owner stopping it cancels future visits instead of deleting them', async () => {

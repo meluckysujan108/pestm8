@@ -50,7 +50,12 @@ import type { FixedVisit } from '#/components/reports/NewReport'
 import { sitesWithClients } from '#/lib/directory'
 import { rq } from '#/lib/routeQueries'
 import { prepareUpload } from '#/lib/images/prepareUpload'
-import { personLabel, roleLabel, useAssigneeOptions } from '#/lib/assignees'
+import {
+  personLabel,
+  roleLabel,
+  useAssigneeOptions,
+  whoMayStop,
+} from '#/lib/assignees'
 import { OffViewNote } from './OffViewNote'
 import { KeptJobView, NotKeptJob, useKeptJob } from './KeptJobView'
 import { OutboxItemBody } from './OutboxItemSheet'
@@ -92,12 +97,14 @@ import { FIELD } from '#/components/forms/FormField'
 import { ConfirmDialog } from '#/components/settings/ConfirmDialog'
 import { DeleteButton } from '#/components/primitives/DeleteButton'
 import { DetailRow, DetailRows } from '#/components/primitives/DetailRow'
+import { describeError } from '#/components/forms/describeError'
 import type { ErrorCopy } from '#/components/forms/describeError'
 import { FormAlert } from '#/components/forms/FormAlert'
 import { LoadFailed } from '#/components/primitives/EmptyState'
 import { alsoGoingFullLabel } from '#/lib/jobPeople'
 import { MAX_ALSO_GOING } from '../../../convex/lib/jobPeople'
 import { useAccess, useCan } from '#/lib/access'
+import { isOffline } from '#/lib/online'
 
 /**
  * Loaded on demand, not with the schedule.
@@ -573,8 +580,13 @@ function JobDetailBody({
 
   const convexStopRepeating = useConvexMutation(api.recurrences.stopFromJob)
   const stopRepeating = useMutation({
-    mutationFn: (args: { businessId: Id<'businesses'>; jobId: Id<'jobs'> }) =>
-      convexStopRepeating(args),
+    // Never waits for signal (design guide, Saving rule 6): held, it would
+    // cancel the visits still to come, whoever goes on them, after the
+    // person had given up on it.
+    mutationFn: (args: { businessId: Id<'businesses'>; jobId: Id<'jobs'> }) => {
+      if (isOffline()) throw new Error('offline')
+      return convexStopRepeating(args)
+    },
     onSuccess: () => setConfirmStopRepeatingOpen(false),
   })
 
@@ -1105,6 +1117,7 @@ function JobDetailBody({
                 businessId={businessId}
                 timezone={timezone}
                 job={job}
+                roster={rosterQuery.data}
                 disabled={!hydrated}
                 onStop={() => setConfirmStopRepeatingOpen(true)}
                 onMake={() => setMakeRecurringOpen(true)}
@@ -1268,7 +1281,10 @@ function JobDetailBody({
 
           <ConfirmDialog
             open={confirmStopRepeatingOpen}
-            onOpenChange={setConfirmStopRepeatingOpen}
+            onOpenChange={(open) => {
+              setConfirmStopRepeatingOpen(open)
+              if (!open) stopRepeating.reset()
+            }}
             title="Stop repeating this service?"
             body={
               <>
@@ -1280,8 +1296,16 @@ function JobDetailBody({
             }
             cancel="Keep repeating"
             confirm="Stop repeating"
+            // A refusal is said here: closed on the tap, it went unsaid, and
+            // the Recurring Job simply carried on.
+            closeOnConfirm={false}
             pending={stopRepeating.isPending}
             pendingLabel="Stopping…"
+            error={
+              stopRepeating.isError
+                ? describeError(stopRepeating.error, STOP_REPEATING_ERROR_COPY)
+                : null
+            }
             onConfirm={() => stopRepeating.mutate({ businessId, jobId: job._id })}
           />
         </div>
@@ -2148,6 +2172,7 @@ function RepeatsRow({
   businessId,
   timezone,
   job,
+  roster,
   disabled,
   onStop,
   onMake,
@@ -2165,8 +2190,18 @@ function RepeatsRow({
     /** May make it recurring: books its lead on every visit, so only
      * someone who may book them. Absent from an older backend. */
     canRepeat?: boolean
-    recurrence: { interval: Interval; active: boolean } | null
+    recurrence: {
+      interval: Interval
+      active: boolean
+      /** Who leads the Recurring Job. Absent from an older backend. */
+      leadMembershipId?: Id<'memberships'>
+      /** May stop the whole Recurring Job, not just change this visit.
+       * Absent from an older backend, which offered it on `canEdit`. */
+      canStop?: boolean
+    } | null
   }
+  /** Who leads it, by name, where the stop isn't theirs to make. */
+  roster: ReadonlyArray<RosterPerson> | undefined
   disabled: boolean
   onStop: () => void
   onMake: () => void
@@ -2179,6 +2214,8 @@ function RepeatsRow({
     }),
   )
   const [now] = useState(() => Date.now())
+  // The signed-in person, in another member's account or not.
+  const selfId = useAccess().membershipId
   const changeable = job.canEdit && !detailsLocked(job.status)
 
   if (!job.recurrence?.active) {
@@ -2220,20 +2257,46 @@ function RepeatsRow({
             Future visits are booked automatically. Cancelling this one leaves
             the rest in place.
           </p>
-          {changeable && (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={onStop}
-              className="relative tap-target mt-2 text-caption font-semibold text-red disabled:opacity-50"
-            >
-              Stop repeating
-            </button>
-          )}
+          {changeable &&
+            ((job.recurrence.canStop ?? true) ? (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={onStop}
+                className="relative tap-target mt-2 text-caption font-semibold text-red disabled:opacity-50"
+              >
+                Stop repeating
+              </button>
+            ) : (
+              // This visit is theirs to change, the Recurring Job isn't:
+              // say whose it is rather than offer a stop the server refuses.
+              // Once the roster says who, so the line never changes under
+              // the reader.
+              roster && (
+                <p className="mt-2 text-caption text-ink-2">
+                  {whoMayStop(job.recurrence.leadMembershipId, roster, selfId)}
+                </p>
+              )
+            ))}
         </>
       }
     />
   )
+}
+
+type RosterPerson = { _id: Id<'memberships'>; name: string; role: Role }
+
+/** Stopping a Recurring Job, refused — in words (`describeError`). */
+const STOP_REPEATING_ERROR_COPY: ErrorCopy = {
+  NO_ACCESS:
+    'Could not stop it: it isn’t yours to stop. Ask whoever leads this Recurring Job, or the business owner.',
+  NOT_RECURRING:
+    'Could not stop it: this visit no longer repeats. Close it and look again.',
+  NOT_FOUND:
+    'Could not stop it: this Recurring Job has been deleted since you opened it. Close it and look again.',
+  offline:
+    'Could not stop it: this device is offline. Try again when you have signal.',
+  default: 'Could not stop it repeating. Check your signal and try again.',
 }
 
 /** The assignee's name from the roster: a placeholder until it arrives, and

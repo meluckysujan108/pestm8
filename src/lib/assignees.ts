@@ -21,6 +21,29 @@ export function personLabel(person: { name: string; role: Role }): string {
 }
 
 /**
+ * Who to ask to stop a Recurring Job the viewer may not
+ * (`recurrences.stopFromJob`), said on a visit's sheet in Stop repeating's
+ * place: its lead, by the roster's name, and the owner. Not everyone who
+ * could (the lead's contractor, anyone given "View and edit"), as it is
+ * advice, not the rule. A lead since removed from the team leaves the owner.
+ * The viewer's own, in another member's account (`selfId`): theirs to stop
+ * from their own view.
+ */
+export function whoMayStop(
+  leadMembershipId: Id<'memberships'> | undefined,
+  roster: ReadonlyArray<{ _id: Id<'memberships'>; name: string; role: Role }>,
+  selfId?: Id<'memberships'>,
+): string {
+  if (leadMembershipId !== undefined && leadMembershipId === selfId)
+    return 'You lead this Recurring Job — stop it from Overview or My jobs.'
+  const lead = roster.find((person) => person._id === leadMembershipId)
+  if (!lead) return 'Ask the business owner to stop this Recurring Job.'
+  return lead.role === 'owner'
+    ? `${personLabel(lead)} leads this Recurring Job — ask them to stop it.`
+    : `${personLabel(lead)} leads this Recurring Job — ask them or the business owner to stop it.`
+}
+
+/**
  * Who the caller may put a job onto, and which of those to preselect.
  *
  * Filtered by the roster's `bookable` flag, which the server computes with
