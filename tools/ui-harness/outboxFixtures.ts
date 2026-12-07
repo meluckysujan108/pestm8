@@ -3,6 +3,7 @@ import { latchSlots } from '#/lib/outbox/latchSlots'
 import { outboxRow } from '#/lib/outbox/outboxRow'
 import {
   BIZ,
+  BOOK_AS_NEW_BIZ,
   FLAGGED_JOB_NOTES,
   FLAG_BIZ,
   JOBS,
@@ -521,7 +522,7 @@ export const MATCHED_NEW_SITE = refusedFor(
 
 /** The business of the bookings the server moved (fixtures.ts), whose
  * flagged jobs' notes are the ones they went with (`FLAGGED_JOB_NOTES`). */
-export { FLAG_BIZ }
+export { BOOK_AS_NEW_BIZ, FLAG_BIZ }
 
 const FLAG_JOB = (id: string) => JOBS.find((job) => job._id === id)!
 
@@ -795,3 +796,127 @@ export const AFTER_MOVED_PARENT: OutboxItem = kept(
   },
   MOVED_PARENT_HELD.display,
 )
+
+// ── Book as a new client instead (2c-J J4) ────────────────────────────────
+
+/** `of` again, as `localId` in `businessId` (`BOOK_AS_NEW_BIZ`): a shot's
+ * own, so what one shot keeps of it is never another's. */
+function movedAgain(
+  of: OutboxItem,
+  localId: string,
+  businessId: string,
+  extra: Partial<OutboxItem> = {},
+): OutboxItem {
+  return {
+    ...of,
+    localId,
+    requestId: `00000000-0000-4000-8000-${localId.padStart(12, '0')}`,
+    businessId: businessId as never,
+    booking: { ...of.booking, businessId: businessId as never },
+    ...extra,
+  }
+}
+
+/** A second job for Daniel Price booked on `parent` while it was on the
+ * phone (2c-I), a week out: sent, unless `extra` says otherwise. */
+function danielsSecond(
+  parent: OutboxItem,
+  localId: string,
+  booking: Partial<BookingArgs> = {},
+  extra: Partial<OutboxItem> = {},
+): OutboxItem {
+  return movedAndSent(
+    localId,
+    {
+      businessId: parent.booking.businessId,
+      scheduledAt: laterAt(7, 10),
+      property: { local: parent.localId },
+      jobType: 'Termite Inspection',
+      ...booking,
+    },
+    displayOf('j3'),
+    {
+      // A Recurring Job's, its first visit named.
+      result:
+        (booking.repeat ?? null) === null
+          ? { id: `j_${localId}` }
+          : { id: `r_${localId}`, firstJobId: `j_${localId}` as never },
+    },
+    extra,
+  )
+}
+
+/** Daniel Price at the new site the move made (`BOOKED_ON_NEW_SITE`), with
+ * a second job booked on it, both sent: Book as a new client instead, for
+ * both, and its question. */
+const CHAIN_PARENT = movedAgain(
+  BOOKED_ON_NEW_SITE,
+  'fa1',
+  BOOK_AS_NEW_BIZ.chain,
+)
+export const BOOK_AS_NEW_CHAIN: Array<OutboxItem> = [
+  CHAIN_PARENT,
+  danielsSecond(CHAIN_PARENT, 'fa2'),
+]
+
+/** Harriet Cole, moved onto her at her own site, alone (as
+ * `BOOKED_ON_HARRIET`): booked as a new client instead. */
+export const BOOK_AS_NEW_DONE: Array<OutboxItem> = [
+  movedAgain(BOOKED_ON_HARRIET, 'fb1', BOOK_AS_NEW_BIZ.done),
+]
+
+/** The same, where the tap has no answer from PestM8. */
+export const BOOK_AS_NEW_FAILS: Array<OutboxItem> = [
+  movedAgain(BOOKED_ON_HARRIET, 'fc1', BOOK_AS_NEW_BIZ.failed),
+]
+
+/** Daniel Price's, its second job still on the phone, not sent: the line
+ * saying both can be booked as a new client once it is. */
+const WAITING_PARENT = movedAgain(
+  BOOKED_ON_NEW_SITE,
+  'fd1',
+  BOOK_AS_NEW_BIZ.waiting,
+)
+export const BOOK_AS_NEW_WAITING: Array<OutboxItem> = [
+  WAITING_PARENT,
+  kept(
+    'fd2',
+    {
+      businessId: BOOK_AS_NEW_BIZ.waiting as never,
+      scheduledAt: laterAt(7, 10),
+      property: { local: WAITING_PARENT.localId },
+      jobType: 'Termite Inspection',
+    },
+    displayOf('j3'),
+  ),
+]
+
+/** Daniel Price's, a Recurring Job booked on it: no row, as only the
+ * office puts back a Recurring Job's move. */
+const SERIES_PARENT = movedAgain(
+  BOOKED_ON_NEW_SITE,
+  'fe1',
+  BOOK_AS_NEW_BIZ.series,
+)
+export const BOOK_AS_NEW_SERIES_CHAIN: Array<OutboxItem> = [
+  SERIES_PARENT,
+  danielsSecond(SERIES_PARENT, 'fe2', {
+    scheduledAt: laterAt(14, 9),
+    repeat: { count: 3, unit: 'month' },
+    jobType: 'General Pest Control',
+  }),
+]
+
+/** Daniel Price's, refused before: other jobs at the new site were booked
+ * on him the same way (JOB_HAS_FOLLOW_UPS), said in the button's place. */
+export const BOOK_AS_NEW_REFUSED: Array<OutboxItem> = [
+  movedAgain(BOOKED_ON_NEW_SITE, 'ff1', BOOK_AS_NEW_BIZ.refused, {
+    putBackRefused: 'JOB_HAS_FOLLOW_UPS',
+  }),
+]
+
+/** Harriet Cole's, for the copy of her job kept on the phone, opened with
+ * no signal. */
+export const BOOK_AS_NEW_KEPT: Array<OutboxItem> = [
+  movedAgain(BOOKED_ON_HARRIET, 'f0b1', BOOK_AS_NEW_BIZ.kept),
+]

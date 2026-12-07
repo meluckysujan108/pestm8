@@ -95,6 +95,8 @@ import { outbox } from '#/lib/outbox/outbox'
 import { keepOutboxItem, peekOutbox } from '#/lib/outbox/outboxStore'
 import type { OutboxItem } from '#/lib/outbox/outboxItem'
 import type { OutboxDay } from '#/lib/outbox/useOutbox'
+import { useBookedOnSheet } from '#/lib/outbox/useOutbox'
+import { BookedOnPanel } from '#/components/schedule/BookedOn'
 import { countsOf, outboxHeading } from '#/lib/outbox/outboxRules'
 import { useOnPhoneLine } from '#/lib/outbox/useOnPhone'
 import {
@@ -125,6 +127,14 @@ import {
   BOOKED_ON_HARRIET,
   BOOKED_ON_NEW_SITE,
   BOOKED_ON_SERIES,
+  BOOK_AS_NEW_BIZ,
+  BOOK_AS_NEW_CHAIN,
+  BOOK_AS_NEW_DONE,
+  BOOK_AS_NEW_FAILS,
+  BOOK_AS_NEW_KEPT,
+  BOOK_AS_NEW_REFUSED,
+  BOOK_AS_NEW_SERIES_CHAIN,
+  BOOK_AS_NEW_WAITING,
   FLAG_BIZ,
   MOVED_PARENT_HELD,
   REPEATS,
@@ -3149,18 +3159,22 @@ function FlagBookedOnWeek() {
 /**
  * A flagged job's sheet, as the Schedule opens it: the real sheet, its
  * "Booked on {client}" under the Property card read from the bookings kept
- * on this phone (`items`, in a business of their own: `FLAG_BIZ`). The
- * shoot plan brings the panel into view.
+ * on this phone (`items`, in a business of their own: `FLAG_BIZ`, or
+ * `businessId`). The shoot plan brings the panel into view.
  */
-function flaggedSheet(jobId: string, items: Array<OutboxItem>) {
+function flaggedSheet(
+  jobId: string,
+  items: Array<OutboxItem>,
+  businessId: string = FLAG_BIZ,
+) {
   return function FlaggedSheet() {
     return (
       <Phone>
-        <AccessProvider businessId={FLAG_BIZ as never}>
+        <AccessProvider businessId={businessId as never}>
           <Header title="Schedule" />
           <WithBookings items={items}>
             <JobDetailSheet
-              businessId={FLAG_BIZ as never}
+              businessId={businessId as never}
               businessSlug="demo"
               timezone={TZ}
               jobId={jobId}
@@ -3177,9 +3191,11 @@ function flaggedSheet(jobId: string, items: Array<OutboxItem>) {
 
 const FLAG_SHEETS: Record<string, () => ReactNode> = {
   // At her own site, the address typed: why, what was typed, and that the
-  // caller's number is in the notes; Got it and Open Harriet Cole.
+  // caller's number is in the notes; Got it and Open Harriet Cole, and Book
+  // as a new client instead under them (2c-J J4).
   'outbox-flag-booked-on-sheet': flaggedSheet('j1', [BOOKED_ON_HARRIET]),
-  // At a new site of his, found by his name and mobile.
+  // At a new site of his, found by his name and mobile; Book as a new
+  // client instead.
   'outbox-flag-new-site': flaggedSheet('j3', [BOOKED_ON_NEW_SITE]),
   // Booked on a booking that was moved: that one's words, its caller line
   // in this job's notes too, and the longest Open {client} there is. Check
@@ -3187,6 +3203,48 @@ const FLAG_SHEETS: Record<string, () => ReactNode> = {
   'outbox-flag-dependant': flaggedSheet('j5', BOOKED_ON_DEPENDANT),
   // A Recurring Job's first visit: Open the Recurring Job.
   'outbox-flag-series': flaggedSheet('j2', [BOOKED_ON_SERIES]),
+  // Book as a new client instead (2c-J J4), each in a business of its own
+  // (`BOOK_AS_NEW_BIZ`). At the new site the move made, a second job booked
+  // on it and both sent: the button, in a row of its own, and (the shoot
+  // plan taps it) the question for both.
+  'outbox-flag-book-as-new': flaggedSheet(
+    'j3',
+    BOOK_AS_NEW_CHAIN,
+    BOOK_AS_NEW_BIZ.chain,
+  ),
+  // At her own site, alone: tapped and confirmed, put back: greyed, and
+  // its words say she's on a new client now.
+  'outbox-flag-book-as-new-done': flaggedSheet(
+    'j1',
+    BOOK_AS_NEW_DONE,
+    BOOK_AS_NEW_BIZ.done,
+  ),
+  // The same with no answer from PestM8: the reason in the question, then
+  // under the panel once it's closed, the button kept.
+  'outbox-flag-book-as-new-failed': flaggedSheet(
+    'j1',
+    BOOK_AS_NEW_FAILS,
+    BOOK_AS_NEW_BIZ.failed,
+  ),
+  // Its second job still on the phone: the line in the button's place.
+  'outbox-flag-chain-waiting': flaggedSheet(
+    'j3',
+    BOOK_AS_NEW_WAITING,
+    BOOK_AS_NEW_BIZ.waiting,
+  ),
+  // A Recurring Job booked on it: no row, Got it and Open Daniel Price
+  // alone, as before J4.
+  'outbox-flag-series-chain': flaggedSheet(
+    'j3',
+    BOOK_AS_NEW_SERIES_CHAIN,
+    BOOK_AS_NEW_BIZ.series,
+  ),
+  // Refused before, other jobs at the site booked on him the same way.
+  'outbox-flag-refused': flaggedSheet(
+    'j3',
+    BOOK_AS_NEW_REFUSED,
+    BOOK_AS_NEW_BIZ.refused,
+  ),
 }
 
 /** Needing a look, for `code`. */
@@ -3447,6 +3505,66 @@ function JobSheetKept() {
         </div>
       </SheetShell>
     </Phone>
+  )
+}
+
+/**
+ * Harriet Cole's job opened with no signal, from the day the phone kept
+ * yesterday evening, flagged "Booked on Harriet Cole" (2c-J J4): the panel
+ * as the sheet draws it on the copy kept on the phone (no live sheet, so
+ * `useBookedOnSheet` with no `live`), Book as a new client instead's row
+ * the line saying it waits for signal.
+ */
+function JobSheetKeptBookedOn() {
+  return (
+    <Phone>
+      <AccessProvider businessId={BOOK_AS_NEW_BIZ.kept as never}>
+        <Header title="Schedule" />
+        <WithBookings items={BOOK_AS_NEW_KEPT}>
+          <SheetShell open onClose={() => {}}>
+            <div className={`${SHEET_BODY} pt-3`}>
+              <KeptBookedOnView />
+            </div>
+          </SheetShell>
+        </WithBookings>
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+function KeptBookedOnView() {
+  const job = JOBS.find((each) => each._id === 'j1')!
+  const bookedOn = useBookedOnSheet(BOOK_AS_NEW_BIZ.kept as never, {
+    _id: job._id,
+    scheduledAt: job.scheduledAt,
+    clientName: job.clientName,
+  })
+  return (
+    <KeptJobView
+      job={keptDayRow('j1', {
+        businessId: BOOK_AS_NEW_BIZ.kept,
+        notePreview: notePreviewOf(FLAGGED_JOB_NOTES.j1),
+      })}
+      asOf={perthAt(addDays(perthTodayKey(), -1), '17:10')}
+      down="no-signal"
+      timezone={TZ}
+      roster={MEMBERS as never}
+      head={{ readOnly: false, clientNumber: 1041 }}
+      bookedOn={
+        bookedOn && (
+          <BookedOnPanel
+            words={bookedOn.words}
+            done={bookedOn.done}
+            failed={bookedOn.failed}
+            kept
+            businessSlug="demo"
+            onGotIt={bookedOn.gotIt}
+            onOpenClient={() => {}}
+            bookAsNew={bookedOn.bookAsNew}
+          />
+        )
+      }
+    />
   )
 }
 
@@ -5354,6 +5472,7 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'schedule-not-kept-day': ScheduleNotKeptDay,
   'schedule-not-kept-page': ScheduleNotKeptPage,
   'jobsheet-kept': JobSheetKept,
+  'outbox-flag-kept-no-signal': JobSheetKeptBookedOn,
   'jobsheet-not-kept': JobSheetNotKept,
   'jobsheet-kept-notice': JobSheetKeptNotice,
   'jobsheet-kept-notice-held': JobSheetKeptNoticeHeld,
