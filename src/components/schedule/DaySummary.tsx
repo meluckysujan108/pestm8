@@ -30,6 +30,7 @@ export function DaySummary({
   shown,
   timezone,
   todayKey,
+  withOthers = null,
 }: {
   /** The whole day. */
   jobs: ReadonlyArray<{ status: JobStatus; scheduledAt: number }>
@@ -37,6 +38,9 @@ export function DaySummary({
   shown: ReadonlyArray<{ status: JobStatus; scheduledAt: number }>
   timezone: string
   todayKey: string
+  /** In one person's list, how many of the jobs shown someone else leads
+   * (`goingAlongCount`): "1 with Terence". */
+  withOthers?: string | null
 }) {
   // Today's start rather than the clock: "overdue" changes only at midnight,
   // and the page's today is the one it hydrates with.
@@ -55,6 +59,7 @@ export function DaySummary({
         {booked === all ? all : `${booked} of ${all}`}{' '}
         {all === 1 ? 'job' : 'jobs'}
       </span>
+      {withOthers && <span>· {withOthers}</span>}
       {due > 0 && <span>· {due} due</span>}
       {overdue > 0 && (
         <span

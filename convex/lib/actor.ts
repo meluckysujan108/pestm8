@@ -84,7 +84,8 @@ export type ActorEnvelope = {
   realScope: RowScope
   /**
    * The rows a LIST should show: `scope`, narrowed to the caller's own work
-   * when they have chosen My jobs on this device.
+   * when they have chosen My jobs on this device, and to the account's own
+   * work while they are working in someone else's.
    *
    * Only the "my round" surfaces read this — the schedule, the dashboard,
    * analytics, the reports list. Anything that opens one record (a job, a
@@ -404,11 +405,23 @@ async function envelope(
   const choosesView = canChooseView(realScope)
 
   /**
-   * My jobs is in force when it is this device's view and nothing outranks
-   * it. A switch does: inside someone else's account you see what that
-   * account sees, and the chosen view resumes when you switch back.
+   * Whose own work the lists narrow to, if anyone's.
+   *
+   * Inside someone else's account, theirs: you are there to work their round,
+   * so the lists are what their own My jobs shows (the jobs they lead and the
+   * ones they are going on), whatever that account may see. Picking a person
+   * from the menu and being shown the whole business read as the menu not
+   * working (5 Dec 2026). Opening one record still reads `scope`, so their
+   * account can open anything it could before.
+   *
+   * Otherwise My jobs, when it is this device's view. The chosen view is set
+   * aside during a switch and resumes when you switch back.
    */
-  const ownView = !switched && rows.view === 'mine' && choosesView
+  const ownList = switched
+    ? actor.acting._id
+    : rows.view === 'mine' && choosesView
+      ? rows.real._id
+      : null
 
   /**
    * A live switch is the only lens: inside someone else's account you read
@@ -451,8 +464,8 @@ async function envelope(
     // same test `now` uses, and it is structural: a query's database has no
     // `insert`, so no mutation can be handed a narrowed list scope.
     listScope:
-      ownView && !isMutation(ctx)
-        ? { kind: 'own', membershipId: rows.real._id }
+      ownList !== null && !isMutation(ctx)
+        ? { kind: 'own', membershipId: ownList }
         : scope,
     view: choosesView ? rows.view : 'everyone',
   }
@@ -618,9 +631,9 @@ export function hasCapability(
 }
 
 /**
- * Whether this caller's lists show the whole business — the owner in his
- * own view, or anyone who may see every schedule — rather than one person's
- * or one team's work.
+ * Whether this caller's lists show the whole business — Overview, for
+ * anyone who may see every schedule, in their own account — rather than one
+ * person's or one team's work.
  *
  * One definition for `access.me` and the lists that page on it
  * (`jobs.listPage`, `jobs.listCounts`): the app picks which job list to

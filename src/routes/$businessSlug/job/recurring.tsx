@@ -5,7 +5,7 @@ import {
   RecurringView,
   warmRecurring,
 } from '#/components/schedule/RecurringView'
-import { useCan, useViewMode } from '#/lib/access'
+import { useCan, useOffersPerson } from '#/lib/access'
 import { searchParam } from '#/lib/routeQueries'
 import { RECURRING_JOB_SORTS, recurringJobFiltersOf } from '#/lib/jobViews'
 
@@ -46,11 +46,11 @@ function RecurringJobPage() {
   const canManageClients = useCan('clients.manage')
   const { jobId, view, staff, sort, series } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
-  const mode = useViewMode()
-  // As the section's filter icon reads it: no person in My jobs.
+  // As the section's filter icon reads it: no person in My jobs, nor in
+  // someone else's account.
   const filters = recurringJobFiltersOf(
     { staff, sort },
-    { offersPerson: mode !== 'mine' },
+    { offersPerson: useOffersPerson() },
   )
 
   return (

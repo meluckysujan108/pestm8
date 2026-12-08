@@ -13,7 +13,13 @@ import {
 } from './lib/dates'
 import { mayEditThisJob, requireEditableJob } from './lib/jobAccess'
 import { jobInScope } from './lib/jobPeople'
-import { jobsInScope, wireScope } from './lib/jobScope'
+import {
+  jobsInScope,
+  moneyInScope,
+  paidInScope,
+  whoseMoney,
+  wireScope,
+} from './lib/jobScope'
 import {
   DONE_STATUSES,
   entersDone,
@@ -609,6 +615,7 @@ export const summary = query({
       env.caps,
       businessId,
       jobs,
+      env.listScope,
       monthBoundsInZone(monthDay, business.timezone),
       env.actor.acting._id,
       countsFromOf(business),
@@ -860,13 +867,14 @@ export const outstanding = query({
         }
       }
     } else {
-      // The same jobs the figures add up, the shared ones included.
+      // The same jobs the figures add up: the ones led here, not the ones
+      // this person only went on (`moneyInScope`).
       jobs = (await jobsInScope(ctx, env.listScope, { businessId }))
         .filter(
           (job) =>
             job.status === status &&
             counts(job, from) &&
-            (person === undefined || job.assignedMembershipId === person),
+            moneyInScope(env.listScope, job, person),
         )
         .sort((a, b) => a.scheduledAt - b.scheduledAt)
       more = jobs.length > OUTSTANDING_ROWS
@@ -1053,7 +1061,8 @@ const EARLIER_LOOK = 200
  * nothing disappears before it has been reconciled.
  *
  * Counted as `moneyFigures` counts Paid this month: payments on jobs in the
- * caller's scope, each one the person's it is marked for, else the lead's.
+ * caller's list, each one the person's it is marked for, else the lead's,
+ * and in one person's list only theirs (`paidInScope`).
  * No charge moved no money, and is left out.
  */
 export const paidIn = query({
@@ -1102,8 +1111,7 @@ export const paidIn = query({
     for (const row of read.slice(0, PAID_ROWS)) {
       if (row.removedAt !== undefined || row.amount === 0) continue
       const job = await visibleJob(row.jobId)
-      if (!job) continue
-      if (person !== undefined && whoseMoney(row, job) !== person) continue
+      if (!job || !paidInScope(env.listScope, row, job, person)) continue
       kept.push({ row, job })
     }
 
@@ -1153,8 +1161,7 @@ export const paidIn = query({
       }
       if (row.removedAt !== undefined || row.amount === 0) continue
       const job = await visibleJob(row.jobId)
-      if (!job) continue
-      if (person !== undefined && whoseMoney(row, job) !== person) continue
+      if (!job || !paidInScope(env.listScope, row, job, person)) continue
       hasEarlier = true
       break
     }
@@ -1210,14 +1217,3 @@ export const paidIn = query({
     }
   },
 })
-
-/**
- * Whose money a payment is, as the figures split it: the person it is marked
- * for, else whoever leads the job.
- */
-function whoseMoney(
-  row: Pick<Doc<'payments'>, 'handOver'>,
-  job: Pick<Doc<'jobs'>, 'assignedMembershipId'>,
-): Id<'memberships'> {
-  return row.handOver?.to ?? job.assignedMembershipId
-}

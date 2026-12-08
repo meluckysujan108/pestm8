@@ -201,11 +201,14 @@ export function analyticsSearchOf(
  * only on the whole business's figures, the one scope the server narrows to
  * a person (`report.scope`). Until the figures come, by the header's view, so
  * the icon doesn't change its count when they land: a person left in the
- * address from Overview is on there, and nothing in My jobs.
+ * address from Overview is on there, and nothing in My jobs or in someone
+ * else's account, whose figures are that person's own work.
  */
 export function offersPeopleOn(
   scope: 'business' | 'assignee' | undefined,
   viewMode: ViewMode | null,
 ): boolean {
-  return scope ? scope === 'business' : viewMode !== 'mine'
+  return scope
+    ? scope === 'business'
+    : viewMode !== 'mine' && viewMode !== 'account'
 }

@@ -423,6 +423,84 @@ describe('someone else’s account, from the same dropdown', () => {
     expect(me.actingAs?.membershipId).toBe(f.kevinId)
   })
 
+  /**
+   * Kevin as he was on prod (5 Dec 2026): a subcontractor who may see
+   * everyone's schedule, going along on a visit Terence leads.
+   */
+  async function kevinSeesEveryone(f: Fixture) {
+    await f.t.run((ctx) =>
+      ctx.db.patch(f.kevinId, { grants: handGrants('subcontractor', true) }),
+    )
+    return f.terence.as.mutation(api.jobs.create, {
+      businessId: f.businessId,
+      propertyId: f.propertyId,
+      assignedMembershipId: f.ownerMembershipId,
+      jobType: 'Shared visit',
+      price: 19500,
+      scheduledAt: Date.now(),
+      durationMinutes: 60,
+      alsoGoing: [f.kevinId],
+    })
+  }
+
+  test('his lists inside Kevin’s account are Kevin’s round, though Kevin may see everyone’s', async () => {
+    const f = await business()
+    await kevinSeesEveryone(f)
+    await setView(f, f.terence, { kind: 'everyone' })
+    await setView(f, f.terence, { kind: 'account', membershipId: f.kevinId })
+
+    // Kevin's own visit and the one he is going on: what Kevin's own My
+    // jobs shows, not the whole business.
+    expect(await day(f, f.terence)).toEqual(['Kevin visit', 'Shared visit'])
+    const jobTab = await f.terence.as.query(api.jobs.list, {
+      businessId: f.businessId,
+    })
+    expect(jobTab.jobs.map((j) => j.jobType).sort()).toEqual([
+      'Kevin visit',
+      'Shared visit',
+    ])
+    const me = await f.terence.as.query(api.access.me, {
+      businessId: f.businessId,
+    })
+    expect(me.view?.mode).toBe('account')
+    expect(me.actingAs?.membershipId).toBe(f.kevinId)
+    // So the Job tab reads the bounded list, and Reports no one person's
+    // own index (the account's isn't Terence's).
+    expect(me.listsEverything).toBe(false)
+    expect(me.listsOwnOnly).toBe(false)
+
+    // One record still opens as that account may open it.
+    const owners = await f.terence.as.query(api.jobs.get, {
+      businessId: f.businessId,
+      jobId: f.ownerJobId,
+    })
+    expect(owners?.jobType).toBe('Owner visit')
+  })
+
+  test('the account narrows lists in queries only, and Overview after it is everyone again', async () => {
+    const f = await business()
+    await kevinSeesEveryone(f)
+    await setView(f, f.terence, { kind: 'everyone' })
+    await setView(f, f.terence, { kind: 'account', membershipId: f.kevinId })
+
+    const inQuery = await f.terence.as.query((ctx) =>
+      requireActor(ctx, f.businessId),
+    )
+    expect(inQuery.listScope).toEqual({ kind: 'own', membershipId: f.kevinId })
+    expect(inQuery.scope).toEqual({ kind: 'business' })
+    const inMutation = await f.terence.as.run((ctx) =>
+      requireActor(ctx, f.businessId),
+    )
+    expect(inMutation.listScope).toEqual(inMutation.scope)
+
+    await setView(f, f.terence, { kind: 'everyone' })
+    expect(await day(f, f.terence)).toEqual([
+      'Kevin visit',
+      'Owner visit',
+      'Shared visit',
+    ])
+  })
+
   test('Kevin to Jo is one step, recorded as leaving one and entering the other', async () => {
     const f = await business()
     await setView(f, f.terence, { kind: 'account', membershipId: f.kevinId })

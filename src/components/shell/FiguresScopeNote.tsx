@@ -1,4 +1,5 @@
-import { useViewMode } from '#/lib/access'
+import { useAccess, useViewMode } from '#/lib/access'
+import { firstName } from '#/lib/jobPeople'
 import { useHydrated } from '#/lib/useHydrated'
 import { useSetView } from '#/lib/useSetView'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -10,8 +11,10 @@ import type { Id } from '../../../convex/_generated/dataModel'
  * In My jobs it carries the way out, "Switch to Overview", where the figures
  * are — everyone opens in My jobs, and an owner reading his own unpaid work
  * as the business's would miss everyone else's. In a contractor's Overview
- * the figures are their team's, still not the whole business's. Anyone else
- * whose figures are their own has no Overview to go to.
+ * the figures are their team's, still not the whole business's. Inside
+ * someone else's account they are that person's own (`listScope` in
+ * convex/lib/actor.ts), and named as theirs. Anyone else whose figures are
+ * their own has no Overview to go to.
  *
  * `scope` is the server's answer for these figures (`wireScope` in
  * convex/lib/jobScope.ts), so it is never ahead of or behind the view.
@@ -26,6 +29,7 @@ export function FiguresScopeNote({
   className?: string
 }) {
   const mode = useViewMode()
+  const { actingAs } = useAccess()
   const hydrated = useHydrated()
   const setView = useSetView(businessId)
 
@@ -33,9 +37,11 @@ export function FiguresScopeNote({
 
   return (
     <p className={`text-caption text-muted ${className}`}>
-      {mode === 'everyone'
-        ? 'These figures cover your team’s jobs.'
-        : 'These figures cover your own jobs.'}
+      {actingAs
+        ? `These figures cover ${firstName(actingAs.name)}’s own jobs.`
+        : mode === 'everyone'
+          ? 'These figures cover your team’s jobs.'
+          : 'These figures cover your own jobs.'}
       {mode === 'mine' && (
         <>
           {' '}

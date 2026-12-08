@@ -60,7 +60,14 @@ import { useWeather, weatherKeyOf } from '#/lib/weather'
 import { WeatherCredit } from '#/components/schedule/WeatherCredit'
 import { jobsAhead } from '#/lib/travel'
 import { Segmented } from '#/components/primitives/Segmented'
-import { useActing, useCan, useViewMode } from '#/lib/access'
+import {
+  useActing,
+  useCan,
+  useListOf,
+  useOffersPerson,
+  useViewMode,
+} from '#/lib/access'
+import { goingAlongCount } from '#/lib/jobPeople'
 import {
   joinWindowStart,
   loaderWaitMs,
@@ -331,7 +338,12 @@ function ScheduleBody({
   const canManageClients = useCan('clients.manage')
   // The account being worked in, so the day opens on the right person's round.
   const acting = useActing()
+  // Where the list is one person's own work (My jobs, someone who sees
+  // only their own, someone else's account), so is the unsent group.
+  const ownList = useListOf()?.membershipId ?? null
   const mode = useViewMode()
+  // No person in My jobs, nor in someone else's account (`useOffersPerson`).
+  const offersPerson = useOffersPerson()
   const {
     date,
     jobId,
@@ -537,10 +549,17 @@ function ScheduleBody({
     onSearchChange: setFilterSearch,
     defaultStaffId,
     resetKey: `${mode ?? ''}:${acting.membershipId}`,
-    // My jobs hides the person from every view's filters below.
-    offersPerson: mode !== 'mine',
+    // My jobs, and someone else's account, hide the person from every
+    // view's filters below.
+    offersPerson,
   })
   const { staffId, filteredJobs } = filters
+  // Whose work the day is, where it is one person's: the cards and the line
+  // under the day then say which jobs someone else leads.
+  const chosen = members.find((m) => m._id === staffId)
+  const listOf = useListOf(
+    chosen ? { membershipId: chosen._id, name: chosen.name } : null,
+  )
   // The Recurring view's sort, beside the day's in the one parameter.
   const recurringSort = recurringSortOf(sort)
   const setRecurringSort = (next: RecurringSort) =>
@@ -569,7 +588,7 @@ function ScheduleBody({
     allStatuses: filters.status === 'all' && shownView === 'job',
     staffId,
     service: filters.service,
-    mineOnly: mode === 'mine' ? acting.membershipId : null,
+    mineOnly: ownList,
   })
   // The day's jobs a booking sent from this phone made on a client the
   // business had, moved there by the server's rule: "Booked on Jane
@@ -755,6 +774,7 @@ function ScheduleBody({
       shown={filteredJobs}
       timezone={business.timezone}
       todayKey={today}
+      withOthers={goingAlongCount(filteredJobs, listOf)}
     />
   )
   const heading =
@@ -775,14 +795,14 @@ function ScheduleBody({
       focusKey={requestedKey}
       focusTick={weekFocusTick}
       week={week}
-      showTeam={mode !== 'mine'}
+      showTeam={offersPerson}
       staffId={staffId}
       onOpenJob={setOpenJobId}
       onOpenDay={openDay}
       outbox={{
         onOpenItem: setOpenOutboxId,
         redrawKey: `${mode ?? ''}|${acting.membershipId}`,
-        mineOnly: mode === 'mine' ? acting.membershipId : null,
+        mineOnly: ownList,
       }}
     />
   )
@@ -810,7 +830,7 @@ function ScheduleBody({
         sort={recurringSort}
         onSortChange={setRecurringSort}
         byDate={by === 'date'}
-        hideStaff={mode === 'mine'}
+        hideStaff={!offersPerson}
         disabled={!hydrated}
       />
     ) : notKept ? null : shownView === 'week' ? (
@@ -820,7 +840,7 @@ function ScheduleBody({
         timezone={business.timezone}
         members={members}
         filters={filters}
-        hideStaff={mode === 'mine'}
+        hideStaff={!offersPerson}
         disabled={!hydrated}
       />
     ) : (
@@ -828,7 +848,7 @@ function ScheduleBody({
         jobs={jobs}
         members={members}
         filters={filters}
-        hideStaff={mode === 'mine'}
+        hideStaff={!offersPerson}
         disabled={!hydrated}
       />
     )
@@ -1122,6 +1142,7 @@ function ScheduleBody({
                         hideTechnician
                         dayShown={selectedKey}
                         bookedOn={bookedOn?.has(job._id)}
+                        listOf={listOf}
                       />
                     ))}
                     {!outboxDrawn(outboxDay) &&

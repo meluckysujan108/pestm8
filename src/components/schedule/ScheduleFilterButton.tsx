@@ -13,6 +13,7 @@ import {
   isOnJob,
   servicesOf,
 } from '#/lib/scheduleFilters'
+import { sharedWithNote } from '#/lib/jobPeople'
 import { useWeekDays } from './WeekView'
 import type { ScheduleFilters, StaffLoad } from '#/lib/scheduleFilters'
 import type { JobRow } from './JobCard'
@@ -127,6 +128,9 @@ export function ScheduleFilterButton({
             ...person,
             count: forStaff.filter((job) => isOnJob(job, person.membershipId))
               .length,
+            // A shared job is in each person's count, so the counts can add
+            // up to more than Everyone: this says why.
+            note: sharedWithNote(forStaff, person.membershipId) ?? undefined,
           }))}
           onChange={filters.setStaffId}
         />
@@ -172,7 +176,10 @@ export function WeekFilterButton({
       <FilterPeople
         value={filters.staffId}
         everyone={rows.filter((job) => job.status !== 'recurring').length}
-        people={people}
+        people={people.map((person) => ({
+          ...person,
+          note: sharedWithNote(rows, person.membershipId) ?? undefined,
+        }))}
         onChange={filters.setStaffId}
       />
     </FilterButton>

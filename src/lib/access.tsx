@@ -6,6 +6,8 @@ import { authClient } from '#/lib/auth-client'
 import type { ReactNode } from 'react'
 import type { Id } from '../../convex/_generated/dataModel'
 import type { Capability } from '../../convex/lib/capabilities'
+import { listOfIn } from '#/lib/jobPeople'
+import type { ListOf } from '#/lib/jobPeople'
 
 /**
  * What the caller may do, live.
@@ -141,4 +143,30 @@ export function useActing(): {
  */
 export function useViewMode(): ViewMode | null {
   return useAccess().view?.mode ?? null
+}
+
+/**
+ * Whether a list's filters offer a person: not in My jobs, where every job
+ * is the viewer's, nor in someone else's account, whose lists are that
+ * person's own work (`listScope` in convex/lib/actor.ts). A person chosen
+ * there could only narrow the list to nothing, so one left in the address
+ * from Overview is ignored instead.
+ */
+export function offersPersonIn(
+  access: Pick<Access, 'view' | 'actingAs'>,
+): boolean {
+  return access.view?.mode !== 'mine' && access.actingAs === null
+}
+
+export function useOffersPerson(): boolean {
+  return offersPersonIn(useAccess())
+}
+
+/** Whose work the list on screen is, where it is one person's: yours in My
+ * jobs, the account's inside someone else's, else the person `chosen` in
+ * the list's filter (`listOfIn`). */
+export function useListOf(
+  chosen?: { membershipId: string; name: string } | null,
+): ListOf | null {
+  return listOfIn(useAccess(), chosen)
 }

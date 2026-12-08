@@ -1,4 +1,4 @@
-import { useAccess, useViewMode } from '#/lib/access'
+import { useListOf } from '#/lib/access'
 import { personLabel } from '#/lib/assignees'
 import type { Role } from '../../../convex/lib/capabilities'
 
@@ -10,10 +10,11 @@ import type { Role } from '../../../convex/lib/capabilities'
  * looking — and it vanishes from the screen the instant he saves. Nothing is
  * wrong, and without this it would look as though something was.
  *
- * Only in My jobs. Inside someone's account, what that account shows
- * depends on what they may see — a contractor sees their team — so "it won't
- * show" would sometimes be false, and a note that is sometimes wrong teaches
- * people to ignore it.
+ * Wherever the list on screen is one person's own work (`listOfIn`): My
+ * jobs, someone who may see only their own, and inside someone else's
+ * account (`listScope` in convex/lib/actor.ts). A job for anyone else, who
+ * isn't going along, leaves the list there too. In Overview it stays on
+ * screen, so nothing is said.
  */
 export function OffViewNote({
   assignee,
@@ -25,14 +26,14 @@ export function OffViewNote({
   /** Everyone going beside the lead: someone also going still sees it. */
   alsoGoing?: ReadonlyArray<string>
 }) {
-  const mode = useViewMode()
-  const access = useAccess()
+  // Whose work the list on screen is, where it is one person's.
+  const listOf = useListOf()?.membershipId ?? null
 
   if (
-    mode !== 'mine' ||
+    listOf === null ||
     assignee === '' ||
-    assignee === access.membershipId ||
-    alsoGoing.includes(access.membershipId)
+    assignee === listOf ||
+    alsoGoing.includes(listOf)
   ) {
     return null
   }
