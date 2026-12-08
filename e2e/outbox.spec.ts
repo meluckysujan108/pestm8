@@ -270,6 +270,12 @@ type StoredBooking = {
   applied?: { clientId: string; evidence: Array<string> }
   /** Got it pressed on its "Booked on {client}". */
   gotIt?: true
+  /** "Book as a new client instead" went through for its chain (2c-J J4). */
+  putBack?: true
+  /** …was refused for its chain, and why. */
+  putBackRefused?: string
+  /** …was answered NOT_ALLOWED on it. */
+  noMove?: true
 }
 
 /** The bookings on the phone, read from IndexedDB. Never throws. */
@@ -1550,6 +1556,9 @@ async function bookingCalls(target: Page | BrowserContext) {
     hold: false,
     sent: [] as Array<string>,
     refused: [] as Array<number>,
+    /** Every `jobs:update` frame, as sent ("Book as a new client
+     * instead", 2c-J J4). */
+    updates: [] as Array<string>,
   }
   await target.routeWebSocket(
     (url) => url.host === convexHost,
@@ -1559,6 +1568,9 @@ async function bookingCalls(target: Page | BrowserContext) {
         if (typeof message === 'string' && message.includes('"jobs:create"')) {
           calls.sent.push(message)
           if (calls.hold) return
+        }
+        if (typeof message === 'string' && message.includes('"jobs:update"')) {
+          calls.updates.push(message)
         }
         server.send(message)
       })
@@ -3231,4 +3243,285 @@ test('a new client moved onto Jane, then held for a job the office booked at her
   const { clients, sites } = await clientsNamed(s, JANE.name)
   expect(clients).toHaveLength(1)
   expect(sites).toHaveLength(1)
+})
+
+// ── "Book as a new client instead" (2c-J, J4) ──────────────────────────────
+
+/** The `jobs:update` frames' arguments, as the page sent them. */
+const updateArgs = (calls: { updates: Array<string> }) =>
+  calls.updates.map(
+    (frame) =>
+      (JSON.parse(frame) as { args: Array<Record<string, unknown>> }).args[0],
+  )
+
+/** The panel once "Book as a new client instead" went through, by its
+ * heading. */
+const bookedAsNewPanel = (sheet: Locator) =>
+  sheet.getByRole('region', { name: 'Booked on a new client instead' })
+
+const BOOK_AS_NEW = 'Book as a new client instead'
+
+test('a new client typed with no signal and moved onto Jane at her site (the matching plan’s case 6): Book as a new client instead asks, sends the client typed alone, and makes her; Jane keeps her site, and the flag goes', async ({
+  page,
+  context,
+}) => {
+  const day = perthDay(0)
+  const s = await business('outbox-book-as-new')
+  const calls = await bookingCalls(page)
+  await signInViaUi(page, s.owner.email)
+  await readyOffline(page, s.slug, day)
+
+  const typed: Caller = { ...JANE, phone: '0499 888 777' }
+  let siteId = ''
+  await context.setOffline(true)
+  try {
+    await bookCallerOffline(page, typed, { start: '08:00' })
+    siteId = await janeFromOffice(s)
+  } finally {
+    await context.setOffline(false)
+  }
+  await expect
+    .poll(async () => (await bookingsOnPhone(page)).map((b) => b.state), {
+      timeout: 60_000,
+    })
+    .toEqual(['sent'])
+  const [job] = await jobsFor(s, JANE.name, day)
+  expect(job.propertyId).toBe(siteId)
+  const [jane] = (await clientsNamed(s, JANE.name)).clients
+
+  await drawnAfresh(page, day)
+  await expect(cardAt(page, JANE.name, '8:00am')).toContainText(BOOKED_ON_JANE)
+  const sheet = await openCardAt(page, JANE.name, '8:00am')
+  await expect(sheet).toContainText(`#${job.jobNumber}`)
+  const panel = bookedOnPanel(sheet)
+  await expect(panel).toContainText(
+    'What was typed: Jane Nguyen, 0499 888 777.',
+  )
+  const button = panel.getByRole('button', { name: BOOK_AS_NEW })
+  await expect(button).toBeEnabled()
+  // Its own row, under Got it and Open Jane Nguyen.
+  const [gotIt, offered] = await Promise.all([
+    panel.getByRole('button', { name: 'Got it' }).boundingBox(),
+    button.boundingBox(),
+  ])
+  expect(offered!.y).toBeGreaterThan(gotIt!.y + gotIt!.height - 1)
+
+  await button.click()
+  const confirm = page.getByRole('alertdialog')
+  await expect(confirm).toContainText('Book this job as a new client?')
+  await expect(confirm).toContainText(
+    'PestM8 makes a new client from what was typed — Jane Nguyen, 0499 888 777 — and moves this job off Jane Nguyen onto the new client, with any others still at 8 Banksia Road, Bayswater that were booked on Jane Nguyen the same way. It can’t be undone from here.',
+  )
+  // Kept on Jane: nothing sent.
+  await confirm.getByRole('button', { name: 'Keep it on Jane Nguyen' }).click()
+  await expect(confirm).toHaveCount(0)
+  expect(calls.updates).toHaveLength(0)
+
+  await button.click()
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Book as a new client', exact: true })
+    .click()
+  const done = bookedAsNewPanel(sheet)
+  await expect(done).toContainText(
+    'This job, and any booked the same way still at the same address, are on a new client: Jane Nguyen, 0499 888 777.',
+    { timeout: 30_000 },
+  )
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(done.getByRole('button', { name: 'Got it' })).toBeDisabled()
+  await expect(done.getByRole('button', { name: BOOK_AS_NEW })).toBeDisabled()
+
+  // One call, the client typed and nothing else.
+  const sent = updateArgs(calls)
+  expect(sent).toHaveLength(1)
+  expect(Object.keys(sent[0]).sort()).toEqual([
+    'businessId',
+    'jobId',
+    'newClient',
+  ])
+  expect(sent[0].jobId).toBe(job._id)
+  expect(sent[0].newClient).toMatchObject({
+    clientName: 'Jane Nguyen',
+    phone: '0499 888 777',
+    addressLine: JANE.street,
+    suburb: JANE.suburb,
+    postcode: JANE.postcode,
+  })
+
+  // Two Jane Nguyens: the one the office added keeps her site, and the job
+  // is at the new one's.
+  const after = await clientsNamed(s, JANE.name)
+  expect(after.clients).toHaveLength(2)
+  const made = after.clients.find((c) => c._id !== jane._id)!
+  expect(
+    after.sites.filter((site) => site.clientId === jane._id).map((x) => x._id),
+  ).toEqual([siteId])
+  const [moved] = await jobsFor(s, JANE.name, day)
+  expect(moved._id).toBe(job._id)
+  expect(moved.propertyId).not.toBe(siteId)
+  expect(
+    after.sites.find((site) => site._id === moved.propertyId)?.clientId,
+  ).toBe(made._id)
+  await expect
+    .poll(async () => (await bookingsOnPhone(page)).map((b) => b.putBack))
+    .toEqual([true])
+
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await drawnAfresh(page, day)
+  const card8 = cardAt(page, JANE.name, '8:00am')
+  await expect(card8).toBeVisible()
+  await expect(card8).not.toContainText('Booked on')
+})
+
+test('a new client typed with no signal at a new address, moved onto Jane at a new site of hers by her mobile, with a second booked on it held for someone removed: the button waits for both, then puts both back with the site', async ({
+  page,
+  context,
+}) => {
+  const day = perthDay(0)
+  const s = await business('outbox-book-as-new-chain')
+  const calls = await bookingCalls(page)
+  await signInViaUi(page, s.owner.email)
+  await readyOffline(page, s.slug, day)
+
+  const mobile = '0412 345 678'
+  const typed: Caller = { ...JANE, street: '3 Elm Street', phone: mobile }
+  let janeSite = ''
+  await context.setOffline(true)
+  try {
+    await bookCallerOffline(page, typed, { start: '08:00' })
+    await bookOnNotSent(page, JANE.name, {
+      start: '11:00',
+      assignee: s.subMembershipId,
+    })
+    // Jane, with that mobile, at another address, added from the office;
+    // and Kevin, who the second job is for, taken off the team.
+    janeSite = await s.owner.client.mutation(api.properties.create, {
+      businessId: s.businessId,
+      clientName: JANE.name,
+      phone: mobile,
+      addressLine: JANE.street,
+      suburb: JANE.suburb,
+      state: 'WA',
+      postcode: JANE.postcode,
+    })
+    await s.owner.client.mutation(api.team.remove, {
+      businessId: s.businessId,
+      membershipId: s.subMembershipId,
+    })
+  } finally {
+    await context.setOffline(false)
+  }
+
+  // The first at a new site of hers; the second held for Kevin.
+  await expect
+    .poll(
+      async () => (await bookingsOnPhone(page)).map((b) => b.state).sort(),
+      { timeout: 60_000 },
+    )
+    .toEqual(['needsLook', 'sent'])
+  const [jane] = (await clientsNamed(s, JANE.name)).clients
+  const [first] = await jobsFor(s, JANE.name, day)
+  expect(first.propertyId).not.toBe(janeSite)
+  const madeSite = first.propertyId
+
+  await drawnAfresh(page, day)
+  const sheet = await openCardAt(page, JANE.name, '8:00am')
+  const panel = bookedOnPanel(sheet)
+  await expect(panel).toContainText(
+    'Jane Nguyen has the same name and mobile, so this job was booked on Jane Nguyen, at a new site, 3 Elm Street.',
+  )
+  await expect(panel).toContainText(
+    'Another job booked with this one is still on this phone, not sent yet. Once it’s sent, both can be booked as a new client instead.',
+  )
+  await expect(panel.getByRole('button', { name: BOOK_AS_NEW })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // The second fixed: Terence's instead, sent at the same site.
+  const held = await openCardAt(page, JANE.name, '11:00am')
+  await expect(held).toContainText(
+    'Could not book this job: someone on it is no longer on the team.',
+  )
+  await held.getByRole('button', { name: 'Edit' }).click()
+  const edit = editSheet(page)
+  await expect(edit.getByRole('button', { name: 'Book job' })).toBeEnabled()
+  // Kevin gone, Terence is the one left: the field says so, with nothing
+  // to choose (as the first of two needing a look).
+  await expect(edit).toContainText('Assigned to you')
+  await pressBook(edit)
+  await expect(async () => {
+    if ((await page.getByRole('dialog').count()) > 0) {
+      await page.keyboard.press('Escape')
+    }
+    expect(await page.getByRole('dialog').count()).toBe(0)
+  }).toPass({ timeout: 15_000 })
+  await expect
+    .poll(async () => (await bookingsOnPhone(page)).map((b) => b.state), {
+      timeout: 30_000,
+    })
+    .toEqual(['sent', 'sent'])
+  await expect
+    .poll(() => jobsFor(s, JANE.name, day), { timeout: 30_000 })
+    .toHaveLength(2)
+  expect(
+    (await jobsFor(s, JANE.name, day)).map((job) => job.propertyId),
+  ).toEqual([madeSite, madeSite])
+
+  // Drawn again, both flagged, and the button: one tap puts both back,
+  // with the site.
+  await drawnAfresh(page, day)
+  for (const time of ['8:00am', '11:00am']) {
+    await expect(cardAt(page, JANE.name, time)).toContainText(BOOKED_ON_JANE)
+  }
+  const again = await openCardAt(page, JANE.name, '8:00am')
+  const offered = bookedOnPanel(again).getByRole('button', {
+    name: BOOK_AS_NEW,
+  })
+  await expect(offered).toBeEnabled()
+  await offered.click()
+  const confirm = page.getByRole('alertdialog')
+  await expect(confirm).toContainText(
+    'moves this job off Jane Nguyen onto the new client, with any others still at 3 Elm Street, Bayswater that were booked on Jane Nguyen the same way.',
+  )
+  await confirm
+    .getByRole('button', { name: 'Book as a new client', exact: true })
+    .click()
+  await expect(bookedAsNewPanel(again)).toContainText(
+    'This job, and any booked the same way still at the same address, are on a new client: Jane Nguyen, 0412 345 678.',
+    { timeout: 30_000 },
+  )
+  const sent = updateArgs(calls)
+  expect(sent).toHaveLength(1)
+  expect(Object.keys(sent[0]).sort()).toEqual([
+    'businessId',
+    'jobId',
+    'newClient',
+  ])
+  expect(sent[0].jobId).toBe(first._id)
+
+  const after = await clientsNamed(s, JANE.name)
+  expect(after.clients).toHaveLength(2)
+  const made = after.clients.find((c) => c._id !== jane._id)!
+  expect(
+    after.sites.filter((site) => site.clientId === jane._id).map((x) => x._id),
+  ).toEqual([janeSite])
+  expect(after.sites.find((site) => site._id === madeSite)?.clientId).toBe(
+    made._id,
+  )
+  expect(
+    (await jobsFor(s, JANE.name, day)).map((job) => job.propertyId),
+  ).toEqual([madeSite, madeSite])
+  await expect
+    .poll(async () => (await bookingsOnPhone(page)).map((b) => b.putBack))
+    .toEqual([true, true])
+
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await drawnAfresh(page, day)
+  for (const time of ['8:00am', '11:00am']) {
+    const each = cardAt(page, JANE.name, time)
+    await expect(each).toBeVisible()
+    await expect(each).not.toContainText('Booked on')
+  }
 })

@@ -187,6 +187,25 @@ async function flagPanelInView(p) {
   await p.waitForTimeout(300)
 }
 
+/** "Book as a new client instead" (2c-J J4) tapped on a flagged job's
+ * sheet, once its panel is in view: its question, waited out past the hold
+ * that keeps the tap that opened it off the question's buttons. */
+async function askBookAsNew(p) {
+  await flagPanelInView(p)
+  await p.getByRole('button', { name: 'Book as a new client instead' }).click()
+  await p.waitForTimeout(800)
+}
+
+/** The same, confirmed, and the answer waited for. */
+async function bookAsNewConfirmed(p) {
+  await askBookAsNew(p)
+  await p
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Book as a new client', exact: true })
+    .click()
+  await p.waitForTimeout(800)
+}
+
 const PLAN = {
   // Analytics: the overview in each state, its two sheets, and Awaiting
   // invoice. The chart is a chunk of its own, so each waits for it.
@@ -1992,6 +2011,53 @@ const PLAN = {
   'outbox-flag-new-site': { before: flagPanelInView },
   'outbox-flag-dependant': { before: flagPanelInView },
   'outbox-flag-series': { before: flagPanelInView },
+  // Part 2c-J J4, Book as a new client instead, at 375: the button in its
+  // own row under Got it and Open Daniel Price, full width and grey; its
+  // question for both jobs (check the title and Keep it on Daniel Price fit
+  // their two lines); confirmed and put back (both buttons greyed, the ✓
+  // words in focus, nothing under the panel moved); with no answer, the
+  // reason in the question, then under the panel with the button kept;
+  // the lines in the button's place (a second job not sent yet, refused
+  // before, and the copy kept on the phone with no signal): check each is
+  // no shorter than the button and wraps inside the panel; and a Recurring
+  // Job booked on it: no row at all.
+  'outbox-flag-book-as-new': { viewport: PHONE_375, before: flagPanelInView },
+  'outbox-flag-book-as-new-confirm': {
+    spec: 'outbox-flag-book-as-new',
+    viewport: PHONE_375,
+    before: askBookAsNew,
+  },
+  'outbox-flag-book-as-new-done': {
+    viewport: PHONE_375,
+    before: async (p) => {
+      await bookAsNewConfirmed(p)
+      await flagPanelInView(p)
+    },
+  },
+  'outbox-flag-book-as-new-failed': {
+    viewport: PHONE_375,
+    before: bookAsNewConfirmed,
+  },
+  'outbox-flag-book-as-new-failed-line': {
+    spec: 'outbox-flag-book-as-new-failed',
+    viewport: PHONE_375,
+    before: async (p) => {
+      await bookAsNewConfirmed(p)
+      await p
+        .getByRole('alertdialog')
+        .getByRole('button', { name: 'Keep it on Harriet Cole' })
+        .click()
+      await p.waitForTimeout(500)
+      await flagPanelInView(p)
+    },
+  },
+  'outbox-flag-chain-waiting': { viewport: PHONE_375, before: flagPanelInView },
+  'outbox-flag-refused': { viewport: PHONE_375, before: flagPanelInView },
+  'outbox-flag-series-chain': { viewport: PHONE_375, before: flagPanelInView },
+  'outbox-flag-kept-no-signal': {
+    viewport: PHONE_375,
+    before: flagPanelInView,
+  },
   // New Job's Property picker with no signal and a new client's booking on
   // the phone: that client at the top of "Added recently", "Not sent yet"
   // under them. Check the row's two lines and the group heading.

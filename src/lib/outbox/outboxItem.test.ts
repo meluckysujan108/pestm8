@@ -14,11 +14,12 @@ import {
   inheritedApplied,
   itemChecksOf,
   itemFromBooking,
+  keptForOthers,
   newRequestId,
   sameSite,
   uuidFromBytes,
 } from './outboxItem'
-import { FLAG_KEEP_MS } from './outboxSet'
+import { FLAG_KEEP_MS, SENT_KEEP_MS } from './outboxSet'
 import { DISPLAY, bookingFor, itemFor } from './outboxStore.fixtures'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { ItemChecks, OutboxItem, SendableBooking } from './outboxItem'
@@ -555,6 +556,45 @@ describe('a booking the server moved onto a client it had (2c-J J3)', () => {
     const newer = sent({ v: OUTBOX_V + 1 })
     for (const item of [waiting, unanswered, plain, newer]) {
       expect(flagOf(item, [item], NOW)).toBeNull()
+    }
+  })
+
+  test('put back by "Book as a new client instead" (2c-J J4): no flag on it, nor on one made on it, sent after included; NOT_ALLOWED takes it from that one alone; a refusal leaves it', () => {
+    const parent = sent()
+    const child = sent({ dependsOn: parent.localId })
+    delete (child as { applied?: unknown }).applied
+    const putBack = { ...parent, putBack: true as const }
+    expect(flagOf(putBack, [putBack, child], NOW)).toBeNull()
+    // The one made on it, never marked (sent after the tap): no flag either.
+    expect(flagOf(child, [putBack, child], NOW)).toBeNull()
+    expect(
+      flagOf(
+        { ...child, putBack: true },
+        [parent, { ...child, putBack: true }],
+        NOW,
+      ),
+    ).toBeNull()
+    const noMove = { ...child, noMove: true as const }
+    expect(flagOf(noMove, [parent, noMove], NOW)).toBeNull()
+    expect(flagOf(parent, [parent, noMove], NOW)).not.toBeNull()
+    const refused = {
+      ...parent,
+      putBackRefused: 'JOB_HAS_FOLLOW_UPS' as const,
+    }
+    expect(flagOf(refused, [refused, child], NOW)).not.toBeNull()
+    expect(flagOf(child, [refused, child], NOW)).not.toBeNull()
+    // Kept on the phone while flagged, as Got it's chain is: then let go.
+    expect(keptForOthers(parent, [parent, noMove], NOW)).toBe(true)
+    expect(keptForOthers(putBack, [putBack, child], NOW)).toBe(false)
+    // Put back: kept, the whole chain, for SENT_KEEP_MS from the mark
+    // (`updatedAt`), however long ago it was sent, for another tab with its
+    // sheet open to read the mark; then let go.
+    const marked = { ...putBack, updatedAt: NOW - 1_000 }
+    for (const each of [marked, child]) {
+      expect(keptForOthers(each, [marked, child], NOW)).toBe(true)
+      expect(
+        keptForOthers(each, [marked, child], marked.updatedAt + SENT_KEEP_MS),
+      ).toBe(false)
     }
   })
 

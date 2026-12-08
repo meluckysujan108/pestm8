@@ -2140,6 +2140,9 @@ export class Sender {
         if (flagOf(item, deps.outbox.all(), now) !== null) {
           at(item.sentAt + FLAG_KEEP_MS)
         }
+        // Put back by "Book as a new client instead" (2c-J J4): kept ten
+        // minutes from the mark for other tabs to read (`keptForOthers`).
+        if (item.putBack === true) at(item.updatedAt + SENT_KEEP_MS)
       }
       at(this.trouble.get(item.localId) ?? null)
       at(this.switchedMarks.get(item.localId)?.until ?? null)

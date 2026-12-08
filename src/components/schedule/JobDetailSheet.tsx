@@ -60,6 +60,9 @@ import { OffViewNote } from './OffViewNote'
 import { KeptJobView, NotKeptJob, useKeptJob } from './KeptJobView'
 import { OutboxItemBody } from './OutboxItemSheet'
 import { useBookedOnSheet, useOutboxReadable } from '#/lib/outbox/useOutbox'
+import { liveLockOf } from '#/lib/outbox/bookAsNew'
+import { OUTBOX_ENABLED } from '#/lib/outbox/outboxSet'
+import type { NewClientArgs } from '#/components/clients/NewClientFields'
 import { BookedOnPanel } from './BookedOn'
 import { useRouteContext } from '@tanstack/react-router'
 import { SOMEONE_ELSES_JOB, lockedNotice } from '#/lib/offline/keptJob'
@@ -431,6 +434,28 @@ function JobDetailBody({
   )
   const hydrated = useHydrated()
 
+  // Its "Book as a new client instead" (2c-J J4): the sheet's own call,
+  // `jobs.update` with the client typed and nothing else, for the job this
+  // sheet shows, as whoever is signed in and working; online only, failing
+  // fast with no signal, never through the outbox.
+  const convexBookAsNew = useConvexMutation(api.jobs.update)
+  const bookAsNew = useMutation({
+    mutationFn: async (newClient: NewClientArgs) => {
+      if (isOffline()) throw new Error('offline')
+      await convexBookAsNew({ businessId, jobId, newClient })
+    },
+  })
+  // A report on the job is a refusal the sheet can see before any tap: its
+  // Report & photos card's own query (`JobReports`), so one subscription.
+  // Only with keeping on, where the panel can be.
+  const reportsHere = useQuery(
+    convexQuery(
+      api.reports.listByProperty,
+      OUTBOX_ENABLED && job
+        ? { businessId, propertyId: job.propertyId }
+        : 'skip',
+    ),
+  )
   // A booking sent from this phone that the server moved onto a client the
   // business had (2c-J J3): "Booked on Jane Nguyen" under the Property
   // card, the live sheet's and the kept copy's alike, decided as the job is
@@ -444,7 +469,21 @@ function JobDetailBody({
           recurrenceId: job.recurrenceId,
           scheduledAt: job.scheduledAt,
           occurrenceAt: job.occurrenceAt,
-          ...(job.property?.client && { clientId: job.property.client._id }),
+          ...(job.property?.client && {
+            clientId: job.property.client._id,
+            clientName: job.property.client.name,
+          }),
+          // Where it is, for "Book as a new client instead": at another of
+          // the client's sites than it was booked at, or at the address
+          // typed on a client with the name typed (a lost tap's).
+          propertyId: job.propertyId,
+          ...(job.property && {
+            site: {
+              addressLine: job.property.addressLine,
+              suburb: job.property.suburb,
+              postcode: job.property.postcode,
+            },
+          }),
         }
       : kept.state === 'kept' && kept.day
         ? {
@@ -455,6 +494,20 @@ function JobDetailBody({
             clientName: kept.day.row.clientName,
           }
         : null,
+    // The kept copy has no line to PestM8, and doesn't know who may edit.
+    // What the sheet shows of why the server would refuse it, as it shows
+    // the job (a Recurring Job's visit, invoiced, paid, with a report), said
+    // in its place; the button greyed while its reports are still asked for.
+    // The site's reports too, for one on another job booked with it there.
+    job
+      ? {
+          canEdit: job.canEdit,
+          locked: liveLockOf(job, reportsHere.data),
+          reports: reportsHere.data,
+          asking: reportsHere.data === undefined && !reportsHere.isError,
+          send: bookAsNew.mutateAsync,
+        }
+      : null,
   )
   // Its Open Jane Nguyen: their sheet over this one, kept mounted once
   // opened so it slides away as it closes.
@@ -471,6 +524,7 @@ function JobDetailBody({
       businessSlug={businessSlug}
       onGotIt={bookedOn.gotIt}
       onOpenClient={() => setBookedOnClient({ id: bookedOn.words.clientId })}
+      bookAsNew={bookedOn.bookAsNew}
     />
   )
 

@@ -23,6 +23,7 @@ import {
   beginSendChange,
   checkOutboxOwner,
   confirmStaleChange,
+  forgetSentChange,
   peekOutbox,
   setOutboxBackendForTests,
 } from './outboxStore'
@@ -68,7 +69,8 @@ import type * as OutboxSet from './outboxSet'
 import type { BookingCall, SendableBooking } from './outboxItem'
 import type { MemoryOutboxBackend } from './outboxStore.fixtures'
 import type { SenderDeps } from './sender'
-import type { OutboxDaySlot } from './useOutbox'
+import type { BookedOnLive, OutboxDaySlot } from './useOutbox'
+import type { FlaggedJob } from './bookedOn'
 
 /**
  * New Job's Book and a day's list as the page wires them (useOutbox.ts):
@@ -148,6 +150,9 @@ const page = vi.hoisted(() => {
         this.listeners.delete(listener)
       }
     }
+    /** Why the line is down (`keeper.downReason`): no network, while it
+     * isn't live. */
+    downReason = () => (this.live ? null : ('no-signal' as const))
     /** The line changed, as the keeper tells its listeners. */
     changed() {
       for (const listener of [...this.listeners]) listener()
@@ -1815,5 +1820,1479 @@ describe('“Booked on {client}” on the cards and the job’s sheet (2c-J J3)'
     } finally {
       signedIn.userId = 'u1'
     }
+  })
+
+  describe('“Book as a new client instead” on the panel (2c-J J4)', () => {
+    /** The sheet's own call, answered when the test says. */
+    function sheetCall() {
+      const calls: Array<{
+        newClient: unknown
+        answer: (error?: unknown) => void
+      }> = []
+      const send = vi.fn(
+        (newClient: unknown) =>
+          new Promise<void>((resolve, reject) => {
+            calls.push({
+              newClient,
+              answer: (error) =>
+                error === undefined ? resolve() : reject(error),
+            })
+          }),
+      )
+      return { send, calls }
+    }
+    /** At a new site of Jane's the move made (a `newProperty` booking), so
+     * a chain there is offered too. */
+    const atNewSite = (extra: Partial<Parameters<typeof itemFor>[1]> = {}) =>
+      moved({
+        booking: bookingFor({
+          property: {
+            newProperty: {
+              clientId: C('c-jane'),
+              addressLine: '3 Elm St',
+              suburb: 'Bayswater',
+              state: 'WA',
+              postcode: '6053',
+            },
+          },
+        }),
+        ...extra,
+      })
+    const madeOn = (
+      parent: ReturnType<typeof itemFor>,
+      extra: Partial<Parameters<typeof itemFor>[1]> = {},
+    ) =>
+      itemFor('u1', {
+        dependsOn: parent.localId,
+        state: 'sent',
+        sentAt: NOW - 60_000,
+        result: { id: 'job-child' },
+        booking: bookingFor({ property: { local: parent.localId } }),
+        ...extra,
+      })
+
+    // The line up, whatever a test before left it as (one run alone, or
+    // under a filter, included).
+    beforeEach(() => {
+      page.keeper.live = true
+    })
+    afterEach(() => {
+      page.keeper.live = true
+    })
+
+    /** The lines a row holds unseen from its first drawing, whatever it
+     * drew first: no signal, who may edit, and the job as the live sheet
+     * shows it (Jane Nguyen's panel). */
+    const NO_SIGNAL = 'Booking it as a new client needs signal.'
+    const NO_EDIT = 'Only someone who can edit this job can move it.'
+    const MOVED = 'It’s on another client now, so it can’t move.'
+    const IN_SERIES = 'It’s a Recurring Job’s visit now, so it can’t move.'
+    const INVOICED = 'This job has been invoiced, so it can’t move.'
+    const PAID = 'This job has been marked paid, so it can’t move.'
+    const REPORT = 'This job has a report, so it can’t move.'
+    const MOVED_SITE = 'It’s at another site now, so it can’t move.'
+    const WITH_REPORT = 'Another job here has a report, so it can’t move.'
+    const HELD = [
+      NO_SIGNAL,
+      NO_EDIT,
+      MOVED,
+      MOVED_SITE,
+      IN_SERIES,
+      INVOICED,
+      PAID,
+      REPORT,
+      WITH_REPORT,
+    ]
+    /** The address typed on Jane Nguyen's booking (`moved`), as the live
+     * sheet names a job's site: where the server leaves every job it puts
+     * back, a lost tap's included. */
+    const TYPED_SITE = {
+      addressLine: '12 Wattle St',
+      suburb: 'Bayswater',
+      postcode: '6053',
+    }
+
+    test('offered; one tap after the confirm sends the client typed, exactly, alone; the chain is put back on the phone, the panel says so', async () => {
+      const item = moved()
+      const backend = await sentBeforeLoad([item])
+      const { send, calls } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const row = () => sheet.current()?.bookAsNew
+      expect(row()).toMatchObject({
+        now: { kind: 'button', greyed: false },
+        reserve: HELD,
+        pending: false,
+        failed: null,
+        unsure: false,
+        booked: null,
+        confirm: {
+          title: 'Book this job as a new client?',
+          confirm: 'Book as a new client',
+          cancel: 'Keep it on Jane Nguyen',
+        },
+      })
+      const pressed = row()!.press()
+      sheet.rerender()
+      expect(row()).toMatchObject({
+        pending: true,
+        now: { kind: 'button', greyed: true },
+      })
+      // Got it waits too.
+      expect(sheet.current()?.done).toBe(true)
+      // A second tap while it is out does nothing.
+      expect(await row()!.press()).toBe('gone')
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(calls[0].newClient).toStrictEqual({
+        clientName: 'Jane Nguyen',
+        kind: 'person',
+        addressLine: '12 Wattle St',
+        suburb: 'Bayswater',
+        state: 'WA',
+        postcode: '6053',
+        phone: '0499 888 777',
+      })
+      calls[0].answer()
+      expect(await pressed).toBe('booked')
+      await flush()
+      sheet.rerender()
+      expect(backend.items.get(item.localId)?.putBack).toBe(true)
+      expect(sheet.current()).toMatchObject({
+        done: true,
+        bookAsNew: {
+          pending: false,
+          now: { kind: 'button', greyed: true },
+          booked: {
+            heading: 'Booked on a new client instead',
+            text: 'This job, and any booked the same way still at the same address, are on a new client: Jane Nguyen, 0499 888 777.',
+          },
+        },
+      })
+      // Opened again: nothing, the flag gone.
+      const again = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      expect(again.current()).toBeNull()
+    })
+
+    test('a chain waiting for one booked with it: the line, held as the row’s height, then the button once it is sent, from the phone’s change alone', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent, {
+        state: 'needsLook',
+        sentAt: null,
+        result: null,
+      })
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const waiting =
+        'Another job booked with this one is still on this phone, not sent yet. Once it’s sent, both can be booked as a new client instead.'
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: waiting },
+        reserve: [waiting, ...HELD],
+      })
+      backend.items.set(child.localId, {
+        ...child,
+        state: 'sent',
+        sentAt: NOW,
+        result: { id: 'job-child' },
+      })
+      await outbox.refresh()
+      await flush()
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'button', greyed: false },
+        reserve: [waiting, ...HELD],
+        confirm: {
+          body: expect.stringContaining(
+            'with any others still at 3 Elm St, Bayswater that were booked on Jane Nguyen the same way.',
+          ),
+        },
+      })
+    })
+
+    test('waiting for others of the same caller, booked on their own (New Job tapped again), not sent yet (R7-4): the line says they are other jobs for her, never that they were booked with this one; each line it can turn into as they are sent held as the row’s height from its first drawing, so it never grows; then the button once all are sent', async () => {
+      const first = atNewSite()
+      const heldOf = () =>
+        moved({
+          state: 'needsLook',
+          sentAt: null,
+          result: null,
+          booking: bookingFor({
+            property: { propertyId: 'p-made' as Id<'properties'> },
+          }),
+        })
+      const held = [heldOf(), heldOf()]
+      const backend = await sentBeforeLoad([first, ...held])
+      const { send } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const row = () => sheet.current()!.bookAsNew!
+      expect(row().now).toEqual({
+        kind: 'line',
+        text: '2 jobs for Jane Nguyen are still on this phone, not sent yet. Once they’re sent, all 3 can be booked as a new client instead.',
+      })
+      const reserve = row().reserve
+      for (const [index, each] of held.entries()) {
+        backend.items.set(each.localId, {
+          ...each,
+          state: 'sent',
+          sentAt: NOW,
+          result: { id: `job-${index + 2}` },
+        })
+        await outbox.refresh()
+        await flush()
+        sheet.rerender()
+        if (index === 0) {
+          expect(row().now).toEqual({
+            kind: 'line',
+            text: 'Another job for Jane Nguyen is still on this phone, not sent yet. Once it’s sent, all 3 can be booked as a new client instead.',
+          })
+          expect(reserve).toContain((row().now as { text: string }).text)
+        }
+        expect(row().reserve).toEqual(reserve)
+      }
+      expect(row().now).toEqual({ kind: 'button', greyed: false })
+    })
+
+    test('one booked with it saved by a newer PestM8 (another tab’s build), not sent yet: the line, never the button, as this build’s own would be (U7)', async () => {
+      const parent = atNewSite()
+      const newer = madeOn(parent, {
+        v: 2,
+        state: 'waiting',
+        sentAt: null,
+        result: null,
+      })
+      await sentBeforeLoad([parent, newer])
+      const { send } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: 'Another job booked with this one is still on this phone, not sent yet. Once it’s sent, both can be booked as a new client instead.',
+      })
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('put back in another tab: seen here through the phone’s change; the button goes', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-child' }, { canEdit: true, send }),
+      )
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      // As its tab's tap writes them: in one transaction, each changed.
+      for (const each of [parent, child]) {
+        backend.items.set(each.localId, {
+          ...each,
+          putBack: true,
+          updatedAt: each.updatedAt + 1,
+        })
+      }
+      await outbox.refresh()
+      await flush()
+      sheet.rerender()
+      expect(sheet.current()).toMatchObject({
+        done: true,
+        bookAsNew: {
+          now: { kind: 'button', greyed: true },
+          booked: { heading: 'Booked on a new client instead' },
+        },
+      })
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('put back in another tab whose sender tidies before this tab reads the phone (sent long ago): still there to read, so the panel says the job is on a new client, not only greyed', async () => {
+      const parent = atNewSite({ sentAt: NOW - 5 * 3_600_000 })
+      const child = madeOn(parent, { sentAt: NOW - 5 * 3_600_000 })
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-child' }, { canEdit: true, send }),
+      )
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      // The other tab's tap, as `markPutBack` writes it (`updatedAt` now)…
+      for (const each of [parent, child]) {
+        backend.items.set(each.localId, {
+          ...each,
+          putBack: true,
+          updatedAt: NOW,
+        })
+      }
+      // …then its sender's tidy, which that change wakes, forgetting what
+      // isn't kept, as one transaction reads the phone (`forgetSentChange`).
+      const forget = forgetSentChange(Date.now())
+      for (const each of [parent, child]) {
+        const all = [...backend.items.values()]
+        if (forget(backend.items.get(each.localId)!, all) === 'delete') {
+          backend.items.delete(each.localId)
+        }
+      }
+      await outbox.refresh()
+      await flush()
+      sheet.rerender()
+      expect(sheet.current()).toMatchObject({
+        done: true,
+        bookAsNew: {
+          now: { kind: 'button', greyed: true },
+          booked: {
+            heading: 'Booked on a new client instead',
+            text: expect.stringContaining('are on a new client:'),
+          },
+        },
+      })
+    })
+
+    test('refused: why in the button’s place, kept on the chain, the flag kept', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send, calls } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const pressed = sheet.current()!.bookAsNew!.press()
+      calls[0].answer(new ConvexError('JOB_HAS_FOLLOW_UPS'))
+      expect(await pressed).toBe('kept')
+      await flush()
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: 'Other jobs at 3 Elm St, Bayswater were booked on Jane Nguyen the same way, so this one can’t move on its own. Sort them out from Jane Nguyen’s sheet.',
+      })
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)?.putBackRefused).toBe(
+          'JOB_HAS_FOLLOW_UPS',
+        )
+      }
+      // The flag stays, until Got it.
+      expect(sheet.current()?.done).toBe(false)
+    })
+
+    test('refused for the job tapped alone (its report): its own sheet says so; the other booked with it says only that it was booked with one that stays, never that it has a report', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      await sentBeforeLoad([parent, child])
+      const { send, calls } = sheetCall()
+      const tapped = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-child' }, { canEdit: true, send }),
+      )
+      const pressed = tapped.current()!.bookAsNew!.press()
+      calls[0].answer(new ConvexError('JOB_HAS_REPORT'))
+      expect(await pressed).toBe('kept')
+      await flush()
+      tapped.rerender()
+      const report =
+        'This job has a report written for Jane Nguyen, so it stays on Jane Nguyen.'
+      expect(tapped.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: report,
+      })
+      // The parent's sheet, opened again.
+      const other = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      expect(other.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: 'Other jobs at 3 Elm St, Bayswater were booked on Jane Nguyen the same way, so this one can’t move on its own. Sort them out from Jane Nguyen’s sheet.',
+      })
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    test('NOT_ALLOWED: that one alone, its flag gone, and its words in the button’s place', async () => {
+      const one = moved()
+      const alone = await sentBeforeLoad([one])
+      const second = sheetCall()
+      const other = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          { _id: 'job-1' },
+          {
+            canEdit: true,
+            send: second.send,
+          },
+        ),
+      )
+      const tapped = other.current()!.bookAsNew!.press()
+      second.calls[0].answer(new ConvexError('NOT_ALLOWED'))
+      expect(await tapped).toBe('kept')
+      await flush()
+      other.rerender()
+      expect(alone.items.get(one.localId)?.noMove).toBe(true)
+      expect(other.current()).toMatchObject({
+        done: true,
+        bookAsNew: {
+          now: {
+            kind: 'line',
+            text: 'PestM8 can’t book this job as a new client from here, so it stays as it is.',
+          },
+        },
+      })
+    })
+
+    test('failed with nothing kept: the button stays, and why; no signal fails before anything is sent', async () => {
+      const item = moved()
+      const backend = await sentBeforeLoad([item])
+      const { send, calls } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const pressed = sheet.current()!.bookAsNew!.press()
+      calls[0].answer(new ConvexError('INVALID_EMAIL'))
+      expect(await pressed).toBe('failed')
+      await flush()
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'button', greyed: false },
+        failed: expect.stringContaining('the email typed isn’t a real address'),
+      })
+      expect(backend.items.get(item.localId)).toEqual(item)
+
+      // The line down: its line in the button's place, and a tap made
+      // before it was drawn says why without sending.
+      const stale = sheet.current()!.bookAsNew!
+      page.keeper.live = false
+      page.keeper.changed()
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: NO_SIGNAL },
+        // Held since the button was drawn: the row is as tall as it was.
+        reserve: HELD,
+      })
+      void stale
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('failed')
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.failed).toBe(
+        'Could not book it as a new client: this phone has no signal. Try again when you have signal.',
+      )
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    test('a network with no answer from PestM8 (Wi-Fi with no internet): a tap made as the line goes says PestM8 couldn’t be reached, never that the phone has no signal', async () => {
+      await sentBeforeLoad([moved()])
+      const { send } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const real = page.keeper.downReason
+      page.keeper.downReason = () => 'unreachable' as never
+      try {
+        page.keeper.changed()
+        sheet.rerender()
+        expect(await sheet.current()!.bookAsNew!.press()).toBe('failed')
+        sheet.rerender()
+        expect(sheet.current()?.bookAsNew?.failed).toBe(
+          'Could not book it as a new client: PestM8 couldn’t be reached. Try again in a moment.',
+        )
+        expect(send).not.toHaveBeenCalled()
+      } finally {
+        page.keeper.downReason = real
+      }
+    })
+
+    test('the copy kept on the phone: the no-signal line where the rest passes; the button once the live sheet takes its place', async () => {
+      await sentBeforeLoad([moved()])
+      const { send } = sheetCall()
+      let live: { canEdit: boolean; send: typeof send } | null = null
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1', clientName: 'Jane Nguyen' }, live),
+      )
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: NO_SIGNAL },
+        reserve: HELD,
+      })
+      live = { canEdit: true, send }
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+    })
+
+    test('the copy kept on the phone, then the live sheet saying the person can’t edit the job: the row drawn stays, its line saying who can, held since it was drawn', async () => {
+      await sentBeforeLoad([moved()])
+      const { send } = sheetCall()
+      let live: { canEdit: boolean; send: typeof send } | null = null
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1', clientName: 'Jane Nguyen' }, live),
+      )
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: NO_SIGNAL,
+      })
+      live = { canEdit: false, send }
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: NO_EDIT },
+        reserve: HELD,
+      })
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('a failure isn’t said once it is asked again, nor once Got it is pressed', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      await sentBeforeLoad([parent, child])
+      const { send, calls } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const failedOnce = async () => {
+        const pressed = sheet.current()!.bookAsNew!.press()
+        calls.at(-1)!.answer(new Error('Connection lost'))
+        expect(await pressed).toBe('failed')
+        await flush()
+        sheet.rerender()
+        expect(sheet.current()?.bookAsNew?.failed).toBe(
+          'Could not book it as a new client. Check your signal and try again.',
+        )
+      }
+      // Asked again: the question opens on nothing of the last answer.
+      await failedOnce()
+      sheet.current()!.bookAsNew!.clear()
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.failed).toBeNull()
+
+      // Got it, here.
+      await failedOnce()
+      sheet.current()!.gotIt()
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.failed).toBeNull()
+    })
+
+    test('a failure isn’t said once another tab has put the chain back: the panel says it was, and nothing under it that it couldn’t be', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send, calls } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-child' }, { canEdit: true, send }),
+      )
+      const pressed = sheet.current()!.bookAsNew!.press()
+      calls[0].answer(new Error('Connection lost'))
+      expect(await pressed).toBe('failed')
+      await flush()
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.failed).not.toBeNull()
+      // As the other tab's tap writes them: in one transaction, each changed.
+      for (const each of [parent, child]) {
+        backend.items.set(each.localId, {
+          ...each,
+          putBack: true,
+          updatedAt: each.updatedAt + 1,
+        })
+      }
+      await outbox.refresh()
+      await flush()
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        booked: { heading: 'Booked on a new client instead' },
+        failed: null,
+      })
+    })
+
+    test('answered for in another tab while the call is out (Got it pressed there, or its tap put the chain back), then the call failing: nothing left to say of it, so the press answers `gone` and the confirm closes on what the panel says now, never held up with no reason and a next press that only closes it', async () => {
+      for (const there of [{ gotIt: true }, { putBack: true }] as const) {
+        const parent = atNewSite()
+        const child = madeOn(parent)
+        const backend = await sentBeforeLoad([parent, child])
+        const { send, calls } = sheetCall()
+        const sheet = hookHarness.mount(() =>
+          useBookedOnSheet(B1, { _id: 'job-child' }, { canEdit: true, send }),
+        )
+        const pressed = sheet.current()!.bookAsNew!.press()
+        // As the other tab writes them: in one transaction, each changed.
+        for (const each of [parent, child]) {
+          backend.items.set(each.localId, {
+            ...each,
+            ...there,
+            updatedAt: each.updatedAt + 1,
+          })
+        }
+        await outbox.refresh()
+        await flush()
+        sheet.rerender()
+        calls[0].answer(new Error('Connection lost'))
+        expect(await pressed).toBe('gone')
+        await flush()
+        sheet.rerender()
+        expect(sheet.current()).toMatchObject({
+          done: true,
+          bookAsNew: { pending: false, failed: null },
+        })
+        expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+        expect(send).toHaveBeenCalledTimes(1)
+      }
+    })
+
+    test('the answer not kept by the phone’s storage in time: the panel keeps what PestM8 answered, and says the phone may not have it yet', async () => {
+      const item = moved()
+      const backend = await sentBeforeLoad([item])
+      const { send, calls } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const stuck = vi
+        .spyOn(backend, 'updateWhere')
+        .mockReturnValue(new Promise(() => {}))
+      try {
+        const pressed = sheet.current()!.bookAsNew!.press()
+        calls[0].answer()
+        expect(await pressed).toBe('booked')
+        sheet.rerender()
+        expect(sheet.current()?.bookAsNew).toMatchObject({
+          booked: { heading: 'Booked on a new client instead' },
+          unsure: false,
+        })
+        await vi.advanceTimersByTimeAsync(STORE_OP_MS)
+        await flush()
+        sheet.rerender()
+        expect(sheet.current()?.bookAsNew).toMatchObject({
+          booked: { heading: 'Booked on a new client instead' },
+          now: { kind: 'button', greyed: true },
+          failed: null,
+          unsure: true,
+        })
+        expect(backend.items.get(item.localId)).not.toHaveProperty('putBack')
+      } finally {
+        stuck.mockRestore()
+      }
+    })
+
+    test('no row: moved onto her own site with others booked there; a Recurring Job; someone who can’t edit the job', async () => {
+      const { send } = sheetCall()
+      const parent = moved()
+      await sentBeforeLoad([parent, madeOn(parent)])
+      const shared = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      expect(shared.current()?.words.clientId).toBe('c-jane')
+      expect(shared.current()?.bookAsNew).toBeNull()
+
+      await sentBeforeLoad([
+        moved({
+          kind: 'series',
+          result: { id: 'r-1', firstJobId: 'job-9' as Id<'jobs'> },
+        }),
+      ])
+      const series = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-9' }, { canEdit: true, send }),
+      )
+      expect(series.current()?.words.series).toBe('r-1')
+      expect(series.current()?.bookAsNew).toBeNull()
+
+      await sentBeforeLoad([moved()])
+      const viewer = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: false, send }),
+      )
+      expect(viewer.current()?.bookAsNew).toBeNull()
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('the same caller booked again on its own, moved onto her at the same address: the confirm says those still there go too, and a tap that goes through marks them put back, so neither card keeps the flag', async () => {
+      const first = atNewSite()
+      const second = moved({
+        sentAt: NOW - 30_000,
+        result: { id: 'job-2' },
+        booking: bookingFor({
+          property: { propertyId: 'p-made' as Id<'properties'> },
+        }),
+      })
+      const backend = await sentBeforeLoad([first, second])
+      const { send, calls } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      expect(sheet.current()?.bookAsNew?.confirm.body).toContain(
+        'moves this job off Jane Nguyen onto the new client, with any others still at 3 Elm St, Bayswater that were booked on Jane Nguyen the same way.',
+      )
+      const pressed = sheet.current()!.bookAsNew!.press()
+      calls[0].answer()
+      expect(await pressed).toBe('booked')
+      await flush()
+      sheet.rerender()
+      for (const each of [first, second]) {
+        expect(backend.items.get(each.localId)?.putBack).toBe(true)
+      }
+      expect(sheet.current()?.bookAsNew?.booked?.text).toBe(
+        'This job, and any booked the same way still at the same address, are on a new client: Jane Nguyen, 0499 888 777.',
+      )
+      const cards = hookHarness.mount(() =>
+        useBookedOnCards(B1, [
+          { _id: 'job-1', clientName: 'Jane Nguyen' },
+          { _id: 'job-2', clientName: 'Jane Nguyen' },
+        ]),
+      )
+      expect(cards.current()?.size).toBe(0)
+    })
+
+    test('the same caller booked again on its own, moved onto her at the same address, and the tap refused (R7-1): the other keeps that it was booked the same way, its flag kept, so its sheet never offers a tap PestM8 would refuse for the one that stays', async () => {
+      const first = atNewSite()
+      const second = moved({
+        sentAt: NOW - 30_000,
+        result: { id: 'job-2' },
+        booking: bookingFor({
+          property: { propertyId: 'p-made' as Id<'properties'> },
+        }),
+      })
+      const backend = await sentBeforeLoad([first, second])
+      const { send, calls } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const pressed = sheet.current()!.bookAsNew!.press()
+      calls[0].answer(new ConvexError('JOB_INVOICED'))
+      expect(await pressed).toBe('kept')
+      await flush()
+      expect(backend.items.get(first.localId)?.putBackRefused).toBe(
+        'JOB_INVOICED',
+      )
+      expect(backend.items.get(second.localId)?.putBackRefused).toBe(
+        'JOB_HAS_FOLLOW_UPS',
+      )
+      const other = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-2' }, { canEdit: true, send }),
+      )
+      expect(other.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: 'Other jobs at 12 Wattle St, Bayswater were booked on Jane Nguyen the same way, so this one can’t move on its own. Sort them out from Jane Nguyen’s sheet.',
+      })
+      // Its flag stays, until Got it.
+      expect(other.current()?.done).toBe(false)
+      expect(await other.current()!.bookAsNew!.press()).toBe('gone')
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    test('the live sheet opened on a flagged job now on a client with the name typed (a tap whose answer this phone never kept): no panel, and the flag goes from its chain, its card’s line with it; never from the copy kept on the phone, nor while a panel drawn this opening is up', async () => {
+      // The site it made known on the phone, as the one made on it asked
+      // for it (sender.ts `siteOf`).
+      const parent = atNewSite({
+        result: { id: 'job-1', propertyId: 'p-made' as Id<'properties'> },
+      })
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      // The copy kept on the phone: by name alone, nothing marked.
+      const kept = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1', clientName: 'Jane Nguyen' }),
+      )
+      expect(kept.current()).not.toBeNull()
+      // A panel drawn on her, then the job is put on another client while it
+      // is up (another tab's tap): it stays, and nothing is marked from here.
+      let clientId = 'c-jane'
+      const open = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          { _id: 'job-1', clientId },
+          { canEdit: true, send },
+        ),
+      )
+      expect(open.current()).not.toBeNull()
+      clientId = 'c-new'
+      open.rerender()
+      await flush()
+      expect(open.current()).not.toBeNull()
+      expect(backend.items.get(parent.localId)).not.toHaveProperty('putBack')
+      // Opened afresh on the job, now on the client made, at the address
+      // typed, as the live sheet names its client and its site.
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          {
+            _id: 'job-child',
+            clientId: 'c-new',
+            clientName: 'Jane Nguyen',
+            propertyId: 'p-made',
+            site: TYPED_SITE,
+          },
+          { canEdit: true, send },
+        ),
+      )
+      expect(sheet.current()).toBeNull()
+      await flush()
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)?.putBack).toBe(true)
+      }
+      const cards = hookHarness.mount(() =>
+        useBookedOnCards(B1, [
+          { _id: 'job-1', clientName: 'Jane Nguyen' },
+          { _id: 'job-child', clientName: 'Jane Nguyen' },
+        ]),
+      )
+      expect(cards.current()?.size).toBe(0)
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('the live sheet opened on one job of a flagged chain the office has put on another client since: its flag alone goes (`noMove`); the other, still on her where the move put it, keeps its flag, its card’s line, its panel and its button', async () => {
+      for (const which of ['parent', 'child'] as const) {
+        const parent = atNewSite()
+        const child = madeOn(parent)
+        const backend = await sentBeforeLoad([parent, child])
+        const { send } = sheetCall()
+        const [off, still] =
+          which === 'parent' ? [parent, child] : [child, parent]
+        const offJob = which === 'parent' ? 'job-1' : 'job-child'
+        const stillJob = which === 'parent' ? 'job-child' : 'job-1'
+        const sheet = hookHarness.mount(() =>
+          useBookedOnSheet(
+            B1,
+            { _id: offJob, clientId: 'c-bob', clientName: 'Bob Smith' },
+            { canEdit: true, send },
+          ),
+        )
+        expect(sheet.current()).toBeNull()
+        await flush()
+        expect(backend.items.get(off.localId)?.noMove).toBe(true)
+        expect(backend.items.get(off.localId)).not.toHaveProperty('putBack')
+        expect(backend.items.get(still.localId)).toEqual(still)
+        const cards = hookHarness.mount(() =>
+          useBookedOnCards(B1, [
+            { _id: offJob, clientName: 'Bob Smith' },
+            { _id: stillJob, clientName: 'Jane Nguyen' },
+          ]),
+        )
+        expect([...(cards.current()?.keys() ?? [])]).toEqual([stillJob])
+        const other = hookHarness.mount(() =>
+          useBookedOnSheet(
+            B1,
+            { _id: stillJob, clientId: 'c-jane', clientName: 'Jane Nguyen' },
+            { canEdit: true, send },
+          ),
+        )
+        expect(other.current()?.bookAsNew?.now).toEqual({
+          kind: 'button',
+          greyed: false,
+        })
+        expect(send).not.toHaveBeenCalled()
+      }
+    })
+
+    test('the live sheet showing the job invoiced, paid, a Recurring Job’s visit or with a report: why it stays in the button’s place before any tap, nothing sent; and as the job changes while the row is up, in the row held since it was drawn', async () => {
+      for (const [locked, words] of [
+        ['JOB_INVOICED', INVOICED],
+        ['JOB_PAID', PAID],
+        ['JOB_IN_SERIES', IN_SERIES],
+        ['JOB_HAS_REPORT', REPORT],
+      ] as const) {
+        await sentBeforeLoad([moved()])
+        const { send } = sheetCall()
+        const sheet = hookHarness.mount(() =>
+          useBookedOnSheet(
+            B1,
+            { _id: 'job-1' },
+            { canEdit: true, locked, send },
+          ),
+        )
+        expect(sheet.current()?.bookAsNew).toMatchObject({
+          now: { kind: 'line', text: words },
+          // The first drawn first, then those that can come with no tap.
+          reserve: [words, ...HELD.filter((line) => line !== words)],
+        })
+        expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+        expect(send).not.toHaveBeenCalled()
+        // Never kept: the flag stays, and nothing is marked.
+        expect(sheet.current()?.done).toBe(false)
+      }
+      // The office invoices it while the row is up: its line takes the
+      // button's place, held since the row was drawn; un-invoiced, back.
+      await sentBeforeLoad([moved()])
+      const { send } = sheetCall()
+      let locked: 'JOB_INVOICED' | null = null
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, locked, send }),
+      )
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      locked = 'JOB_INVOICED'
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: INVOICED },
+        reserve: HELD,
+      })
+      locked = null
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+    })
+
+    test('a chain waiting for two booked with it: every line it can turn into as they are sent or taken off the phone one by one is held from its first drawing, so the row never grows', async () => {
+      const parent = atNewSite()
+      const unsent = { state: 'needsLook' as const, sentAt: null, result: null }
+      const one = madeOn(parent, unsent)
+      const two = madeOn(parent, unsent)
+      const backend = await sentBeforeLoad([parent, one, two])
+      const { send } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const both =
+        '2 jobs booked with this one are still on this phone, not sent yet. Once they’re sent, all 3 can be booked as a new client instead.'
+      const another = (all: string) =>
+        `Another job booked with this one is still on this phone, not sent yet. Once it’s sent, ${all} can be booked as a new client instead.`
+      const reserve = sheet.current()?.bookAsNew?.reserve ?? []
+      expect(reserve).toEqual([
+        both,
+        another('both'),
+        another('all 3'),
+        ...HELD,
+      ])
+      // One sent: its line is one held.
+      backend.items.set(one.localId, {
+        ...one,
+        state: 'sent',
+        sentAt: NOW,
+        result: { id: 'job-one' },
+      })
+      await outbox.refresh()
+      await flush()
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: another('all 3'),
+      })
+      expect(reserve).toContain(another('all 3'))
+      expect(sheet.current()?.bookAsNew?.reserve).toEqual(reserve)
+    })
+
+    test('the live sheet still asking for the job’s reports: the button greyed out, a tap doing nothing; then the button, or the report’s line in the row held since it was drawn (a report started with the sheet open)', async () => {
+      await sentBeforeLoad([moved()])
+      const { send } = sheetCall()
+      let live: BookedOnLive = {
+        canEdit: true,
+        asking: true,
+        locked: null,
+        send,
+      }
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, live),
+      )
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'button', greyed: true },
+        reserve: HELD,
+      })
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+      expect(send).not.toHaveBeenCalled()
+      // Its reports in: none on this job, the button.
+      live = { ...live, asking: false }
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      // A report started on it: its line, held since the row was drawn.
+      live = { ...live, locked: 'JOB_HAS_REPORT' }
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: REPORT },
+        reserve: HELD,
+      })
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+      expect(send).not.toHaveBeenCalled()
+      expect(sheet.current()?.done).toBe(false)
+    })
+
+    test('the copy kept on the phone drew the row, then the live sheet shows the job on another client (the office’s move since): why in the button’s place, in the row held since it was drawn; nothing sent, nothing kept, and the one booked with it, still on her, keeps its button, as a fresh opening leaves it', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      let job: FlaggedJob = { _id: 'job-1', clientName: 'Jane Nguyen' }
+      let live: BookedOnLive | null = null
+      const sheet = hookHarness.mount(() => useBookedOnSheet(B1, job, live))
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: NO_SIGNAL },
+        reserve: HELD,
+      })
+      job = { _id: 'job-1', clientId: 'c-bob', clientName: 'Bob Smith' }
+      live = { canEdit: true, send }
+      sheet.rerender()
+      expect(sheet.current()?.words.clientName).toBe('Jane Nguyen')
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: MOVED },
+        reserve: HELD,
+      })
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+      await flush()
+      expect(send).not.toHaveBeenCalled()
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)).toEqual(each)
+      }
+      // Got it still clears it.
+      expect(sheet.current()?.done).toBe(false)
+      const other = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          { _id: 'job-child', clientId: 'c-jane', clientName: 'Jane Nguyen' },
+          { canEdit: true, send },
+        ),
+      )
+      expect(other.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+    })
+
+    test('the office moving the job onto another client while the live panel is up: why in the button’s place, nothing sent or kept; moved back onto her, the button again', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      let job: FlaggedJob = {
+        _id: 'job-1',
+        clientId: 'c-jane',
+        clientName: 'Jane Nguyen',
+      }
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, job, { canEdit: true, send }),
+      )
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      job = { _id: 'job-1', clientId: 'c-bob', clientName: 'Bob Smith' }
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: MOVED },
+        reserve: HELD,
+      })
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+      await flush()
+      expect(send).not.toHaveBeenCalled()
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)).toEqual(each)
+      }
+      job = { _id: 'job-1', clientId: 'c-jane', clientName: 'Jane Nguyen' }
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+    })
+
+    test('the copy kept on the phone drew the row, then the live sheet shows the job on a client with the name typed (a tap whose answer this phone never kept): the button, never that it is on another client, and a tap answered as done puts the chain back', async () => {
+      // The site it made known on the phone, as the one made on it asked
+      // for it (sender.ts `siteOf`).
+      const parent = atNewSite({
+        result: { id: 'job-1', propertyId: 'p-made' as Id<'properties'> },
+      })
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send, calls } = sheetCall()
+      let job: FlaggedJob = { _id: 'job-1', clientName: 'Jane Nguyen' }
+      let live: BookedOnLive | null = null
+      const sheet = hookHarness.mount(() => useBookedOnSheet(B1, job, live))
+      job = {
+        _id: 'job-1',
+        clientId: 'c-new',
+        clientName: 'Jane Nguyen',
+        propertyId: 'p-made',
+        site: TYPED_SITE,
+      }
+      live = { canEdit: true, send }
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      const pressed = sheet.current()!.bookAsNew!.press()
+      calls[0].answer()
+      expect(await pressed).toBe('booked')
+      await flush()
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)?.putBack).toBe(true)
+      }
+    })
+
+    test('a tap PestM8 took whose answer never came (the call failing after): the live sheet, naming the job’s client and site as it does, then shows the job on the client made, at the address typed; the button stays, never that it is on another client, and a second tap, answered as done, puts the whole chain back', async () => {
+      // The site it made known on the phone, as the one made on it asked
+      // for it (sender.ts `siteOf`).
+      const parent = atNewSite({
+        result: { id: 'job-1', propertyId: 'p-made' as Id<'properties'> },
+      })
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send, calls } = sheetCall()
+      let job: FlaggedJob = {
+        _id: 'job-1',
+        clientId: 'c-jane',
+        clientName: 'Jane Nguyen',
+        propertyId: 'p-made',
+        site: TYPED_SITE,
+      }
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, job, { canEdit: true, reports: [], send }),
+      )
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      const first = sheet.current()!.bookAsNew!.press()
+      calls[0].answer(new Error('Connection lost while action was in flight'))
+      expect(await first).toBe('failed')
+      await flush()
+      // PestM8 had it: the sheet follows the server, the job on the client
+      // made from what was typed, at the address typed.
+      job = { ...job, clientId: 'c-new' }
+      sheet.rerender()
+      expect(sheet.current()?.words.clientName).toBe('Jane Nguyen')
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'button', greyed: false },
+        failed:
+          'Could not book it as a new client. Check your signal and try again.',
+      })
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)).toEqual(each)
+      }
+      // Tapped again, as the line under it says: answered as done.
+      const second = sheet.current()!.bookAsNew!.press()
+      expect(calls[1].newClient).toStrictEqual(calls[0].newClient)
+      calls[1].answer()
+      expect(await second).toBe('booked')
+      await flush()
+      sheet.rerender()
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)?.putBack).toBe(true)
+      }
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        failed: null,
+        booked: { heading: 'Booked on a new client instead' },
+      })
+      const cards = hookHarness.mount(() =>
+        useBookedOnCards(B1, [
+          { _id: 'job-1', clientName: 'Jane Nguyen' },
+          { _id: 'job-child', clientName: 'Jane Nguyen' },
+        ]),
+      )
+      expect(cards.current()?.size).toBe(0)
+    })
+
+    test('the live sheet opened on a flagged job now on another client of the same name at another address (the office’s move since): its flag alone goes (`noMove`), never its chain’s; the other, still on her, keeps its button', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          {
+            _id: 'job-1',
+            clientId: 'c-other',
+            clientName: 'Jane Nguyen',
+            propertyId: 'p-other',
+            site: {
+              addressLine: '9 Oak Ave',
+              suburb: 'Morley',
+              postcode: '6062',
+            },
+          },
+          { canEdit: true, send },
+        ),
+      )
+      expect(sheet.current()).toBeNull()
+      await flush()
+      expect(backend.items.get(parent.localId)?.noMove).toBe(true)
+      expect(backend.items.get(parent.localId)).not.toHaveProperty('putBack')
+      expect(backend.items.get(child.localId)).toEqual(child)
+      const other = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          { _id: 'job-child', clientId: 'c-jane', clientName: 'Jane Nguyen' },
+          { canEdit: true, send },
+        ),
+      )
+      expect(other.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('the live sheet opened on one job of a chain at her own site, now on a client the office made by hand with the name typed, at the address typed: its flag alone goes (`noMove`), as no tap could have split the chain; the other, still on her, keeps its flag, its card’s line and its panel', async () => {
+      // Her own site, known as the one made on it went there.
+      const parent = moved({
+        result: { id: 'job-1', propertyId: 'p-jane' as Id<'properties'> },
+      })
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      const onHer = {
+        _id: 'job-1',
+        clientId: 'c-jane',
+        clientName: 'Jane Nguyen',
+      }
+      // Never offered on the chain (the server refuses to split the caller).
+      const first = hookHarness.mount(() =>
+        useBookedOnSheet(B1, onHer, { canEdit: true, send }),
+      )
+      expect(first.current()).not.toBeNull()
+      expect(first.current()?.bookAsNew).toBeNull()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          {
+            _id: 'job-child',
+            clientId: 'c-office',
+            clientName: 'Jane Nguyen',
+            propertyId: 'p-office',
+            site: TYPED_SITE,
+          },
+          { canEdit: true, send },
+        ),
+      )
+      expect(sheet.current()).toBeNull()
+      await flush()
+      expect(backend.items.get(child.localId)?.noMove).toBe(true)
+      expect(backend.items.get(child.localId)).not.toHaveProperty('putBack')
+      expect(backend.items.get(parent.localId)).toEqual(parent)
+      const cards = hookHarness.mount(() =>
+        useBookedOnCards(B1, [
+          { _id: 'job-1', clientName: 'Jane Nguyen' },
+          { _id: 'job-child', clientName: 'Jane Nguyen' },
+        ]),
+      )
+      expect([...(cards.current()?.keys() ?? [])]).toEqual(['job-1'])
+      const again = hookHarness.mount(() =>
+        useBookedOnSheet(B1, onHer, { canEdit: true, send }),
+      )
+      expect(again.current()?.words.clientName).toBe('Jane Nguyen')
+      expect(again.current()?.done).toBe(false)
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('the same, the other of the chain saved by a newer PestM8 (another tab’s build) and sent: counted in the chain, so its flag alone goes (`noMove`), never put back with its chain, which would take the flag from the other, still on her, in that build', async () => {
+      const parent = moved({
+        result: { id: 'job-1', propertyId: 'p-jane' as Id<'properties'> },
+      })
+      const newer = madeOn(parent, { v: 2 })
+      const backend = await sentBeforeLoad([parent, newer])
+      const { send } = sheetCall()
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          {
+            _id: 'job-1',
+            clientId: 'c-office',
+            clientName: 'Jane Nguyen',
+            propertyId: 'p-office',
+            site: TYPED_SITE,
+          },
+          { canEdit: true, send },
+        ),
+      )
+      expect(sheet.current()).toBeNull()
+      await flush()
+      expect(backend.items.get(parent.localId)?.noMove).toBe(true)
+      expect(backend.items.get(parent.localId)).not.toHaveProperty('putBack')
+      expect(backend.items.get(newer.localId)).toEqual(newer)
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('one job of a chain at a site the move made, put by the office on a client it made by hand with the name typed, at the address typed, at a site of that client’s: opened afresh, its flag alone goes; open while it is moved, why in the button’s place (PestM8 would answer that it was moved), nothing sent; the other, still on her, keeps its button', async () => {
+      const parent = atNewSite({
+        result: { id: 'job-1', propertyId: 'p-made' as Id<'properties'> },
+      })
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      const office: FlaggedJob = {
+        _id: 'job-1',
+        clientId: 'c-office',
+        clientName: 'Jane Nguyen',
+        propertyId: 'p-office',
+        site: TYPED_SITE,
+      }
+      // Open on her as the office moves it.
+      let job: FlaggedJob = {
+        ...office,
+        clientId: 'c-jane',
+        propertyId: 'p-made',
+      }
+      const open = hookHarness.mount(() =>
+        useBookedOnSheet(B1, job, { canEdit: true, reports: [], send }),
+      )
+      expect(open.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      job = office
+      open.rerender()
+      expect(open.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: MOVED,
+      })
+      expect(await open.current()!.bookAsNew!.press()).toBe('gone')
+      // Opened afresh there.
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, office, { canEdit: true, send }),
+      )
+      expect(sheet.current()).toBeNull()
+      await flush()
+      expect(backend.items.get(parent.localId)?.noMove).toBe(true)
+      expect(backend.items.get(parent.localId)).not.toHaveProperty('putBack')
+      expect(backend.items.get(child.localId)).toEqual(child)
+      const other = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          { _id: 'job-child', clientId: 'c-jane', clientName: 'Jane Nguyen' },
+          { canEdit: true, send },
+        ),
+      )
+      expect(other.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('the office moving the job to another of her sites: why in the button’s place before any tap (PestM8 would answer that it was moved), nothing sent or kept; opened afresh there, the same; back at the site it was booked at, the button again', async () => {
+      const item = moved()
+      const backend = await sentBeforeLoad([item])
+      const { send } = sheetCall()
+      const there: FlaggedJob = {
+        _id: 'job-1',
+        clientId: 'c-jane',
+        clientName: 'Jane Nguyen',
+        propertyId: 'p-jane',
+        site: TYPED_SITE,
+      }
+      const elsewhere: FlaggedJob = {
+        ...there,
+        propertyId: 'p-jane-2',
+        site: {
+          addressLine: '40 Coode St',
+          suburb: 'Bayswater',
+          postcode: '6053',
+        },
+      }
+      let job = there
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(B1, job, { canEdit: true, send }),
+      )
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      job = elsewhere
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: MOVED_SITE },
+        reserve: HELD,
+      })
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+      await flush()
+      expect(send).not.toHaveBeenCalled()
+      expect(backend.items.get(item.localId)).toEqual(item)
+      expect(sheet.current()?.done).toBe(false)
+      job = there
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      const afresh = hookHarness.mount(() =>
+        useBookedOnSheet(B1, elsewhere, { canEdit: true, send }),
+      )
+      expect(afresh.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: MOVED_SITE,
+      })
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    test('a report on another job booked with it there, as the sheet’s Report & photos card lists the site’s: why in the button’s place before any tap (PestM8 hands over no site with a report on it, and never leaves the caller on two clients), nothing sent or kept, in the row held since it was drawn; that job’s own sheet, its own report’s line', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      const backend = await sentBeforeLoad([parent, child])
+      const { send } = sheetCall()
+      let reports: Array<{ jobId?: string }> = []
+      const sheet = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          { _id: 'job-1', clientId: 'c-jane', clientName: 'Jane Nguyen' },
+          { canEdit: true, reports, send },
+        ),
+      )
+      expect(sheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'button',
+        greyed: false,
+      })
+      // A report started on the one booked with it, the sheet open.
+      reports = [{ jobId: 'job-child' }]
+      sheet.rerender()
+      expect(sheet.current()?.bookAsNew).toMatchObject({
+        now: { kind: 'line', text: WITH_REPORT },
+        reserve: HELD,
+      })
+      expect(await sheet.current()!.bookAsNew!.press()).toBe('gone')
+      await flush()
+      expect(send).not.toHaveBeenCalled()
+      for (const each of [parent, child]) {
+        expect(backend.items.get(each.localId)).toEqual(each)
+      }
+      expect(sheet.current()?.done).toBe(false)
+      const childSheet = hookHarness.mount(() =>
+        useBookedOnSheet(
+          B1,
+          { _id: 'job-child', clientId: 'c-jane', clientName: 'Jane Nguyen' },
+          {
+            canEdit: true,
+            locked: 'JOB_HAS_REPORT',
+            reports: [{ jobId: 'job-child' }],
+            send,
+          },
+        ),
+      )
+      expect(childSheet.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: REPORT,
+      })
+    })
+
+    test('refused as moved since, tapped on one of a chain: its own sheet says so; the other booked with it says only that one booked with it was moved, never that others are at the site with it', async () => {
+      const parent = atNewSite()
+      const child = madeOn(parent)
+      await sentBeforeLoad([parent, child])
+      const { send, calls } = sheetCall()
+      const tapped = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-1' }, { canEdit: true, send }),
+      )
+      const pressed = tapped.current()!.bookAsNew!.press()
+      calls[0].answer(new ConvexError('JOB_MOVED'))
+      expect(await pressed).toBe('kept')
+      await flush()
+      tapped.rerender()
+      expect(tapped.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: 'This job has been moved since it was booked, so it stays where it was put.',
+      })
+      const other = hookHarness.mount(() =>
+        useBookedOnSheet(B1, { _id: 'job-child' }, { canEdit: true, send }),
+      )
+      expect(other.current()?.bookAsNew?.now).toEqual({
+        kind: 'line',
+        text: 'A job booked with this one has been moved since, so this one can’t be booked as a new client from here. Sort it out from Jane Nguyen’s sheet.',
+      })
+      expect(send).toHaveBeenCalledTimes(1)
+    })
   })
 })

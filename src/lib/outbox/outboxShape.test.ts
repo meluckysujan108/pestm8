@@ -35,8 +35,13 @@ import type {
  * `problem.refusal`: both optional, a field absent rather than undefined, so
  * a build from before reads an item as it always did), and 2c-J J3's move
  * did after them (`applied`, `typed`, `gotIt`: optional and absent the same
- * way, set only by the sender's automatic move and Got it). Bumps resume
- * with 2c-G, which turns it on.
+ * way, set only by the sender's automatic move and Got it), and 2c-J J4's
+ * "Book as a new client instead" after that (`putBack`, `noMove`,
+ * `putBackRefused`: optional and absent the same way, set only by the
+ * answer to its tap, or by the job's live sheet finding the job on another
+ * client, on a booking already sent; `putBackRefused` the server's codes
+ * and the phone's own `BOOKED_WITH_MOVED`). Bumps resume with 2c-G, which
+ * turns it on.
  */
 
 const CHANGED =
@@ -86,6 +91,9 @@ const ITEM_KEYS: Same<
   | 'applied'
   | 'typed'
   | 'gotIt'
+  | 'putBack'
+  | 'noMove'
+  | 'putBackRefused'
 > = true
 const TYPED_KEYS: Same<
   keyof NonNullable<OutboxItem['typed']>,
@@ -306,6 +314,9 @@ const FULL_ITEM = {
     line: 'Caller’s number: 0400 111 222',
   },
   gotIt: true,
+  putBack: true,
+  noMove: true,
+  putBackRefused: 'JOB_HAS_FOLLOW_UPS',
 } satisfies Required<OutboxItem>
 
 const ITEM_PATHS = [
@@ -383,6 +394,7 @@ const ITEM_PATHS = [
   'lastAttemptAt',
   'localId',
   'membershipId',
+  'noMove',
   'problem',
   'problem.code',
   'problem.refusal',
@@ -399,6 +411,8 @@ const ITEM_PATHS = [
   'problem.refusal.rows[].propertyId',
   'problem.refusal.rows[].scheduledAt',
   'problem.refusal.rows[].series',
+  'putBack',
+  'putBackRefused',
   'requestId',
   'result',
   'result.firstJobId',

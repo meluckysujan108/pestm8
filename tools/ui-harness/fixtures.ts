@@ -37,6 +37,23 @@ export const BIZ = 'biz_demo'
 export const FLAG_BIZ = 'biz_flags'
 
 /**
+ * "Book as a new client instead"'s shots (2c-J J4, outboxFixtures.ts): a
+ * business each, so a booking one shot puts back is never another's, and
+ * each FLAG_BIZ and more, so their flagged jobs' notes are FLAG_BIZ's. In
+ * `failed`, `jobs.update` throws at once with no code of the server's
+ * (`resolveMutation`), so the panel says its words for anything else.
+ */
+export const BOOK_AS_NEW_BIZ = {
+  chain: `${FLAG_BIZ}_chain`,
+  done: `${FLAG_BIZ}_done`,
+  failed: `${FLAG_BIZ}_failed`,
+  waiting: `${FLAG_BIZ}_waiting`,
+  series: `${FLAG_BIZ}_series`,
+  refused: `${FLAG_BIZ}_refused`,
+  kept: `${FLAG_BIZ}_kept`,
+} as const
+
+/**
  * The notes the jobs flagged "Booked on {client}" went with, who rang put
  * first by the server's rule (outboxFixtures.ts): Harriet Cole's (j1), Subi
  * Café Group's first visit (j2), and the Noodle House's second job (j5),
@@ -1184,11 +1201,14 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
   'notes:listForClient': () => [],
   'notes:listForProperty': () => ({ site: [], visits: [] }),
   // j1's note, as the card's preview says it: a note in Notes on the job.
-  // In FLAG_BIZ, a flagged job's: who rang first (`FLAGGED_JOB_NOTES`).
+  // In FLAG_BIZ (and BOOK_AS_NEW_BIZ's), a flagged job's: who rang first
+  // (`FLAGGED_JOB_NOTES`).
   'notes:listForJob': (
     args: { businessId?: string; jobId?: string } | undefined,
   ) =>
-    args?.businessId === FLAG_BIZ && args.jobId !== undefined
+    args?.businessId !== undefined &&
+    args.businessId.startsWith(FLAG_BIZ) &&
+    args.jobId !== undefined
       ? flaggedJobNote(args.jobId)
       : args?.jobId === 'j1'
         ? [
@@ -1509,6 +1529,15 @@ export async function resolveMutation(
   // The online sheet's checks (sheetCheckFixtures.ts): refused, or made.
   const checked = sheetCheckMutation(fn, args)
   if (checked !== undefined) return checked
+  // "Book as a new client instead" with no answer from PestM8 (2c-J J4): no
+  // code of the server's, so the panel's words for anything else.
+  if (
+    fn === 'jobs:update' &&
+    (args as { businessId?: string } | null)?.businessId ===
+      BOOK_AS_NEW_BIZ.failed
+  ) {
+    throw new Error('Connection lost while the request was in flight')
+  }
   const f = (
     XERO_MUTATIONS as Partial<Record<string, (args: unknown) => unknown>>
   )[fn]
