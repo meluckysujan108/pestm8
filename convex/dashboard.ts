@@ -44,6 +44,9 @@ export const summary = query({
     )
 
     // Read from what was actually paid: To bill, Owing and Paid this month.
+    // A job someone else leads is one of today's or upcoming jobs here, and
+    // its money is the lead's unless marked as this list's (`moneyFigures`),
+    // as Payments counts it.
     /**
      * The count travels with the value, and that is not tidiness.
      *
@@ -56,6 +59,7 @@ export const summary = query({
       env.caps,
       businessId,
       all,
+      env.listScope,
       month,
       env.actor.acting._id,
       countsFromOf(business),

@@ -267,6 +267,62 @@ export function narrowToPerson(
     : null
 }
 
+/**
+ * Whether a job's money is in a list's figures: someone the list is the work
+ * of leads it, and with a person chosen (`person`), that person does.
+ *
+ * A list of one person's or one team's work also holds the jobs they are only
+ * going on (`jobsInScope`). They work those, so each counts as a job of
+ * theirs. Its money is the lead's, as Payments splits money by person
+ * (`moneyFigures`' `byPerson`), so it is counted once, in the lead's figures,
+ * and two people's own figures add up to the business's rather than more.
+ */
+export function moneyInScope(
+  scope: RowScope,
+  job: { assignedMembershipId: Id<'memberships'> },
+  person?: Id<'memberships'>,
+): boolean {
+  return (
+    isInScope(scope, job) &&
+    (person === undefined || job.assignedMembershipId === person)
+  )
+}
+
+/**
+ * Whose money a payment is, as Payments splits it by person: the person it
+ * is marked for (`handOver.to`), else whoever leads the job.
+ */
+export function whoseMoney(
+  payment: { handOver?: { to: Id<'memberships'> } },
+  job: { assignedMembershipId: Id<'memberships'> },
+): Id<'memberships'> {
+  return payment.handOver?.to ?? job.assignedMembershipId
+}
+
+/**
+ * Whether money received is in a list's figures: it is the money
+ * (`whoseMoney`) of someone the list is the work of, and with a person
+ * chosen (`person`), theirs.
+ *
+ * Asked of payments on the list's jobs, the shared ones included: money on a
+ * job someone else leads that is marked for this person is theirs, as
+ * Payments' `byPerson` counts it, and unmarked it is the lead's. A payment
+ * marked for someone on a job outside their list stays out of it: their page
+ * has no row for a job they cannot open.
+ */
+export function paidInScope(
+  scope: RowScope,
+  payment: { handOver?: { to: Id<'memberships'> } },
+  job: { assignedMembershipId: Id<'memberships'> },
+  person?: Id<'memberships'>,
+): boolean {
+  const whose = whoseMoney(payment, job)
+  return (
+    isInScope(scope, { assignedMembershipId: whose }) &&
+    (person === undefined || whose === person)
+  )
+}
+
 /** Each job once, whichever read found it first. */
 function uniqueJobs(jobs: Array<Doc<'jobs'>>): Array<Doc<'jobs'>> {
   const seen = new Set<Id<'jobs'>>()

@@ -250,7 +250,13 @@ import {
   User,
   Users,
 } from 'lucide-react'
-import { recurringSortOf, useScheduleFilters } from '#/lib/scheduleFilters'
+import {
+  isOnJob,
+  recurringSortOf,
+  useScheduleFilters,
+} from '#/lib/scheduleFilters'
+import { goingAlongCount } from '#/lib/jobPeople'
+import type { ListOf } from '#/lib/jobPeople'
 import type { RecurringSort, ScheduleFilterSearch } from '#/lib/scheduleFilters'
 import { InstallSteps } from '#/components/install/InstallSteps'
 import { InstallSettings } from '#/components/install/InstallSettings'
@@ -2269,6 +2275,68 @@ function DayFilters({ initial }: { initial: ScheduleFilterSearch }) {
             timezone={TZ}
             onOpen={() => {}}
             hideTechnician
+          />
+        ))}
+      </div>
+    </KeptSchedule>
+  )
+}
+
+/**
+ * A job someone else leads, on the list of one person going along (Dec
+ * 2026): the line under the suburb, the stripe in both colours, and the
+ * day's "· 1 with Terence". `schedule-day-going-along` is Kevin's My jobs;
+ * `schedule-day-chosen` is Overview with Kevin chosen in the filter, whose
+ * sheet (`-open`) says "1 with Kevin" under Terence and "1 with Terence"
+ * under Kevin.
+ */
+function scheduleGoingAlong(chosen: boolean) {
+  return function ScheduleGoingAlong() {
+    return <GoingAlongDay chosen={chosen} />
+  }
+}
+
+function GoingAlongDay({ chosen }: { chosen: boolean }) {
+  const today = perthTodayKey()
+  const all = JOBS as never as Array<JobRow>
+  const jobs = chosen ? all : all.filter((job) => isOnJob(job, 'm_kev'))
+  const filters = useHarnessFilters(jobs, chosen ? { staff: 'm_kev' } : {})
+  const listOf: ListOf = {
+    membershipId: 'm_kev',
+    name: chosen ? 'Kevin' : null,
+  }
+  return (
+    <KeptSchedule
+      note={{ phase: 'hidden', tone: 'live', asOf: null }}
+      view="job"
+      heading={formatDayLabel(today)}
+      summary={
+        <DaySummary
+          jobs={jobs}
+          shown={filters.filteredJobs}
+          timezone={TZ}
+          todayKey={today}
+          withOthers={goingAlongCount(filters.filteredJobs, listOf)}
+        />
+      }
+      filterButton={
+        <ScheduleFilterButton
+          jobs={jobs}
+          members={MEMBERS}
+          filters={filters}
+          hideStaff={!chosen}
+        />
+      }
+    >
+      <div className="flex flex-col gap-2.5">
+        {filters.filteredJobs.map((job) => (
+          <JobCard
+            key={job._id}
+            job={job}
+            timezone={TZ}
+            onOpen={() => {}}
+            hideTechnician
+            listOf={listOf}
           />
         ))}
       </div>
@@ -5443,6 +5511,8 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
     service: 'Termite Inspection',
     sort: 'suburb',
   }),
+  'schedule-day-going-along': scheduleGoingAlong(false),
+  'schedule-day-chosen': scheduleGoingAlong(true),
   'schedule-week-filters': ScheduleWeekFilters,
   'schedule-recurring': scheduleRecurring(false),
   'schedule-recurring-date': scheduleRecurring(true),

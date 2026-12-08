@@ -60,7 +60,12 @@ test('the Job tab draws no empty or no-matches state under its group', () => {
 test('the Job tab lists its bookings by `jobTabShows`, under its own filters', () => {
   const text = read('routes/$businessSlug/job/index.tsx')
   expect(text).toMatch(
-    /shows: jobTabShows\(\{\s+status,\s+person,\s+mine: mode === 'mine' \? acting\.membershipId : null,\s+\}\)/,
+    /shows: jobTabShows\(\{\s+status,\s+person,\s+mine: ownList,\s+\}\)/,
+  )
+  // Whose own work the list is: My jobs, someone who sees only their own,
+  // or the account worked in (`listOfIn`).
+  expect(text).toMatch(
+    /const ownList = useListOf\(\)\?\.membershipId \?\? null/,
   )
   expect(text).not.toMatch(/isOnJob\(/)
 })

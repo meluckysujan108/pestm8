@@ -9,7 +9,13 @@ import {
   NoMatches,
 } from '#/components/primitives/EmptyState'
 import { formatDayLabel } from '#/lib/format'
-import { useActing, useViewMode } from '#/lib/access'
+import {
+  useActing,
+  useListOf,
+  useOffersPerson,
+  useViewMode,
+} from '#/lib/access'
+import { goingAlongCount } from '#/lib/jobPeople'
 import { useWeather, weatherKeyOf } from '#/lib/weather'
 import { jobsAhead } from '#/lib/travel'
 import { dayTravelHints } from '#/lib/scheduleFilters'
@@ -85,8 +91,18 @@ export function DayAgendaPanel({
   recurringKept?: boolean
 }) {
   const mode = useViewMode()
+  const offersPerson = useOffersPerson()
   const acting = useActing()
+  // Where the list is one person's own work (My jobs, someone who sees
+  // only their own, someone else's account), so is the unsent group.
+  const ownList = useListOf()?.membershipId ?? null
   const { status, staffId, service, sort, filteredJobs } = filters
+  // Whose work the day is, where it is one person's (the phone's list has
+  // why).
+  const chosen = members.find((m) => m._id === staffId)
+  const listOf = useListOf(
+    chosen ? { membershipId: chosen._id, name: chosen.name } : null,
+  )
 
   // The day's bookings on this phone, not sent yet, as the phone's list has
   // them: a group under the cards, each keeping its slot until the day is
@@ -102,7 +118,7 @@ export function DayAgendaPanel({
     allStatuses: status === 'all',
     staffId,
     service,
-    mineOnly: mode === 'mine' ? acting.membershipId : null,
+    mineOnly: ownList,
   })
   const outboxPlaces = useOutboxPlaces(businessId, selectedKey, timezone)
   // "Booked on Jane Nguyen" on the cards of jobs the server's rule moved
@@ -148,6 +164,7 @@ export function DayAgendaPanel({
             shown={filteredJobs}
             timezone={timezone}
             todayKey={todayKey}
+            withOthers={goingAlongCount(filteredJobs, listOf)}
           />
         </div>
         <div className="flex shrink-0 items-center gap-3">
@@ -155,7 +172,7 @@ export function DayAgendaPanel({
             jobs={jobs}
             members={members}
             filters={filters}
-            hideStaff={mode === 'mine'}
+            hideStaff={!offersPerson}
           />
           <Segmented
             label="View"
@@ -217,6 +234,7 @@ export function DayAgendaPanel({
                   hideTechnician
                   dayShown={selectedKey}
                   bookedOn={bookedOn?.has(job._id)}
+                  listOf={listOf}
                 />
               ))}
               {!outboxDrawn(outboxDay) &&

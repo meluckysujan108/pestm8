@@ -1748,6 +1748,18 @@ const PLAN = {
       await p.waitForTimeout(700)
     },
   },
+  // A job Terence leads with Kevin going too: Kevin's My jobs, and Overview
+  // with Kevin chosen, and that filter's sheet.
+  'schedule-day-going-along': { before: async (p) => p.waitForTimeout(500) },
+  'schedule-day-chosen': { before: async (p) => p.waitForTimeout(500) },
+  'schedule-day-chosen-open': {
+    spec: 'schedule-day-chosen',
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: /^Filter/ }).click()
+      await p.waitForTimeout(700)
+    },
+  },
   // Kevin's week, and its filter.
   'schedule-week-filters': { before: async (p) => p.waitForTimeout(800) },
   'schedule-week-filters-open': {

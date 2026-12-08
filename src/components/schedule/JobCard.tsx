@@ -23,7 +23,8 @@ import type { JobStatus } from '#/components/primitives/StatusPill'
 import type { OutboxChip as OutboxChipKind } from '#/lib/outbox/outboxRules'
 import type { WeatherCell } from '#/lib/weather'
 import type { Interval } from '../../../convex/lib/recurrence'
-import { everyoneOnJob, firstName, namesOf } from '#/lib/jobPeople'
+import { everyoneOnJob, firstName, goingAlong, namesOf } from '#/lib/jobPeople'
+import type { ListOf } from '#/lib/jobPeople'
 import { paymentCardLine } from '#/lib/payments'
 import type { CardPayment } from '#/lib/payments'
 
@@ -117,6 +118,7 @@ export function JobCard({
   dayShown,
   outbox,
   bookedOn,
+  listOf = null,
 }: {
   job: JobRow
   /** The forecast for the job's suburb, where there is one — within the
@@ -162,6 +164,13 @@ export function JobCard({
    * booking's own card (`outbox`), whose chip says what matters first.
    */
   bookedOn?: boolean
+  /**
+   * Whose work the list is, where it is one person's (`useListOf`): on a job
+   * someone else leads that they are going on, the card says so under the
+   * suburb ("Terence leads · you’re going too") and its stripe carries both
+   * colours. Without it, such a job reads as the lead's job that leaked in.
+   */
+  listOf?: ListOf | null
 }) {
   const flagShown = useBookedOnShown(outbox ? false : bookedOn)
   /**
@@ -192,7 +201,11 @@ export function JobCard({
   // even where the rail usually says it alone: the rail has only the lead's
   // colour.
   const people = everyoneOnJob(job)
-  const showPeople = !hideTechnician || people.length > 1
+  const along = goingAlong(job, listOf)
+  // The going-along line names the lead and the list's person, so a row of
+  // the two of them again is left out; anyone else going still needs it.
+  const showPeople =
+    (!hideTechnician || people.length > 1) && !(along && people.length <= 2)
   // First names on a shared job, where full ones do not fit — unless two
   // share one, when only the full names tell them apart.
   const firsts = people.map((person) => firstName(person.name))
@@ -248,7 +261,13 @@ export function JobCard({
       <span
         aria-hidden
         className="pointer-events-none absolute inset-y-0 left-0 w-1.5 rounded-l-2xl"
-        style={{ backgroundColor: job.assigneeColour }}
+        style={
+          along
+            ? {
+                backgroundImage: `linear-gradient(${along.leadColour} 50%, ${along.ownColour} 50%)`,
+              }
+            : { backgroundColor: job.assigneeColour }
+        }
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -320,6 +339,23 @@ export function JobCard({
             <span className="mt-0.5 block truncate text-caption text-muted">
               {job.suburb}
             </span>
+            {/* Wraps rather than cuts: beside the Map, "Terence leads ·
+                Kevin’s going too" is wider than a phone leaves it. It breaks
+                between its halves, never inside one, and the dot is kept
+                with the lead's name. */}
+            {along && (
+              <span className="mt-0.5 block text-caption font-semibold text-ink-2">
+                <span className="whitespace-nowrap">
+                  <span
+                    aria-hidden
+                    className="mr-1.5 inline-block size-2 rounded-full align-middle"
+                    style={{ backgroundColor: along.leadColour }}
+                  />
+                  {along.parts[0]} ·
+                </span>{' '}
+                <span className="whitespace-nowrap">{along.parts[1]}</span>
+              </span>
+            )}
             {/* Under the suburb, inside the block the Map is level with, so
                 the Map stays where it is. */}
             {flagShown && <BookedOnLine clientName={job.clientName} />}
@@ -343,7 +379,7 @@ export function JobCard({
             </Row>
             {/* Off the Schedule's cards, where the rail's colour says whose job
                 it is — which a screen reader cannot see, so it still says. */}
-            {people.length > 0 && !showPeople && (
+            {people.length > 0 && !showPeople && !along && (
               <span className="sr-only">
                 {people.length > 1 ? 'Technicians' : 'Technician'}:{' '}
                 {namesOf(people)}

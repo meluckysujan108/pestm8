@@ -24,7 +24,14 @@ import { JOB_LIST_SORTS } from '#/lib/jobViews'
 import type { JobListStatus } from '#/lib/routeQueries'
 import type { JobRow } from '#/components/schedule/JobCard'
 import type { LatchRow } from '#/lib/outbox/latchSlots'
-import { useAccess, useActing, useCan, useViewMode } from '#/lib/access'
+import {
+  useAccess,
+  useActing,
+  useCan,
+  useListOf,
+  useViewMode,
+} from '#/lib/access'
+import { personOnRows } from '#/lib/jobPeople'
 import { jobTabShows } from '#/lib/outbox/outboxList'
 import {
   useBookedOnCards,
@@ -211,7 +218,13 @@ function JobListPage() {
   const offered = useFirstDrawOffer(router.state.location.state.__TSR_key)
   const mode = useViewMode()
   const acting = useActing()
+  // Where the list is one person's own work (My jobs, someone who sees
+  // only their own, someone else's account), so is the unsent group.
+  const ownList = useListOf()?.membershipId ?? null
   const listRows: ReadonlyArray<JobRow & LatchRow> = paging ? paged.rows : whole
+  // Whose work the list is, where it is one person's: a card for a job
+  // someone else leads then says so.
+  const listOf = useListOf(person ? personOnRows(listRows, person) : null)
   const unsent = useOutboxList({
     businessId: business._id,
     rows: listRows,
@@ -221,7 +234,7 @@ function JobListPage() {
     shows: jobTabShows({
       status,
       person,
-      mine: mode === 'mine' ? acting.membershipId : null,
+      mine: ownList,
     }),
   })
   // "Booked on Jane Nguyen" on the cards of jobs the server's rule moved
@@ -441,6 +454,7 @@ function JobListPage() {
                   timezone={business.timezone}
                   onOpen={openJob}
                   bookedOn={bookedOn?.has(job._id)}
+                  listOf={listOf}
                 />
               ))}
               {/* The next page's cards, as cards in the same grid, so the

@@ -291,6 +291,9 @@ export type FilterPerson = {
   name: string
   colour?: string
   count?: number
+  /** A word under the name, as "1 with Kevin": why counts that share jobs
+   * add up to more than Everyone. */
+  note?: string
 }
 
 /** Whose: Everyone, then each person with their colour and, where the
@@ -321,6 +324,7 @@ export function FilterPeople({
             name: 'Everyone',
             colour: undefined,
             count: everyone,
+            note: undefined,
           },
           ...people,
         ].map((person) => {
@@ -342,9 +346,24 @@ export function FilterPeople({
                       : undefined
                   }
                 />
-                <span className="min-w-0 flex-1 truncate">{person.name}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{person.name}</span>
+                  {/* Read as "Kevin 3, 1 with Terence": the count with the
+                      name it counts, not after the note. */}
+                  {person.note && person.count !== undefined && (
+                    <span className="sr-only">{` ${person.count},`}</span>
+                  )}
+                  {person.note && (
+                    <span className="block truncate text-caption text-muted">
+                      {person.note}
+                    </span>
+                  )}
+                </span>
                 {person.count !== undefined && (
-                  <span className="shrink-0 text-caption text-muted tabular-nums">
+                  <span
+                    aria-hidden={person.note ? true : undefined}
+                    className="shrink-0 text-caption text-muted tabular-nums"
+                  >
                     {person.count}
                   </span>
                 )}

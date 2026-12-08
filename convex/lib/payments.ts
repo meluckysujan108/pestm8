@@ -1,12 +1,13 @@
 import { ConvexError } from 'convex/values'
 import { unbinned } from './bin'
+import { moneyInScope, paidInScope, whoseMoney } from './jobScope'
 import { DONE_STATUSES, moneyOf, owingOn } from './jobStatus'
 import {
   MAX_HAND_OVER_NOTE_LENGTH,
   MAX_REFERENCE_LENGTH,
 } from './paymentLimits'
 import { hidePrices, redactTotal } from './prices'
-import type { CapabilitySet } from './capabilities'
+import type { CapabilitySet, RowScope } from './capabilities'
 import type { JobMoney } from './jobStatus'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
@@ -243,7 +244,8 @@ export function billedAt(job: Doc<'jobs'>): number {
 }
 
 /**
- * What the owner's money figures add up to, over the jobs this caller may see:
+ * What the owner's money figures add up to, over a list's jobs (`jobs`, read
+ * with the list's `scope`):
  *
  * - To bill: Completed, less any deposit. Nobody has billed it or been paid.
  * - Owing: Invoiced, less what has come in.
@@ -255,6 +257,12 @@ export function billedAt(job: Doc<'jobs'>): number {
  * tell the owner they have money that was never theirs. A job's balance is its
  * lead's. Money received is too, unless it is marked for someone else, when it
  * counts as that person's whether or not it has reached them yet.
+ *
+ * One person's or one team's list also holds the jobs they only went on. The
+ * figures take the same split: a balance only where they lead the job
+ * (`moneyInScope`), money received only where it is theirs (`paidInScope`).
+ * So two people's own figures add up to the business's rather than more, and
+ * each agrees with their own line in `byPerson`.
  *
  * `jobs` is everything in scope, cancelled included: a deposit on a job later
  * called off is still money somebody took, until it is taken back. A job in
@@ -274,11 +282,13 @@ export async function moneyFigures(
   caps: CapabilitySet,
   businessId: Id<'businesses'>,
   jobs: ReadonlyArray<Doc<'jobs'>>,
+  scope: RowScope,
   month: { start: number; end: number },
   viewer: Id<'memberships'>,
   countsFrom = 0,
 ) {
   const seen = new Set(jobs.map((job) => job._id))
+  const jobById = new Map(jobs.map((job) => [job._id, job]))
   const live = (
     await ctx.db
       .query('payments')
@@ -300,8 +310,10 @@ export async function moneyFigures(
     lead: job.assignedMembershipId,
     owed: owingOn(job.price, moneyOf(byJob.get(job._id) ?? [])),
   })
-  const counted = jobs.filter((job) => waiting(job) && counts(job, countsFrom))
-  const older = jobs.filter((job) => waiting(job) && !counts(job, countsFrom))
+  // Every payment on a job goes into its balance, whoever's money it is.
+  const led = jobs.filter((job) => moneyInScope(scope, job))
+  const counted = led.filter((job) => waiting(job) && counts(job, countsFrom))
+  const older = led.filter((job) => waiting(job) && !counts(job, countsFrom))
   const total = (values: ReadonlyArray<number>) =>
     values.reduce((sum, value) => sum + value, 0)
 
@@ -314,9 +326,15 @@ export async function moneyFigures(
   const owingSince = owingJobs.length
     ? Math.min(...owingJobs.map(billedAt))
     : null
-  const thisMonth = rows.filter(
-    (row) => row.receivedAt >= month.start && row.receivedAt < month.end,
-  )
+  const thisMonth = rows.filter((row) => {
+    const job = jobById.get(row.jobId)
+    return (
+      job !== undefined &&
+      paidInScope(scope, row, job) &&
+      row.receivedAt >= month.start &&
+      row.receivedAt < month.end
+    )
+  })
 
   type Methods = Map<Doc<'payments'>['method'], number>
   const addMethod = (methods: Methods, row: Doc<'payments'>) => {
@@ -363,11 +381,11 @@ export async function moneyFigures(
     person(lead).owing += 1
     person(lead).owingValue += owed
   }
-  const leadOf = new Map(jobs.map((job) => [job._id, job.assignedMembershipId]))
   for (const row of thisMonth) {
-    const whose = row.handOver?.to ?? leadOf.get(row.jobId)
+    const job = jobById.get(row.jobId)
     // A No charge brought in nothing, so it gives nobody a line.
-    if (whose === undefined || row.amount === 0) continue
+    if (job === undefined || row.amount === 0) continue
+    const whose = whoseMoney(row, job)
     person(whose).paidThisMonth += row.amount
     addMethod(person(whose).methods, row)
   }

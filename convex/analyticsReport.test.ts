@@ -203,7 +203,7 @@ describe('the filters', () => {
     expect(termite?.services).toHaveLength(3)
   })
 
-  test('a person narrows to the jobs they lead and the ones they are also going on', async () => {
+  test('a person narrows to the jobs they lead and the ones they are also going on, and to the money of the ones they lead', async () => {
     const s = await setup()
     const sam = await createActor(s.t, { email: 'sam@coastal.test' })
     const samId = await joinBusiness(
@@ -230,7 +230,13 @@ describe('the filters', () => {
     )
 
     const r = await report(s, { staff: samId })
-    expect(r?.totals).toMatchObject({ revenue: 70000, completed: 2 })
+    // The shared job is one of Sam's jobs done; its money is its lead's, as
+    // Payments counts it (`moneyInScope`), so it is counted once.
+    expect(r?.totals).toMatchObject({
+      revenue: 30000,
+      completed: 2,
+      averageJob: 30000,
+    })
     expect(r?.people.map((p) => [p.membershipId, p.count])).toEqual(
       expect.arrayContaining([
         [s.ownerMembershipId, 2],

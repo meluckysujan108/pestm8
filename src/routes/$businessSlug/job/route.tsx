@@ -9,7 +9,7 @@ import { PageHeader } from '#/components/shell/PageHeader'
 import { Segmented } from '#/components/primitives/Segmented'
 import { JobListFilterButton } from '#/components/schedule/JobListFilterButton'
 import { RecurringFilterButton } from '#/components/schedule/RecurringView'
-import { useAccess, useViewMode } from '#/lib/access'
+import { useAccess, useOffersPerson, useViewMode } from '#/lib/access'
 import {
   JOB_VIEWS,
   activeJobView,
@@ -138,11 +138,9 @@ function RecurringJobFilters({
   // Drawn only while that view is open, so its address is the one written.
   const navigate = useNavigate({ from: '/$businessSlug/job/recurring' })
   const hydrated = useHydrated()
-  const mode = useViewMode()
+  const offersPerson = useOffersPerson()
   const search = useRouterState({ select: (s) => s.location.search })
-  const { staffId, sort } = recurringJobFiltersOf(search, {
-    offersPerson: mode !== 'mine',
-  })
+  const { staffId, sort } = recurringJobFiltersOf(search, { offersPerson })
   const byDate = search.view === 'date'
   // Warmed with the view by its loader (`warmRecurring`); never suspended
   // on here, where it would hold the switch.
@@ -167,7 +165,7 @@ function RecurringJobFilters({
         write({ sort: next === 'toBook' ? undefined : next })
       }
       byDate={byDate}
-      hideStaff={mode === 'mine'}
+      hideStaff={!offersPerson}
       disabled={!hydrated}
     />
   )

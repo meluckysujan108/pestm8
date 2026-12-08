@@ -14,7 +14,8 @@ test('offers a person on the whole business’s figures only', () => {
 
 test('until the figures come, by the view, so the count doesn’t change when they land', () => {
   expect(offersPeopleOn(undefined, 'everyone')).toBe(true)
-  expect(offersPeopleOn(undefined, 'account')).toBe(true)
   expect(offersPeopleOn(undefined, null)).toBe(true)
   expect(offersPeopleOn(undefined, 'mine')).toBe(false)
+  // Someone else's account lists that person's own work (convex/lib/actor.ts).
+  expect(offersPeopleOn(undefined, 'account')).toBe(false)
 })

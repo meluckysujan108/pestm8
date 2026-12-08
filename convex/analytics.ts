@@ -7,7 +7,12 @@ import type { Doc, Id } from './_generated/dataModel'
 import type { QueryCtx } from './_generated/server'
 import type { RowScope } from './lib/capabilities'
 import { requireActor } from './lib/actor'
-import { jobsInScope, wireScope } from './lib/jobScope'
+import {
+  jobsInScope,
+  moneyInScope,
+  paidInScope,
+  wireScope,
+} from './lib/jobScope'
 import { DONE_STATUSES, isCountedJob } from './lib/jobStatus'
 import {
   counts,
@@ -92,12 +97,29 @@ async function jobsOn(
 type Totals = {
   revenue: number
   completed: number
+  /** The completed jobs whose money is in `revenue`: what an average job is
+   * the average of. */
+  earning: number
   booked: number
   cancelled: number
 }
 
-function totalsOf(jobs: ReadonlyArray<Doc<'jobs'>>): Totals {
-  const totals: Totals = { revenue: 0, completed: 0, booked: 0, cancelled: 0 }
+/**
+ * The jobs counted, and the money of the ones `hasMoney` says are this
+ * list's (`moneyInScope`): a job someone else leads is work done, and its
+ * money is in its lead's figures.
+ */
+function totalsOf(
+  jobs: ReadonlyArray<Doc<'jobs'>>,
+  hasMoney: (job: Doc<'jobs'>) => boolean,
+): Totals {
+  const totals: Totals = {
+    revenue: 0,
+    completed: 0,
+    earning: 0,
+    booked: 0,
+    cancelled: 0,
+  }
   for (const job of jobs) {
     if (job.status === 'cancelled') {
       totals.cancelled += 1
@@ -108,7 +130,10 @@ function totalsOf(jobs: ReadonlyArray<Doc<'jobs'>>): Totals {
     // happened yet.
     if (DONE_STATUSES.has(job.status)) {
       totals.completed += 1
-      totals.revenue += job.price
+      if (hasMoney(job)) {
+        totals.earning += 1
+        totals.revenue += job.price
+      }
     }
   }
   return totals
@@ -144,24 +169,6 @@ async function uninvoicedInScope(
     jobs: jobs.slice(0, UNINVOICED_READ),
     more: jobs.length > UNINVOICED_READ,
   }
-}
-
-/** Who else was on these jobs, read over the days they span — only when a
- * person is being asked about, which is the only question it answers. */
-async function peopleOn(
-  ctx: QueryCtx,
-  businessId: Id<'businesses'>,
-  jobs: ReadonlyArray<Doc<'jobs'>>,
-  staff: Id<'memberships'> | undefined,
-): Promise<People> {
-  if (staff === undefined || jobs.length === 0) return new Map()
-  let from = Infinity
-  let to = -Infinity
-  for (const job of jobs) {
-    from = Math.min(from, job.scheduledAt)
-    to = Math.max(to, job.scheduledAt)
-  }
-  return alsoGoingInWindow(ctx, businessId, from, to + 1)
 }
 
 /** Days a finished job has waited for its invoice, as of `today`. */
@@ -210,6 +217,11 @@ export const report = query({
     const scope = env.listScope
     // One person out of a list that is already one person's is no choice.
     const staff = scope.kind === 'business' ? args.staff : undefined
+    // A job counts for everyone on it, and its money for its lead only, as
+    // Payments counts it (`moneyInScope`): with a person chosen, or in one
+    // person's own list, a job someone else leads adds to the jobs and not
+    // to the money.
+    const hasMoney = (job: Doc<'jobs'>) => moneyInScope(scope, job, staff)
 
     const before = comparisonRange(range, args.compare ?? 'previous')
     const ahead: DayRange = {
@@ -223,20 +235,18 @@ export const report = query({
       uninvoicedInScope(ctx, scope, businessId),
     ])
     // Who was on each job beside its lead: a shared job is in each person's
-    // figures (lib/jobPeople.ts), and in the totals once.
-    const [nowPeople, thenPeople, comingPeople, waitingPeople] =
-      await Promise.all([
-        scope.kind === 'business'
-          ? alsoGoingInWindow(ctx, businessId, now.from, now.to)
-          : new Map<Id<'jobs'>, Array<Id<'memberships'>>>(),
-        then && staff !== undefined
-          ? alsoGoingInWindow(ctx, businessId, then.from, then.to)
-          : new Map<Id<'jobs'>, Array<Id<'memberships'>>>(),
-        staff !== undefined
-          ? alsoGoingInWindow(ctx, businessId, coming.from, coming.to)
-          : new Map<Id<'jobs'>, Array<Id<'memberships'>>>(),
-        peopleOn(ctx, businessId, waiting.jobs, staff),
-      ])
+    // job counts (lib/jobPeople.ts), and in the totals once.
+    const [nowPeople, thenPeople, comingPeople] = await Promise.all([
+      scope.kind === 'business'
+        ? alsoGoingInWindow(ctx, businessId, now.from, now.to)
+        : new Map<Id<'jobs'>, Array<Id<'memberships'>>>(),
+      then && staff !== undefined
+        ? alsoGoingInWindow(ctx, businessId, then.from, then.to)
+        : new Map<Id<'jobs'>, Array<Id<'memberships'>>>(),
+      staff !== undefined
+        ? alsoGoingInWindow(ctx, businessId, coming.from, coming.to)
+        : new Map<Id<'jobs'>, Array<Id<'memberships'>>>(),
+    ])
 
     const keep = (people: People) => (job: Doc<'jobs'>) =>
       isForService(job, service) && isForPerson(job, staff, people)
@@ -276,8 +286,8 @@ export const report = query({
       })
     const current = earned(now.jobs.filter(keep(nowPeople)))
     const earlier = then ? earned(then.jobs.filter(keep(thenPeople))) : null
-    const totals = totalsOf(current)
-    const beforeTotals = earlier ? totalsOf(earlier) : null
+    const totals = totalsOf(current, hasMoney)
+    const beforeTotals = earlier ? totalsOf(earlier, hasMoney) : null
 
     const grain = grainFor(rangeDays(range))
     const starts = bucketStarts(range, grain)
@@ -303,11 +313,12 @@ export const report = query({
           Math.max(0, bucketIndex(within, grain, dayKey)),
           points.length - 1,
         )
+        const price = hasMoney(job) ? job.price : 0
         if (which === 'now') {
-          points[at].revenue += job.price
+          points[at].revenue += price
           points[at].completed += 1
         } else {
-          points[at].beforeRevenue += job.price
+          points[at].beforeRevenue += price
           points[at].beforeCompleted += 1
         }
       }
@@ -319,11 +330,14 @@ export const report = query({
       .filter(keep(comingPeople))
       .filter((job) => job.status === 'pending' || job.status === 'booked')
     // To bill, as Payments counts it: work from the day the business counts
-    // from, less any deposit, so the card and the list it opens agree.
+    // from, less any deposit, and the jobs whose money is this list's. With
+    // no technician or service chosen, the card and the list it opens agree;
+    // the list has neither filter, so with one it shows more.
     const countsFrom = countsFromOf(business)
-    const unbilled = waiting.jobs
-      .filter(keep(waitingPeople))
-      .filter((job) => counts(job, countsFrom))
+    const unbilled = waiting.jobs.filter(
+      (job) =>
+        isForService(job, service) && hasMoney(job) && counts(job, countsFrom),
+    )
     const left = await leftToBill(ctx, businessId, unbilled)
     const old = unbilled.filter(
       (job) => waitedDays(job, today, timezone) > OLD_AFTER_DAYS,
@@ -360,7 +374,7 @@ export const report = query({
       cancelled: t.cancelled,
       averageJob: money(
         // To the dollar: an average to the cent is a precision nobody has.
-        t.completed > 0 ? Math.round(t.revenue / t.completed / 100) * 100 : 0,
+        t.earning > 0 ? Math.round(t.revenue / t.earning / 100) * 100 : 0,
       ),
     })
 
@@ -379,10 +393,11 @@ export const report = query({
         beforeRevenue: before ? money(point.beforeRevenue) : null,
         beforeCompleted: before ? point.beforeCompleted : null,
       })),
+      // Every job booked, and the money of the ones that are this list's.
       bookedAhead: {
         days: AHEAD_DAYS,
         count: booked.length,
-        value: money(sum(booked)),
+        value: money(sum(booked.filter(hasMoney))),
       },
       // The counts travel with the values, as on the dashboard: one job
       // waiting beside a hidden total would say its price.
@@ -482,8 +497,11 @@ export const breakdowns = query({
           isForPerson(job, staff, people),
       )
       // Earned, as `report` counts it: a job done for nothing earned what
-      // came in before it was waived.
+      // came in before it was waived, and a job someone else leads earned
+      // this list nothing (`moneyInScope`): it is work done, and its money
+      // is in its lead's figures.
       .map((job) => {
+        if (!moneyInScope(scope, job, staff)) return { ...job, price: 0 }
         const kept = waived.get(job._id)
         return kept === undefined ? job : { ...job, price: kept }
       })
@@ -814,10 +832,8 @@ export const paperwork = query({
 })
 
 /** Most payments in a range that are counted, newest first: as many as
- * Payments' own Paid in reads (`PAID_ROWS`). For someone whose list is their
- * own jobs, a payment on another's job costs its job and who else is on it,
- * so twice this in reads, against a query's 4,096. Past it the answer says
- * so (`more`). */
+ * Payments' own Paid in reads (`PAID_ROWS`). Each costs a read of its job,
+ * against a query's 4,096. Past it the answer says so (`more`). */
 const PAYMENTS_READ = 1000
 
 /**
@@ -826,8 +842,8 @@ const PAYMENTS_READ = 1000
  * Analytics.
  *
  * Counted as Payments' own Paid in is (`payments.paidIn`): payments received
- * in the range, on jobs the caller may see, not removed. No charge moved no
- * money and is left out. Dated by the day the money was received, which is
+ * in the range on jobs in the list, whose money is the list's (`paidInScope`),
+ * not removed. No charge moved no money and is left out. Dated by the day the money was received, which is
  * not the day the job was done: a range's payments and its revenue are two
  * different sums, and the card says so.
  */
@@ -886,15 +902,10 @@ export const payments = query({
       if (row.removedAt !== undefined || row.amount === 0) continue
       const job = await visibleJob(row.jobId)
       if (!job || !isForService(job, service)) continue
-      // Whose money it is: whoever it was handed to, else the job's lead,
-      // as Paid in counts it. Narrower than the rest of the page, which
-      // counts a job for everyone going on it: money is one person's, and a
-      // shared job's payment under each of them would be counted twice.
-      if (
-        staff !== undefined &&
-        (row.handOver?.to ?? job.assignedMembershipId) !== staff
-      )
-        continue
+      // Whose money it is: whoever it was marked for, else the job's lead,
+      // as Paid in counts it (`paidInScope`). A shared job's payment is one
+      // person's, never each of theirs.
+      if (!paidInScope(scope, row, job, staff)) continue
       const tally = methods.get(row.method) ?? { count: 0, value: 0 }
       tally.count += 1
       tally.value += row.amount
