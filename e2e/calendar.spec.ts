@@ -6,6 +6,7 @@ import {
   signUpActor,
   uniqueEmail,
 } from './fixtures'
+import { addDaysToKey, zonedDateTimeToUtc } from '../convex/lib/dates'
 import { weatherKeyOf } from '../convex/lib/forecastWindow'
 
 const DAY = 86_400_000
@@ -45,11 +46,15 @@ test('the month grid shows which days have work and picks one', async ({
 }) => {
   const s = await seed('month-grid')
 
-  const base = new Date()
-  base.setHours(9, 30, 0, 0)
-  // Two days out so it lands inside the same month for all but the last two
-  // days of a month, where the grid would need paging to see it.
-  const target = base.getTime() + 2 * DAY
+  // The sheet opens on the month of the day the Schedule shows. So that day
+  // is read once, in Perth, and pinned with `?date=`: the page's own "today"
+  // moves at Perth's midnight, and the runner's zone need not be Perth's.
+  // The job goes on the 15th of the month after, reached by paging: the same
+  // steps on every day of every month. "Two days out" left the grid on a
+  // month's last two days (it failed on 30 Nov 2026, with the job on 1 Dec).
+  const todayKey = perthDayKey(Date.now())
+  const nextMonth = addDaysToKey(`${todayKey.slice(0, 7)}-01`, 31).slice(0, 7)
+  const targetKey = `${nextMonth}-15`
 
   await s.owner.client.mutation(api.jobs.create, {
     businessId: s.businessId,
@@ -57,20 +62,27 @@ test('the month grid shows which days have work and picks one', async ({
     assignedMembershipId: s.me,
     jobType: 'Termite Inspection',
     price: 38000,
-    scheduledAt: target,
+    scheduledAt: zonedDateTimeToUtc(targetKey, 9, 30, 'Australia/Perth'),
     durationMinutes: 90,
   })
 
   await signInViaUi(page, s.email)
-  await page.goto(`/${s.slug}/schedule`)
+  await page.goto(`/${s.slug}/schedule?date=${todayKey}`)
 
-  const targetKey = perthDayKey(target)
   const monthKicker = page.getByRole('button', { name: /\d{4}$/ }).first()
   await expect(monthKicker).toBeEnabled()
   await monthKicker.click()
 
   const sheet = page.getByRole('dialog')
   await expect(sheet).toBeVisible()
+  // Open on the Schedule's own day, marked as the one chosen.
+  await expect(sheet.getByRole('button', { name: todayKey })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(sheet.getByRole('button', { name: targetKey })).toHaveCount(0)
+
+  await sheet.getByRole('button', { name: 'Next month' }).click()
 
   // The grid is a real month, not a repeat of the week strip.
   await expect(sheet.getByRole('button', { name: targetKey })).toBeVisible()
