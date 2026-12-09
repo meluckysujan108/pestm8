@@ -4,7 +4,8 @@ import { api, clickUntil, setupBusinessWithSub, signInViaUi } from './fixtures'
 /**
  * A job's notes are notes in Notes (30 Sept 2026): one card on the job, with
  * the site's notes first and this visit's under them, each written in the
- * same editor as the rest, and each found again on the client.
+ * same editor as the rest, and each found again on the client. The card is
+ * on the job sheet's Notes tab since 8 Dec 2026.
  */
 
 test('a note written on a visit is in Notes, on the job and on its client', async ({
@@ -14,6 +15,7 @@ test('a note written on a visit is in Notes, on the job and on its client', asyn
   await signInViaUi(page, s.owner.email)
   await page.goto(`/${s.slug}/schedule?jobId=${s.ownerJobId}`)
   const sheet = page.getByRole('dialog')
+  await sheet.getByRole('tab', { name: 'Notes' }).click()
   const add = sheet.getByRole('button', { name: 'Add a visit note' })
   await expect(add).toBeEnabled()
   await add.click()
@@ -77,6 +79,7 @@ test('a note is deleted where it is read, by whoever wrote it', async ({
   await signInViaUi(page, s.owner.email)
   await page.goto(`/${s.slug}/schedule?jobId=${s.ownerJobId}`)
   const sheet = page.getByRole('dialog')
+  await sheet.getByRole('tab', { name: 'Notes' }).click()
   await expect(
     sheet.getByRole('button', { name: 'Add a visit note' }),
   ).toBeEnabled()
@@ -118,6 +121,7 @@ test('a note someone else wrote offers no Delete', async ({ page }) => {
   await signInViaUi(page, s.sub.email)
   await page.goto(`/${s.slug}/schedule?jobId=${kevinsJob}`)
   const sheet = page.getByRole('dialog')
+  await sheet.getByRole('tab', { name: 'Notes' }).click()
   const row = sheet.getByRole('button', { name: /^Owner’s instructions/ })
   await expect(row).toBeEnabled()
   await clickUntil(row, () =>
@@ -135,6 +139,7 @@ test('a visit note made and closed with nothing in it is cleared away', async ({
   await signInViaUi(page, s.owner.email)
   await page.goto(`/${s.slug}/schedule?jobId=${s.ownerJobId}`)
   const sheet = page.getByRole('dialog')
+  await sheet.getByRole('tab', { name: 'Notes' }).click()
   const add = sheet.getByRole('button', { name: 'Add a visit note' })
   await expect(add).toBeEnabled()
   await add.click()
@@ -167,6 +172,7 @@ test('a visit note typed in and emptied again is cleared away as the sheet close
   await signInViaUi(page, s.owner.email)
   await page.goto(`/${s.slug}/schedule?jobId=${s.ownerJobId}`)
   const sheet = page.getByRole('dialog')
+  await sheet.getByRole('tab', { name: 'Notes' }).click()
   const add = sheet.getByRole('button', { name: 'Add a visit note' })
   await expect(add).toBeEnabled()
   await add.click()
@@ -200,6 +206,7 @@ test('a visit note typed in is kept, closed and opened however quickly', async (
   await signInViaUi(page, s.owner.email)
   await page.goto(`/${s.slug}/schedule?jobId=${s.ownerJobId}`)
   const sheet = page.getByRole('dialog')
+  await sheet.getByRole('tab', { name: 'Notes' }).click()
   const add = sheet.getByRole('button', { name: 'Add a visit note' })
   await expect(add).toBeEnabled()
   await add.click()
@@ -231,6 +238,7 @@ test('a note closed straight after typing is listed by what it says', async ({
   await signInViaUi(page, s.owner.email)
   await page.goto(`/${s.slug}/schedule?jobId=${s.ownerJobId}`)
   const sheet = page.getByRole('dialog')
+  await sheet.getByRole('tab', { name: 'Notes' }).click()
   const add = sheet.getByRole('button', { name: 'Add a visit note' })
   await expect(add).toBeEnabled()
   await add.click()

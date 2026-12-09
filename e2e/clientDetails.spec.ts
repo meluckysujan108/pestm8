@@ -233,14 +233,15 @@ test('a business site’s own contact is who the card calls; head office keeps i
     page.getByRole('button', { name: 'Call Mahal Mart' }),
   ).toHaveCount(0)
 
-  // The job sheet shows both, the site first.
+  // The job sheet shows both, the site first. Its own Call is the site's
+  // too, so Jan's is there twice: the job's, and under Contacts (8 Dec 2026).
   const detail = page.getByRole('dialog')
   await clickUntil(card, () => expect(detail).toBeVisible({ timeout: 2_000 }))
   await expect(detail.getByText('Site contact', { exact: true })).toBeVisible()
   await expect(detail.getByText('Head office', { exact: true })).toBeVisible()
   await expect(
     detail.getByRole('button', { name: 'Call Jan Morris' }),
-  ).toBeVisible()
+  ).toHaveCount(2)
   await expect(
     detail.getByRole('button', { name: 'Call Mahal Mart' }),
   ).toBeVisible()

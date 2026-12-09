@@ -112,6 +112,14 @@ const TILE_GLYPH: Record<
   other: Ellipsis,
 }
 
+/** One row of ways to pay, however many the owner offers (one to four). */
+const TILE_COLUMNS: Record<number, string> = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-2',
+  3: 'grid-cols-3',
+  4: 'grid-cols-4',
+}
+
 /**
  * The last thing that happens at the door, so it comes after Report & photos.
  *
@@ -621,10 +629,12 @@ function PaymentAskForm({
         </p>
       )}
 
+      {/* The ways in one row, each its word over what it means, so the
+          question and its Record button sit higher on the Visit tab. */}
       <div
         role="group"
         aria-label={question}
-        className="grid grid-cols-2 gap-2"
+        className={`grid gap-2 ${TILE_COLUMNS[tiles.length] ?? 'grid-cols-4'}`}
       >
         {tiles.map(({ tile: value, title, line }) => {
           const on = tile === value
@@ -636,24 +646,26 @@ function PaymentAskForm({
               aria-pressed={on}
               disabled={!hydrated || busy}
               onClick={() => choose(value)}
-              className={`relative flex min-h-[76px] flex-col items-start gap-0.5 rounded-xl border p-3 text-left transition active:scale-[.97] disabled:opacity-50 ${
+              className={`relative flex min-h-[64px] min-w-0 flex-col items-center gap-0.5 rounded-xl border px-1 py-2 text-center transition active:scale-[.97] disabled:opacity-50 ${
                 on ? 'border-blue bg-blue/8' : 'border-hairline bg-surface'
               }`}
             >
               <Glyph
-                size={20}
+                size={18}
                 strokeWidth={1.7}
                 aria-hidden
-                className="text-ink-2"
+                className={on ? 'text-blue' : 'text-ink-2'}
               />
-              <span className="mt-1.5 text-row-title text-ink">{title}</span>
-              <span className="text-caption text-ink-2">{line}</span>
+              <span className="text-body font-semibold text-ink">{title}</span>
+              <span className="text-caption text-ink-2 [overflow-wrap:anywhere]">
+                {line}
+              </span>
               {on && (
                 <Check
-                  size={17}
+                  size={13}
                   strokeWidth={2.2}
                   aria-hidden
-                  className="absolute right-2.5 top-2.5 text-blue"
+                  className="absolute right-1.5 top-1.5 text-blue"
                 />
               )}
             </button>

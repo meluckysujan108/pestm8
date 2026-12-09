@@ -23,9 +23,9 @@ async function openJob(page: Page, s: Setup, email = s.owner.email) {
   await expect(page.getByRole('button', { name: 'New job' })).toBeEnabled()
   const sheet = page.getByRole('dialog')
   await clickUntil(page.getByText('Termite Inspection').first(), () =>
-    expect(
-      sheet.getByRole('heading', { name: 'Notes', exact: true }),
-    ).toBeVisible({ timeout: 3_000 }),
+    expect(sheet.getByRole('tablist', { name: 'Job' })).toBeVisible({
+      timeout: 3_000,
+    }),
   )
   const payment = sheet.locator('section').filter({
     has: page.getByRole('heading', { name: 'Payment', exact: true }),

@@ -97,13 +97,19 @@ test('the owner reads every change, newest first, and opens a job from it', asyn
   await expect(lines).toHaveCount(4)
   await expect(page.getByText('That’s every change.')).toBeVisible()
 
-  // A line opens its job's sheet over the list, and closing it comes back.
+  // A line opens its job's sheet over the list, on its History tab with the
+  // job's own Activity (8 Dec 2026), and closing it comes back.
   const sheet = page.getByRole('dialog')
   await clickUntil(repriced.getByRole('link'), () =>
-    expect(
-      sheet.getByRole('heading', { name: 'Notes', exact: true }),
-    ).toBeVisible({ timeout: 3_000 }),
+    expect(sheet.getByRole('tab', { name: 'History' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+      { timeout: 3_000 },
+    ),
   )
+  await expect(
+    sheet.getByRole('heading', { name: 'Activity', exact: true }),
+  ).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`jobId=${s.ownerJobId}`))
   await expect(sheet.getByText('Termite Inspection').first()).toBeVisible()
   await page.keyboard.press('Escape')

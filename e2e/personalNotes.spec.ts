@@ -202,6 +202,8 @@ test('a job’s sheet has one Notes card: the site’s notes, then this visit’
   await signInViaUi(page, s.owner.email)
   await page.goto(`/${s.slug}/schedule?jobId=${s.ownerJobId}`)
   const sheet = page.getByRole('dialog')
+  // On its own tab (8 Dec 2026).
+  await sheet.getByRole('tab', { name: 'Notes' }).click()
   await expect(
     sheet.getByRole('heading', { name: 'Notes', exact: true }),
   ).toBeVisible()

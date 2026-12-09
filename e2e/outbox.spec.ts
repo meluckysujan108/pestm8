@@ -2888,9 +2888,7 @@ test('a new client typed with no signal whom the office added meanwhile: moved o
   await card8.click()
   const again = page.getByRole('dialog')
   await expect(again).toContainText(`#${job.jobNumber}`)
-  await expect(
-    again.getByRole('heading', { name: 'Property', exact: true }),
-  ).toBeVisible()
+  await expect(again.getByRole('tablist', { name: 'Job' })).toBeVisible()
   await expect(bookedOnPanel(again)).toHaveCount(0)
 })
 
@@ -2960,9 +2958,7 @@ test('a new client typed with no signal on a mobile another client holds, under 
   await expect(sent).not.toContainText('Booked on')
   await sent.click()
   const sheet = page.getByRole('dialog')
-  await expect(
-    sheet.getByRole('heading', { name: 'Property', exact: true }),
-  ).toBeVisible()
+  await expect(sheet.getByRole('tablist', { name: 'Job' })).toBeVisible()
   await expect(sheet.getByRole('region', { name: /^Booked on/ })).toHaveCount(0)
 })
 

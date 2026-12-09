@@ -25,14 +25,12 @@ async function openJob(page: Page, slug: string, day: string) {
     page.getByRole('button', { name: /Termite Inspection/ }).first(),
     () =>
       expect(
-        sheet.getByRole('heading', { name: 'Property', exact: true }),
+        sheet.getByRole('heading', { name: 'Details', exact: true }),
       ).toBeVisible({ timeout: 3_000 }),
   )
-  // The live sheet rather than the kept copy, which has no Notes and no
+  // The live sheet rather than the kept copy, which has no tabs and no
   // report buttons.
-  await expect(
-    sheet.getByRole('heading', { name: 'Notes', exact: true }),
-  ).toBeVisible()
+  await expect(sheet.getByRole('tablist', { name: 'Job' })).toBeVisible()
   return sheet
 }
 

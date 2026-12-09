@@ -13,7 +13,8 @@ import type { Locator, Page } from '@playwright/test'
  * The job sheet, re-ordered (30 Sept 2026): who is going under the title,
  * then Property, Notes, Report & photos, Details and History; and a History
  * of visits that happened, each with its report, where "Other visits at this
- * property" used to show the furthest projections.
+ * property" used to show the furthest projections. Since 8 Dec 2026 the
+ * client's row, then a tab each for the visit, its notes and its history.
  */
 
 const DAY = 24 * 60 * 60 * 1000
@@ -31,16 +32,14 @@ async function openJob(page: Page, slug: string, at: number, name: RegExp) {
   const sheet = page.getByRole('dialog')
   await clickUntil(page.getByRole('button', { name }).first(), () =>
     expect(
-      sheet.getByRole('heading', { name: 'Property', exact: true }),
+      sheet.getByRole('heading', { name: 'Details', exact: true }),
     ).toBeVisible({ timeout: 3_000 }),
   )
   // The live sheet, not the job as its day lists it: when `jobs.get` takes
   // longer than the sheet waits (KEPT_JOB_WAIT_MS, as on a loaded machine),
-  // the sheet shows that kept copy, with Property and Details but no Notes,
-  // until PestM8 answers.
-  await expect(
-    sheet.getByRole('heading', { name: 'Notes', exact: true }),
-  ).toBeVisible()
+  // the sheet shows that kept copy, with Details but no tabs, until PestM8
+  // answers.
+  await expect(sheet.getByRole('tablist', { name: 'Job' })).toBeVisible()
   return sheet
 }
 
@@ -75,26 +74,22 @@ test('the job sheet says who is going, and reads in the order of a visit', async
   await expect(sheet.getByText('Kevin', { exact: true })).toBeVisible()
   await expect(sheet.getByText('Every week').first()).toBeVisible()
 
-  const headings = await sheet.locator('h3').allInnerTexts()
+  // The visit, its notes and its history, a tab each, opening on the visit
+  // (8 Dec 2026).
+  await expect(sheet.getByRole('tab')).toHaveText(['Visit', 'Notes', 'History'])
+  await expect(sheet.getByRole('tab', { name: 'Visit' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  const headings = await sheet
+    .getByRole('tabpanel', { name: 'Visit' })
+    .locator('h3')
+    .allInnerTexts()
   expect(
     headings
       .map((h) => h.trim().toLowerCase())
-      .filter((h) =>
-        [
-          'property',
-          'notes',
-          'report & photos',
-          'details',
-          'history at this property',
-        ].includes(h),
-      ),
-  ).toEqual([
-    'property',
-    'notes',
-    'report & photos',
-    'details',
-    'history at this property',
-  ])
+      .filter((h) => ['report & photos', 'details'].includes(h)),
+  ).toEqual(['report & photos', 'details'])
 
   // Details, one row each: the price, and the series with its next visit.
   const details = section(sheet, 'Details')
@@ -104,6 +99,7 @@ test('the job sheet says who is going, and reads in the order of a visit', async
   await expect(details).toContainText(/Every week\s*Next \w{3} \d+ \w+/)
 
   // A first visit: nothing earlier, said so.
+  await sheet.getByRole('tab', { name: 'History' }).click()
   await expect(section(sheet, 'History at this property')).toContainText(
     'No earlier visits here.',
   )
@@ -155,6 +151,7 @@ test('history is what happened here, each visit with its report', async ({
   await signInViaUi(page, s.owner.email)
   // The fixture's own job: a Termite Inspection, on its own day.
   const sheet = await openJob(page, s.slug, s.ownerJobAt, /Termite Inspection/)
+  await sheet.getByRole('tab', { name: 'History' }).click()
   const history = section(sheet, 'History at this property')
 
   // The last visit for this service leads, with its report under it.
@@ -218,10 +215,10 @@ test('an invoiced job says why it is locked, under its status', async ({
   await expect(notice).toBeVisible()
   await expect(sheet.getByRole('button', { name: EDIT_TRIGGER })).toHaveCount(0)
 
-  // Above the property, not under everything else.
+  // Above the client's row, not under everything else.
   const noticeTop = (await notice.boundingBox())!.y
-  const propertyTop = (await sheet
-    .getByRole('heading', { name: 'Property', exact: true })
+  const clientRowTop = (await sheet
+    .getByRole('button', { name: /^J\. Nguyen/ })
     .boundingBox())!.y
-  expect(noticeTop).toBeLessThan(propertyTop)
+  expect(noticeTop).toBeLessThan(clientRowTop)
 })

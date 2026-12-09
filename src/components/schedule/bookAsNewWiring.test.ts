@@ -47,7 +47,8 @@ test('a report on the job, read as its Report & photos card reads the site’s (
   expect(SHEET).toMatch(
     /convexQuery\(api\.reports\.listByProperty, \{ businessId, propertyId \}\)/,
   )
-  expect(SHEET).toMatch(/propertyId: job\.propertyId,\n {14}jobId: job\._id,/)
+  // Inside the Visit tab's panel, so indented as deep as that is.
+  expect(SHEET).toMatch(/propertyId: job\.propertyId,\n +jobId: job\._id,/)
 })
 
 test('the live sheet names the job’s client as well as its id, and its site, by id and address, so a job on a client other than the one moved onto is told apart: the client a lost tap made (the name typed, at the address typed: `onClientTyped`), or the office’s (`movedOffFlags`, `liveLockFor`); and one at another of the client’s sites than it was booked at (`JOB_MOVED_SITE`)', () => {
