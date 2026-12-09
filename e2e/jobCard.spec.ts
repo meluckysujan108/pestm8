@@ -136,7 +136,7 @@ test('on the Schedule a card shows the suburb, Call, Text, Email and Map, and no
   // which appears the moment the click lands; what it shows waits on a query.
   const detail = page.getByRole('dialog')
   await clickUntil(card, () => expect(detail).toBeVisible({ timeout: 2_000 }))
-  await expect(detail.getByText('Property', { exact: true })).toBeVisible()
+  await expect(detail.getByText('Details', { exact: true })).toBeVisible()
 })
 
 test('the Job tab keeps the technician, with Call, Text, Email and Map', async ({

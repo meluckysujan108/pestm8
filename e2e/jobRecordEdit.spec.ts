@@ -54,7 +54,7 @@ async function kevinOnTheJob(label: string) {
 
 /**
  * The live job sheet: not the job as its day lists it, which the sheet
- * shows when `jobs.get` is slow (with Property but no Notes, and no Edit).
+ * shows when `jobs.get` is slow (with Details but no tabs, and no Edit).
  */
 async function openLiveJob(
   page: Page,
@@ -71,12 +71,10 @@ async function openLiveJob(
   const sheet = page.getByRole('dialog')
   await clickUntil(page.getByRole('button', { name }).first(), () =>
     expect(
-      sheet.getByRole('heading', { name: 'Property', exact: true }),
+      sheet.getByRole('heading', { name: 'Details', exact: true }),
     ).toBeVisible({ timeout: 3_000 }),
   )
-  await expect(
-    sheet.getByRole('heading', { name: 'Notes', exact: true }),
-  ).toBeVisible()
+  await expect(sheet.getByRole('tablist', { name: 'Job' })).toBeVisible()
   return sheet
 }
 
@@ -264,8 +262,9 @@ test('a business site’s new manager, from the job', async ({ page }) => {
   await sheet.getByRole('button', { name: 'Save' }).click()
 
   await expect(sheet.getByText('Editing property')).toHaveCount(0)
+  // The job's own Call, and again under Contacts (8 Dec 2026).
   await expect(
-    sheet.getByRole('button', { name: 'Call Priya Shah' }),
+    sheet.getByRole('button', { name: 'Call Priya Shah' }).first(),
   ).toBeVisible()
   const property = await s.owner.client.query(api.properties.get, {
     businessId: s.businessId,

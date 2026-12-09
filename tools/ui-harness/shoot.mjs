@@ -897,20 +897,26 @@ const PLAN = {
       await p.waitForTimeout(300)
     },
   },
-  // The one Notes card: the site's notes, then this visit's.
+  // The Notes tab: the site's notes, then this visit's.
   'jobdetail-notes': {
     spec: 'jobdetailbusy',
     before: async (p) => {
       await p.waitForTimeout(1200)
-      await p
-        .getByRole('heading', { name: 'Notes', exact: true })
-        .scrollIntoViewIfNeeded()
-      await p.waitForTimeout(300)
+      await p.getByRole('tab', { name: 'Notes' }).click()
+      await p.waitForTimeout(400)
     },
   },
-  // Details in rows, then the property's history: past visits only, each
-  // with its report, the last one for this service first.
-  'jobdetail-history': {
+  // "See all notes" on the latest note's strip: the Notes tab, from the top.
+  'jobdetail-all-notes': {
+    spec: 'jobdetail-services',
+    before: async (p) => {
+      await p.waitForTimeout(1200)
+      await p.getByRole('button', { name: 'See all notes' }).click()
+      await p.waitForTimeout(400)
+    },
+  },
+  // Details in rows, under Report & photos and Payment on the Visit tab.
+  'jobdetail-details': {
     spec: 'jobdetailbusy',
     before: async (p) => {
       await p.waitForTimeout(1200)
@@ -920,13 +926,49 @@ const PLAN = {
       await p.waitForTimeout(300)
     },
   },
+  // The History tab: past visits only, each with its report, the last one
+  // for this service first; then the job's Activity.
+  'jobdetail-history': {
+    spec: 'jobdetailbusy',
+    before: async (p) => {
+      await p.waitForTimeout(1200)
+      await p.getByRole('tab', { name: 'History' }).click()
+      await p.waitForTimeout(400)
+    },
+  },
+  'jobdetail-history-activity': {
+    spec: 'jobdetailbusy',
+    before: async (p) => {
+      await p.waitForTimeout(1200)
+      await p.getByRole('tab', { name: 'History' }).click()
+      await p.waitForTimeout(400)
+      await p
+        .getByRole('heading', { name: 'Activity', exact: true })
+        .scrollIntoViewIfNeeded()
+      await p.waitForTimeout(300)
+    },
+  },
   // Every earlier visit, by year, from "See all".
   'jobdetail-history-all': {
     spec: 'jobdetailbusy',
     before: async (p) => {
       await p.waitForTimeout(1200)
+      await p.getByRole('tab', { name: 'History' }).click()
+      await p.waitForTimeout(400)
       await p.getByRole('button', { name: /^See all/ }).click()
       await p.waitForTimeout(700)
+    },
+  },
+  // The client's row: their own sheet over the job's.
+  'jobdetail-client': {
+    spec: 'jobdetail-contact',
+    before: async (p) => {
+      await p.waitForTimeout(900)
+      await p
+        .getByRole('button', { name: /^Leederville Noodle House/ })
+        .first()
+        .click()
+      await p.waitForTimeout(900)
     },
   },
   // The edit form, and its pickers — each a sheet of its own over it.

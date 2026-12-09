@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { flushSync } from 'react-dom'
 import type { ErrorInfo, ReactNode, Ref, RefObject } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
@@ -22,7 +23,6 @@ import {
 import { Camera, Pencil, Repeat, Trash2 } from 'lucide-react'
 import { api } from '../../../convex/_generated/api'
 import { Combobox } from '#/components/primitives/Combobox'
-import { ContactButtons } from '#/components/primitives/ContactButtons'
 import { StatusPill } from '#/components/primitives/StatusPill'
 import {
   StatusPicker,
@@ -77,6 +77,15 @@ import type { JobRecordEdit, RecordEditTarget } from './JobRecordEdit'
 import { JobTimeFields, useJobTimes } from './JobTimeFields'
 import { PropertyHistory } from './PropertyHistory'
 import { JobActivitySection } from './JobActivity'
+import {
+  JobClientRow,
+  JobContactButtons,
+  JobContacts,
+  JobNoteStrip,
+} from './JobSheetHead'
+import { jobNoteLine } from '#/lib/jobNoteLine'
+import { cardActionsFor, cardButtonsFor } from '#/lib/jobCardActions'
+import { mapsUrl } from '#/lib/maps'
 import { nextVisit } from '#/lib/jobHistory'
 import { Bone, RowPending, SheetPending } from '#/components/shell/Pending'
 import { dayKeyOf, timeKeyOf, zonedDateTimeToUtc } from '../../../convex/lib/dates'
@@ -87,7 +96,7 @@ import type { Interval } from '../../../convex/lib/recurrence'
 import type { Role } from '../../../convex/lib/capabilities'
 import { MAX_WORK_ORDER_LENGTH } from '../../../convex/lib/workOrder'
 import { joinJobTypes, splitJobTypes } from '../../../convex/lib/jobTypes'
-import { siteContactOf } from '../../../convex/lib/siteContact'
+import { contactToCall, siteContactOf } from '../../../convex/lib/siteContact'
 import {
   DEFAULT_INTERVAL,
   RecurrenceFields,
@@ -100,7 +109,7 @@ import { FIELD } from '#/components/forms/FormField'
 import { ConfirmDialog } from '#/components/settings/ConfirmDialog'
 import { DeleteButton } from '#/components/primitives/DeleteButton'
 import { DetailRow, DetailRows } from '#/components/primitives/DetailRow'
-import { describeError } from '#/components/forms/describeError'
+import { convexCode, describeError } from '#/components/forms/describeError'
 import type { ErrorCopy } from '#/components/forms/describeError'
 import { FormAlert } from '#/components/forms/FormAlert'
 import { LoadFailed } from '#/components/primitives/EmptyState'
@@ -237,6 +246,20 @@ const STATUS_MENU_WITH_PAID: ReadonlyArray<SettableStatus | 'paid'> = [
   'cancelled',
 ]
 
+/**
+ * What the sheet shows under its head, one at a time (`Segmented`), as a
+ * client's sheet does: the visit itself (its report and photos, payment,
+ * details, contacts and Delete), its notes, and its history (earlier visits
+ * here, and every change to the job).
+ */
+export type JobTab = 'visit' | 'notes' | 'history'
+
+const JOB_TABS: Array<{ value: JobTab; label: string }> = [
+  { value: 'visit', label: 'Visit' },
+  { value: 'notes', label: 'Notes' },
+  { value: 'history', label: 'History' },
+]
+
 export function JobDetailSheet({
   businessId,
   businessSlug,
@@ -247,6 +270,7 @@ export function JobDetailSheet({
   canDelete,
   onClose,
   onSent,
+  opensOn = 'visit',
 }: {
   businessId: Id<'businesses'>
   businessSlug: string
@@ -270,6 +294,9 @@ export function JobDetailSheet({
    * §9.5). Without it the sheet stays on the booking, "Sent".
    */
   onSent?: (jobId: string) => void
+  /** The tab a job opens on: History from Settings → Activity, whose lines
+   * are changes to it; Visit everywhere else. */
+  opensOn?: JobTab
 }) {
   const outboxReadable = useOutboxReadable()
   const itemOpen = jobId === null && outboxId !== null && outboxReadable
@@ -301,6 +328,7 @@ export function JobDetailSheet({
           canDelete={canDelete}
           onClose={onClose}
           landing={landing?.jobId === jobId ? landing.body : null}
+          opensOn={opensOn}
         />
       )}
       {itemOpen && (
@@ -332,6 +360,7 @@ function JobDetailBody({
   canDelete,
   onClose,
   landing,
+  opensOn,
 }: {
   businessId: Id<'businesses'>
   businessSlug: string
@@ -342,6 +371,7 @@ function JobDetailBody({
   onClose: () => void
   /** Handed over from a booking's sheet: how its body stood. */
   landing: BodyLanding | null
+  opensOn: JobTab
 }) {
   const jobQuery = useQuery(convexQuery(api.jobs.get, { businessId, jobId }))
   const job = jobQuery.data
@@ -433,6 +463,67 @@ function JobDetailBody({
     [],
   )
   const hydrated = useHydrated()
+
+  // Which part of the job is shown. Kept here, above the edit forms, so Edit
+  // → Save comes back to the same tab, as on a client's sheet.
+  const [tab, setTab] = useState<JobTab>(opensOn)
+  // Where the tabs sit in the sheet's body when not stuck to its top (the
+  // foot of the gap above them): a tab chosen while they are stuck shows its
+  // part from its start, not from however far down the last one was read,
+  // with the tabs left exactly where they were stuck.
+  const tabsAt = useRef<HTMLDivElement>(null)
+  // How tall the part shown under the tabs is drawn at least, so a shorter
+  // one doesn't shrink the sheet (as tall as what is in it) and pull the
+  // tabs, and "See all notes", down from under the thumb: whatever of the sheet
+  // was below the tabs when one was chosen.
+  const [panelFloor, setPanelFloor] = useState(0)
+  const chooseTab = (next: JobTab) => {
+    const mark = tabsAt.current
+    const scroller = mark?.parentElement
+    const bar = mark?.nextElementSibling
+    if (mark && scroller && bar) {
+      const at =
+        mark.getBoundingClientRect().bottom -
+        scroller.getBoundingClientRect().top +
+        scroller.scrollTop
+      const scrollTop = Math.min(scroller.scrollTop, at)
+      setPanelFloor(
+        Math.max(
+          0,
+          scrollTop +
+            scroller.clientHeight -
+            (at + bar.getBoundingClientRect().height),
+        ),
+      )
+      scroller.scrollTop = scrollTop
+    }
+    setTab(next)
+  }
+  const panelStyle = panelFloor > 0 ? { minHeight: panelFloor } : undefined
+  // The job's client, their own sheet over the job's (`JobClientRow`), kept
+  // mounted once opened so it slides away as it closes.
+  const [clientSheet, setClientSheet] = useState<{ id: string | null } | null>(
+    null,
+  )
+  const clientRow = useRef<HTMLButtonElement>(null)
+  // The note strip's: the two lists the Notes tab reads, so one subscription
+  // each, asked for as the job's site is known.
+  const siteNotes = useQuery(
+    convexQuery(
+      api.notes.listForProperty,
+      job ? { businessId, propertyId: job.propertyId } : 'skip',
+    ),
+  )
+  const visitNotes = useQuery(
+    convexQuery(api.notes.listForJob, { businessId, jobId }),
+  )
+  const noteLine = jobNoteLine(siteNotes.data?.site, visitNotes.data)
+  // Held as it was while the Notes tab is open: a note typed there saves as
+  // it goes, and a strip above the tabs that changed with it would move the
+  // note being written. It catches up as another tab is chosen.
+  const [heldLine, setHeldLine] = useState(noteLine)
+  if (tab !== 'notes' && heldLine !== noteLine) setHeldLine(noteLine)
+  const stripLine = tab === 'notes' ? heldLine : noteLine
 
   // Its "Book as a new client instead" (2c-J J4): the sheet's own call,
   // `jobs.update` with the client typed and nothing else, for the job this
@@ -669,8 +760,10 @@ function JobDetailBody({
       return
     }
     if (next === 'paid') {
-      // Nobody sets Paid: recording the money does. This goes and asks.
+      // Nobody sets Paid: recording the money does. This goes and asks, on
+      // the Visit tab, where Payment is.
       toPayment.current = true
+      setTab('visit')
       setPaymentAsked((asked) => asked + 1)
       return
     }
@@ -683,18 +776,31 @@ function JobDetailBody({
           // only have come with the status.
           onSuccess: () => {
             toPayment.current = true
+            // Payment is on the Visit tab, shown before it takes focus.
+            flushSync(() => setTab('visit'))
             paymentHeading.current?.focus()
           },
+          onError: toReportIfAsked,
         },
       )
       return
     }
-    setStatus.mutate({ businessId, jobId: job._id, status: next })
+    setStatus.mutate(
+      { businessId, jobId: job._id, status: next },
+      { onError: toReportIfAsked },
+    )
   }
 
-  // The person at a business client's site, shown in the Property section
-  // beside the client's own line (Prompt 6.3). Null for a person client,
-  // who is their own site contact.
+  // "Finalise this job's report first" names the report as the way out, so
+  // the report is shown: a job opened on History (from Settings → Activity)
+  // has it on the Visit tab.
+  function toReportIfAsked(error: unknown) {
+    if (convexCode(error) === 'REPORT_REQUIRED') setTab('visit')
+  }
+
+  // The person at a business client's site, listed in Contacts beside the
+  // client's own line (Prompt 6.3). Null for a person client, who is their
+  // own site contact.
   const siteContact = job?.property
     ? siteContactOf({
         clientKind: job.property.client?.kind,
@@ -706,15 +812,27 @@ function JobDetailBody({
   // ask for, with their own Call and Text when they have a number. Absent
   // from a backend older than it, and null for a person client.
   const contactPerson = job?.contactPerson ?? null
-  // The client's own buttons are captioned only beside another Call — the
-  // site's or the contact person's — so the technician can tell which Call is
-  // whose, and only when there are buttons to caption. Beside a contact
-  // person with no number of their own they stay uncaptioned, under the
-  // name: the business's line is where to ask for them.
   const client = job?.property?.client
-  const captionOffice =
-    (siteContact !== null || Boolean(contactPerson?.phone)) &&
-    Boolean(client?.phone || client?.email)
+  // Who the job's own Call and Text reach, and who to ask for when they
+  // answer: the job card's rule (`contactToCall`), so the sheet's Call rings
+  // whoever the card's did. Email stays the client's.
+  const callee = job
+    ? contactToCall({
+        clientKind: client?.kind,
+        clientName: client?.name ?? '',
+        clientPhone: client?.phone,
+        siteContactName: job.property?.siteContactName,
+        siteContactPhone: job.property?.siteContactPhone,
+        contactPersonName: contactPerson?.name,
+        contactPersonPhone: contactPerson?.phone,
+      })
+    : null
+  // The site's Map where the job card has one: not on a visit still to book,
+  // nor a cancelled job (`cardActionsFor`).
+  const offersMap =
+    job?.property != null &&
+    cardButtonsFor(cardActionsFor(job, timezone, Date.now())).map &&
+    mapsUrl(job.property) !== null
 
   // The Edit sheet, first in whatever is drawn below, so it is one instance
   // through the swap to a form and slides away over the form it opened.
@@ -822,7 +940,7 @@ function JobDetailBody({
         <div
           ref={body.ref}
           style={body.style}
-          className={`${SHEET_BODY} pt-3`}
+          className={`${SHEET_BODY} scroll-pt-16 pt-3`}
         >
           {/* A short, sayable number — the opaque Convex id is useless over
               the phone or on a paper docket (older jobs predate this field
@@ -985,252 +1103,247 @@ function JobDetailBody({
             }}
           />
 
-          <Section label="Property">
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="min-w-0 text-row-title text-ink">
-                {job.property?.client?.name}
-              </p>
-              {/* The number the office files them under, as on the
-                  client's own sheet. */}
-              {job.property?.client?.clientNumber !== undefined && (
-                <span className="shrink-0 text-caption tabular-nums text-muted">
-                  Client #{job.property.client.clientNumber}
-                </span>
-              )}
-            </div>
-            {/* Full street address here — the list rows show suburb only. */}
-            <p className="text-body text-ink-2">{job.property?.addressLine}</p>
-            <p className="text-body text-muted">
-              {job.property?.suburb} {job.property?.state}{' '}
-              {job.property?.postcode}
-            </p>
-
-            {/* Whoever lets the technician in — the store manager, the
-                caretaker. First, since it is who the job card's Call
-                already rings (convex/lib/siteContact.ts); head office stays
-                below it, not replaced by it. A name without a number is
-                still shown: it is who to ask for at the door. */}
-            {siteContact && (
-              <div className="mt-3 border-t border-hairline-2 pt-3">
-                <h4 className="section-label mb-1">Site contact</h4>
-                {siteContact.name && (
-                  <p className="text-body text-ink">{siteContact.name}</p>
-                )}
-                {siteContact.phone && (
-                  <>
-                    <p className="text-caption text-muted">
-                      {siteContact.phone}
-                    </p>
-                    <div className="mt-2">
-                      <ContactButtons
-                        name={siteContact.name ?? 'site contact'}
-                        phone={siteContact.phone}
-                        show={['call', 'text']}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* The client's contact person — who to ask for. The job card
-                names them beside the price; here with their number, and their
-                own Call and Text, when they have one. */}
-            {contactPerson && (
-              <div className="mt-3 border-t border-hairline-2 pt-3">
-                <h4 className="section-label mb-1">Contact person</h4>
-                <p className="text-body text-ink">{contactPerson.name}</p>
-                {contactPerson.phone && (
-                  <>
-                    <p className="text-caption text-muted">
-                      {contactPerson.phone}
-                    </p>
-                    <div className="mt-2">
-                      <ContactButtons
-                        name={contactPerson.name}
-                        phone={contactPerson.phone}
-                        show={['call', 'text']}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Quick-contact — hold to confirm on touch, since a phone in a
-                pocket must never silently dial or text a client (§2.3). */}
-            {job.property?.client && (
-              <div
-                className={
-                  captionOffice
-                    ? 'mt-3 border-t border-hairline-2 pt-3'
-                    : 'mt-3'
-                }
-              >
-                {captionOffice && (
-                  <h4 className="section-label mb-1">Head office</h4>
-                )}
-                <ContactButtons
-                  name={job.property.client.name}
-                  phone={job.property.client.phone}
-                  email={job.property.client.email}
-                />
-              </div>
-            )}
-          </Section>
+          {/* Whose job it is and where, then the job's own Call, Text, Email
+              and Map, as its card has them. The client's row opens their
+              sheet over this one. */}
+          <JobClientRow
+            name={client?.name ?? ''}
+            clientNumber={client?.clientNumber}
+            address={{
+              addressLine: job.property?.addressLine,
+              suburb: job.property?.suburb,
+              state: job.property?.state,
+              postcode: job.property?.postcode,
+            }}
+            askFor={callee?.askFor}
+            siteContactName={
+              siteContact && !siteContact.phone ? siteContact.name : undefined
+            }
+            onOpen={client ? () => setClientSheet({ id: client._id }) : undefined}
+            disabled={!hydrated}
+            ref={clientRow}
+          />
+          <JobContactButtons
+            callName={callee?.name ?? ''}
+            phone={callee?.phone}
+            clientName={client?.name ?? ''}
+            email={client?.email || undefined}
+            address={job.property ?? {}}
+            map={offersMap}
+          />
 
           {/* Under who to call, never above: everything to its end stays
               where the kept copy has it. */}
           {bookedOnPanel}
 
-          {/* Every note, straight after where and who: what to know
-              before going in, and this visit's own. Its own boundary,
-              so the rest of the sheet draws while the editor's code
-              arrives, and in the section's own loading state. */}
-          <Suspense fallback={<SectionLoading label="Notes" />}>
-            <JobNotesSection
+          {stripLine !== undefined && (
+            <JobNoteStrip
+              text={stripLine}
+              onAllNotes={() => chooseTab('notes')}
+              disabled={!hydrated}
+            />
+          )}
+
+          {/* The gap above the tabs, whose foot is where they sit when not
+              stuck (`chooseTab`). */}
+          <div ref={tabsAt} aria-hidden className="h-3" />
+          {/* Stuck to the very top of the sheet's body once scrolled to (its
+              `pt-3` taken back: a sticky bar sticks inside the padding), on
+              the sheet's own canvas and clear of its ✕, so nothing scrolls
+              under the ✕ (a price used to: "$22⊗"). */}
+          <div className="sticky -top-3 z-20 -mx-4 bg-canvas px-4 py-2">
+            <div className="mr-9">
+              <Segmented
+                label="Job"
+                value={tab}
+                onChange={chooseTab}
+                disabled={!hydrated}
+                options={JOB_TABS}
+              />
+            </div>
+          </div>
+
+          {/* Every part stays drawn, hidden while another is shown: a note
+              being written, a payment half recorded and the Payment the
+              status menu sends someone to all keep while the tabs change. */}
+          <div
+            role="tabpanel"
+            aria-label="Visit"
+            hidden={tab !== 'visit'}
+            style={panelStyle}
+          >
+            {/* What this visit produces: its report, and the photos taken on
+                it, in one card. */}
+            <JobReports
               businessId={businessId}
               businessSlug={businessSlug}
+              visit={{
+                propertyId: job.propertyId,
+                jobId: job._id,
+                jobType: job.jobType,
+                clientName: job.property?.client?.name ?? '',
+                suburb: job.property?.suburb ?? '',
+                scheduledAt: job.scheduledAt,
+                jobNumber: job.jobNumber,
+              }}
               timezone={timezone}
-              jobId={job._id}
-              propertyId={job.propertyId}
-              addressLine={job.property?.addressLine ?? ''}
-              canWriteVisitNote={job.canEdit}
-            />
-          </Suspense>
-
-          {/* What this visit produces: its report, and the photos taken on
-              it, in one card. */}
-          <JobReports
-            businessId={businessId}
-            businessSlug={businessSlug}
-            visit={{
-              propertyId: job.propertyId,
-              jobId: job._id,
-              jobType: job.jobType,
-              clientName: job.property?.client?.name ?? '',
-              suburb: job.property?.suburb ?? '',
-              scheduledAt: job.scheduledAt,
-              jobNumber: job.jobNumber,
-            }}
-            timezone={timezone}
-            photos={
-              <JobPhotos
-                businessId={businessId}
-                jobId={job._id}
-                canEdit={job.canEdit}
-              />
-            }
-          />
-
-          {/* The last thing that happens at the door. */}
-          <Suspense
-            fallback={
-              payAsk === 'none' && job.status !== 'paid' ? null : (
-                <SectionLoading label="Payment" />
-              )
-            }
-          >
-            <JobPaymentSection
-              businessId={businessId}
-              timezone={timezone}
-              job={job}
-              ask={payAsk}
-              roster={rosterQuery.data}
-              asked={paymentAsked}
-              headingRef={paymentHeading}
-              canDeposit={canDeposit}
-            />
-          </Suspense>
-
-          {/* The job's own facts, one row each. Price, the work order and
-              "One-off" used to take a card apiece. */}
-          <Section label="Details" flush>
-            <DetailRows>
-              <DetailRow label="Price" value={formatJobMoney(job)} />
-              {/* The client's reference, read out at a site's sign-in desk
-                  and needed on the invoice. A business client without one
-                  is said so, so a missing PO is noticed before the job is
-                  invoiced rather than when the invoice bounces. */}
-              {(job.workOrder !== undefined ||
-                job.property?.client?.kind === 'business') && (
-                <DetailRow
-                  label="Work order"
-                  value={
-                    job.workOrder !== undefined ? (
-                      <span className="select-text">{job.workOrder}</span>
-                    ) : (
-                      <span className="font-normal text-muted">
-                        None recorded
-                      </span>
-                    )
-                  }
+              photos={
+                <JobPhotos
+                  businessId={businessId}
+                  jobId={job._id}
+                  canEdit={job.canEdit}
                 />
-              )}
-              <RepeatsRow
+              }
+            />
+            {/* The last thing that happens at the door. */}
+            <Suspense
+              fallback={
+                payAsk === 'none' && job.status !== 'paid' ? null : (
+                  <SectionLoading label="Payment" />
+                )
+              }
+            >
+              <JobPaymentSection
                 businessId={businessId}
                 timezone={timezone}
                 job={job}
+                ask={payAsk}
                 roster={rosterQuery.data}
-                disabled={!hydrated}
-                onStop={() => setConfirmStopRepeatingOpen(true)}
-                onMake={() => setMakeRecurringOpen(true)}
+                asked={paymentAsked}
+                headingRef={paymentHeading}
+                canDeposit={canDeposit}
               />
-              {/* Weather for this property on this day, not the day in
-                  general — two jobs on the same day can be in different
-                  suburbs. */}
-              <WeatherRow
-                businessId={businessId}
-                state={job.property?.state ?? ''}
-                suburb={job.property?.suburb ?? ''}
-                postcode={job.property?.postcode ?? ''}
-                dayKey={dayKeyInZone(job.scheduledAt, timezone)}
-                todayKey={dayKeyInZone(Date.now(), timezone)}
-              />
-            </DetailRows>
-          </Section>
-
-          <PropertyHistory
-            businessId={businessId}
-            businessSlug={businessSlug}
-            timezone={timezone}
-            job={job}
-            addressLine={job.property?.addressLine ?? ''}
-            clientName={job.property?.client?.name ?? ''}
-          />
-
-          {/* Who changed this job, and how. */}
-          <JobActivitySection
-            businessId={businessId}
-            jobId={job._id}
-            timezone={timezone}
-          />
-
-          {canDelete && offersDelete(job) && (
-            <>
-              <DeleteButton
-                disabled={!hydrated}
-                onClick={() => setConfirmDelete('job')}
-              >
-                Delete job
-              </DeleteButton>
-              {job.recurrence && (
-                <DeleteButton
-                  className="mt-2"
+            </Suspense>
+            {/* The job's own facts, one row each. Price, the work order and
+                "One-off" used to take a card apiece. */}
+            <Section label="Details" flush>
+              <DetailRows>
+                <DetailRow label="Price" value={formatJobMoney(job)} />
+                {/* The client's reference, read out at a site's sign-in desk
+                    and needed on the invoice. A business client without one
+                    is said so, so a missing PO is noticed before the job is
+                    invoiced rather than when the invoice bounces. */}
+                {(job.workOrder !== undefined ||
+                  job.property?.client?.kind === 'business') && (
+                  <DetailRow
+                    label="Work order"
+                    value={
+                      job.workOrder !== undefined ? (
+                        <span className="select-text">{job.workOrder}</span>
+                      ) : (
+                        <span className="font-normal text-muted">
+                          None recorded
+                        </span>
+                      )
+                    }
+                  />
+                )}
+                <RepeatsRow
+                  businessId={businessId}
+                  timezone={timezone}
+                  job={job}
+                  roster={rosterQuery.data}
                   disabled={!hydrated}
-                  onClick={() => setConfirmDelete('series')}
+                  onStop={() => setConfirmStopRepeatingOpen(true)}
+                  onMake={() => setMakeRecurringOpen(true)}
+                />
+                {/* Weather for this property on this day, not the day in
+                    general — two jobs on the same day can be in different
+                    suburbs. */}
+                <WeatherRow
+                  businessId={businessId}
+                  state={job.property?.state ?? ''}
+                  suburb={job.property?.suburb ?? ''}
+                  postcode={job.property?.postcode ?? ''}
+                  dayKey={dayKeyInZone(job.scheduledAt, timezone)}
+                  todayKey={dayKeyInZone(Date.now(), timezone)}
+                />
+              </DetailRows>
+            </Section>
+            <JobContacts
+              siteContact={siteContact}
+              contactPerson={contactPerson}
+              client={{
+                name: client?.name ?? '',
+                phone: client?.phone || undefined,
+                email: client?.email || undefined,
+              }}
+            />
+
+            {canDelete && offersDelete(job) && (
+              <>
+                <DeleteButton
+                  disabled={!hydrated}
+                  onClick={() => setConfirmDelete('job')}
                 >
-                  Delete this recurring service
+                  Delete job
                 </DeleteButton>
-              )}
-              {/* Here, not in the dialog: it closes as Delete is pressed. */}
-              <FormAlert
-                className="mt-2"
-                error={remove.isError ? remove.error : null}
-                copy={DELETE_COPY}
+                {job.recurrence && (
+                  <DeleteButton
+                    className="mt-2"
+                    disabled={!hydrated}
+                    onClick={() => setConfirmDelete('series')}
+                  >
+                    Delete this recurring service
+                  </DeleteButton>
+                )}
+                {/* Here, not in the dialog: it closes as Delete is pressed. */}
+                <FormAlert
+                  className="mt-2"
+                  error={remove.isError ? remove.error : null}
+                  copy={DELETE_COPY}
+                />
+              </>
+            )}
+          </div>
+
+          {/* Every note, what to know before going in first, then this
+              visit's. Its own boundary, so the rest of the sheet draws while
+              the editor's code arrives, and in the section's own loading
+              state. */}
+          <div
+            role="tabpanel"
+            aria-label="Notes"
+            hidden={tab !== 'notes'}
+            style={panelStyle}
+          >
+            <Suspense fallback={<SectionLoading label="Notes" />}>
+              <JobNotesSection
+                businessId={businessId}
+                businessSlug={businessSlug}
+                timezone={timezone}
+                jobId={job._id}
+                propertyId={job.propertyId}
+                addressLine={job.property?.addressLine ?? ''}
+                canWriteVisitNote={job.canEdit}
               />
-            </>
-          )}
+            </Suspense>
+          </div>
+
+          {/* The address's visits before this one, then every change to
+              this job. Settings → Activity opens a job here. */}
+          <div
+            role="tabpanel"
+            aria-label="History"
+            hidden={tab !== 'history'}
+            style={panelStyle}
+          >
+            <PropertyHistory
+              businessId={businessId}
+              businessSlug={businessSlug}
+              timezone={timezone}
+              job={job}
+              addressLine={job.property?.addressLine ?? ''}
+              clientName={job.property?.client?.name ?? ''}
+            />
+
+            {/* Who changed this job, and how. */}
+            <JobActivitySection
+              businessId={businessId}
+              jobId={job._id}
+              timezone={timezone}
+            />
+          </div>
 
           <ConfirmDialog
             open={confirmDelete === 'job'}
@@ -1391,7 +1504,7 @@ function JobDetailBody({
         <div
           ref={body.ref}
           style={body.style}
-          className={`${SHEET_BODY} pt-3`}
+          className={`${SHEET_BODY} scroll-pt-16 pt-3`}
         >
           <KeptJobView
             job={kept.day.row}
@@ -1423,6 +1536,19 @@ function JobDetailBody({
           />
         </Suspense>
       )}
+      {/* The client's row's: their sheet, as "Booked on"'s Open opens it. */}
+      {clientSheet !== null && (
+        <Suspense fallback={null}>
+          <BookedOnClientSheet
+            businessId={businessId}
+            businessSlug={businessSlug}
+            timezone={timezone}
+            clientId={clientSheet.id}
+            onClose={() => setClientSheet({ id: null })}
+            returnFocusRef={clientRow}
+          />
+        </Suspense>
+      )}
     </>
   )
 }
@@ -1437,12 +1563,15 @@ function BookedOnClientSheet({
   timezone,
   clientId,
   onClose,
+  returnFocusRef,
 }: {
   businessId: Id<'businesses'>
   businessSlug: string
   timezone: string
   clientId: string | null
   onClose: () => void
+  /** What focus goes back to once it has closed (the job's client row). */
+  returnFocusRef?: RefObject<HTMLElement | null>
 }) {
   const businessState = useRouteContext({
     from: '/$businessSlug',
@@ -1460,6 +1589,7 @@ function BookedOnClientSheet({
       canRenumber={canRenumber}
       clientId={clientId}
       onClose={onClose}
+      returnFocusRef={returnFocusRef}
     />
   )
 }

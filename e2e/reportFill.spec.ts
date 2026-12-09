@@ -1349,17 +1349,19 @@ test.describe('reports where the work is', () => {
       page.getByRole('button', { name: /General Pest Control/ }).first(),
       () => expect(thisVisit).toBeVisible({ timeout: 3_000 }),
     )
-    // The one from no visit is in the property's history, with the others.
+    // Named for the form, not for the standard it was written to — three
+    // different documents all used to read "APVMA · AEPMA".
+    await expect(sheet.getByText('Pest Service Report').first()).toBeVisible()
+
+    // The one from no visit is in the property's history, with the others,
+    // on its own tab (8 Dec 2026).
+    await sheet.getByRole('tab', { name: 'History' }).click()
     await expect(
       sheet.getByRole('heading', { name: 'History at this property' }),
     ).toBeVisible()
     await expect(
       sheet.getByRole('heading', { name: 'Other reports here' }),
     ).toBeVisible()
-
-    // Named for the form, not for the standard it was written to — three
-    // different documents all used to read "APVMA · AEPMA".
-    await expect(sheet.getByText('Pest Service Report').first()).toBeVisible()
     await expect(
       sheet.getByText('Timber Pest Inspection').first(),
     ).toBeVisible()

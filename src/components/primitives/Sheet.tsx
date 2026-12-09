@@ -641,7 +641,9 @@ export function SheetCloseButton({
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="group absolute right-1.5 top-1.5 flex size-11 items-center justify-center rounded-full outline-none"
+      // Over a sticky bar in the sheet's body (z-20, the job sheet's tabs):
+      // drawn after it, so the ✕ is always on top.
+      className="group absolute right-1.5 top-1.5 z-20 flex size-11 items-center justify-center rounded-full outline-none"
     >
       <span className="flex size-8 items-center justify-center rounded-full bg-surface-2 text-muted group-focus-visible:ring-2 group-focus-visible:ring-blue">
         <X size={16} strokeWidth={2.2} />

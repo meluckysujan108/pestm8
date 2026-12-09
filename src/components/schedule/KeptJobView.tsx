@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Drawer } from 'vaul'
 import { ChevronDown, Pencil, Repeat, WifiOff } from 'lucide-react'
-import { ContactButtons } from '#/components/primitives/ContactButtons'
 import { DetailRow, DetailRows } from '#/components/primitives/DetailRow'
 import { StatusPill } from '#/components/primitives/StatusPill'
 import { personLabel } from '#/lib/assignees'
@@ -38,7 +37,13 @@ import { rq } from '#/lib/routeQueries'
 import { dayKeyOf } from '../../../convex/lib/dates'
 import { detailsLocked } from '../../../convex/lib/jobStatus'
 import { describeInterval } from '../../../convex/lib/recurrence'
-import { siteContactOf } from '../../../convex/lib/siteContact'
+import { contactToCall, siteContactOf } from '../../../convex/lib/siteContact'
+import {
+  JobClientRow,
+  JobContactButtons,
+  JobContacts,
+  JobNoteStrip,
+} from './JobSheetHead'
 import type { ReactNode } from 'react'
 import type { FunctionReturnType } from 'convex/server'
 import type { Access } from '#/lib/access'
@@ -168,15 +173,16 @@ const NO_HEAD: KeptJobHead = { readOnly: false, clientNumber: undefined }
  *
  * Drawn in the sheet's own scrolling body, the one the live sheet is drawn
  * in (JobDetailSheet.tsx, `useHandOverBody`), which keeps its scroll and its
- * height when the live sheet takes this one's place. Down to the end of the
- * Property card it is laid out as the live sheet is, line for line: Edit's
- * row and the status menu's chevron, unseen, where the live sheet would
- * have them (`head.readOnly`); the client's number beside their name; its
- * site contact, contact person and the client's own Call, Text and Email,
- * as the live sheet lists them. The line saying why comes after it, and the
- * Map, which the live sheet doesn't have, at the card's foot (where the card
- * has one: `cardActionsFor`). So when PestM8 answers, each Call is where it
- * was, under the thumb that may be on it.
+ * height when the live sheet takes this one's place. Down to the job's Call,
+ * Text, Email and Map it is laid out as the live sheet is, line for line
+ * (`JobSheetHead.tsx`): Edit's row and the status menu's chevron, unseen,
+ * where the live sheet would have them (`head.readOnly`); the client's row
+ * with their number, its chevron unseen; then the buttons, ringing whoever
+ * the live sheet's ring (`contactToCall`), with the Map where the card has
+ * one (`cardActionsFor`). So when PestM8 answers, each Call is where it was,
+ * under the thumb that may be on it. The line saying why comes after them,
+ * then the job's note as the card has it, its Details, and everyone else to
+ * call (`JobContacts`) — no tabs: notes, reports and history need PestM8.
  *
  * Typed from `jobs.listDay`'s row rather than `jobs.get`'s: a change to the
  * day's fields shows here as a type error, not as a sheet missing a line.
@@ -218,9 +224,10 @@ export function KeptJobView({
    */
   outbox?: { chip: ReactNode; inset: ReactNode }
   /**
-   * "Booked on Jane Nguyen" (2c-J J3, `BookedOnPanel`): under the Property
-   * card, where the live sheet has it, so it stays put as that sheet takes
-   * this one's place; the line saying why comes after it.
+   * "Booked on Jane Nguyen" (2c-J J3, `BookedOnPanel`): under the job's
+   * Call, Text, Email and Map, where the live sheet has it, so it stays put
+   * as that sheet takes this one's place; the line saying why comes after
+   * it.
    */
   bookedOn?: ReactNode
 }) {
@@ -235,9 +242,9 @@ export function KeptJobView({
   const offersMap =
     cardButtonsFor(cardActionsFor(job, timezone, now)).map &&
     mapsUrl(job) !== null
-  // Who the live sheet lists under the property, from the day's row: the
-  // site's own contact, the client's contact person, and the client's own
-  // line, captioned only beside another Call (JobDetailSheet.tsx).
+  // Who the live sheet's Call rings, and who it lists in Contacts, from the
+  // day's row: the site's own contact, the client's contact person, and the
+  // client's own line (JobDetailSheet.tsx).
   const siteContact = siteContactOf({
     clientKind: job.clientKind,
     siteContactName: job.siteContactName,
@@ -251,9 +258,15 @@ export function KeptJobView({
     : null
   const clientPhone = job.clientPhone || undefined
   const clientEmail = job.clientEmail || undefined
-  const captionOffice =
-    (siteContact !== null || Boolean(contactPerson?.phone)) &&
-    Boolean(clientPhone || clientEmail)
+  const callee = contactToCall({
+    clientKind: job.clientKind,
+    clientName: job.clientName,
+    clientPhone: job.clientPhone,
+    siteContactName: job.siteContactName,
+    siteContactPhone: job.siteContactPhone,
+    contactPersonName: job.contactPersonName,
+    contactPersonPhone: job.contactPersonPhone,
+  })
 
   // The lead, then anyone also going, named from the roster as the live
   // sheet names them, else as the day lists them.
@@ -359,89 +372,28 @@ export function KeptJobView({
         </p>
       )}
 
-      <Section label="Property">
-        {/* Beside the client's number, as on the live sheet, so a long name
-            wraps where it does there. */}
-        <div className="flex items-baseline justify-between gap-2">
-          <p className="min-w-0 text-row-title text-ink">{job.clientName}</p>
-          {clientNumber !== undefined && (
-            <span className="shrink-0 text-caption tabular-nums text-muted">
-              Client #{clientNumber}
-            </span>
-          )}
-        </div>
-        <p className="text-body text-ink-2">{job.addressLine}</p>
-        <p className="text-body text-muted">
-          {job.suburb} {job.propertyState} {job.postcode}
-        </p>
-
-        {siteContact && (
-          <div className="mt-3 border-t border-hairline-2 pt-3">
-            <h4 className="section-label mb-1">Site contact</h4>
-            {siteContact.name && (
-              <p className="text-body text-ink">{siteContact.name}</p>
-            )}
-            {siteContact.phone && (
-              <>
-                <p className="text-caption text-muted">{siteContact.phone}</p>
-                <div className="mt-2">
-                  <ContactButtons
-                    name={siteContact.name ?? 'site contact'}
-                    phone={siteContact.phone}
-                    show={['call', 'text']}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-        )}
-
-        {contactPerson && (
-          <div className="mt-3 border-t border-hairline-2 pt-3">
-            <h4 className="section-label mb-1">Contact person</h4>
-            <p className="text-body text-ink">{contactPerson.name}</p>
-            {contactPerson.phone && (
-              <>
-                <p className="text-caption text-muted">{contactPerson.phone}</p>
-                <div className="mt-2">
-                  <ContactButtons
-                    name={contactPerson.name}
-                    phone={contactPerson.phone}
-                    show={['call', 'text']}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-        )}
-
-        {(clientPhone || clientEmail) && (
-          <div
-            className={
-              captionOffice ? 'mt-3 border-t border-hairline-2 pt-3' : 'mt-3'
-            }
-          >
-            {captionOffice && (
-              <h4 className="section-label mb-1">Head office</h4>
-            )}
-            <ContactButtons
-              name={job.clientName}
-              phone={clientPhone}
-              email={clientEmail}
-            />
-          </div>
-        )}
-
-        {offersMap && (
-          <div className="mt-3">
-            <ContactButtons
-              name={job.addressLine}
-              address={job}
-              show={['map']}
-            />
-          </div>
-        )}
-      </Section>
+      <JobClientRow
+        name={job.clientName}
+        clientNumber={clientNumber}
+        address={{
+          addressLine: job.addressLine,
+          suburb: job.suburb,
+          state: job.propertyState,
+          postcode: job.postcode,
+        }}
+        askFor={callee.askFor}
+        siteContactName={
+          siteContact && !siteContact.phone ? siteContact.name : undefined
+        }
+      />
+      <JobContactButtons
+        callName={callee.name}
+        phone={callee.phone}
+        clientName={job.clientName}
+        email={clientEmail}
+        address={job}
+        map={offersMap}
+      />
 
       {bookedOn}
 
@@ -461,13 +413,9 @@ export function KeptJobView({
         </p>
       )}
 
-      {job.notePreview && (
-        <Section label="Note">
-          <p className="whitespace-pre-wrap text-body text-ink-2 [overflow-wrap:anywhere]">
-            {job.notePreview}
-          </p>
-        </Section>
-      )}
+      {/* The job's note as its card has it; "See all notes" held unseen, since
+          the notes need PestM8. */}
+      {job.notePreview && <JobNoteStrip text={job.notePreview} />}
 
       <Section label="Details" flush>
         <DetailRows>
@@ -487,6 +435,16 @@ export function KeptJobView({
           )}
         </DetailRows>
       </Section>
+
+      <JobContacts
+        siteContact={siteContact}
+        contactPerson={contactPerson}
+        client={{
+          name: job.clientName,
+          phone: clientPhone,
+          email: clientEmail,
+        }}
+      />
     </>
   )
 }

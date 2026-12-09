@@ -170,6 +170,9 @@ function ActivityPage() {
           jobId={jobId ?? null}
           canReassign={canDispatch}
           canDelete={canManageClients}
+          // Each line is a change to the job, so it opens where its changes
+          // are listed.
+          opensOn="history"
           onClose={() =>
             navigate({
               search: (prev) => ({ ...prev, jobId: undefined }),

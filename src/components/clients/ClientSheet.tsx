@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
@@ -184,6 +185,7 @@ export function ClientSheet({
   clientId,
   fromNewClient,
   onClose,
+  returnFocusRef,
 }: {
   businessId: Id<'businesses'>
   timezone: string
@@ -201,6 +203,10 @@ export function ClientSheet({
    * gave when it isn't theirs (the matching plan's §2.10). */
   fromNewClient?: OpenedFromNewClient
   onClose: () => void
+  /** Where focus goes once the sheet has closed, when it was opened from
+   * inside another sheet (a job's client row): there is no trigger of its
+   * own to go back to. */
+  returnFocusRef?: RefObject<HTMLElement | null>
 }) {
   // After a merge away from the client opened, the client kept, in their
   // place, with what was merged said at the top — until the sheet is closed
@@ -242,7 +248,11 @@ export function ClientSheet({
   }, [])
 
   return (
-    <SheetShell open={clientId !== null} onClose={onClose}>
+    <SheetShell
+      open={clientId !== null}
+      onClose={onClose}
+      returnFocusRef={returnFocusRef}
+    >
       {clientId !== null && shownId !== null && (
         <ClientBody
           key={shownId}

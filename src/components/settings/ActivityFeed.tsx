@@ -55,8 +55,9 @@ type Day = { key: string; label: string; lines: Array<FeedEntry> }
  *
  * Each line is the job's own Activity line, word for word (`activityWords`),
  * under the job it is about, so this page and a job's sheet never tell the
- * same change two ways. A line opens its job's sheet over the list; one
- * whose job is in the Recycle bin, or gone for good, says so instead.
+ * same change two ways. A line opens its job's sheet over the list, on its
+ * History tab; one whose job is in the Recycle bin, or gone for good, says
+ * so instead.
  *
  * Read a page at a time as the end comes near (`LoadMore`), and sorted and
  * narrowed from the filter icon ("Filter and sort"): oldest first, the last

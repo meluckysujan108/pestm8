@@ -93,7 +93,7 @@ const buttons = (html: string) =>
   )
 
 describe('a job from its day', () => {
-  test('a business’s job lists its site contact and its own line, as the live sheet does, with the Map under them', () => {
+  test('a business’s job rings its site contact, as the live sheet does, and lists them and its own line under Contacts', () => {
     const html = render(
       job({ siteContactName: 'Priya', siteContactPhone: '0433 111 222' }),
       'no-signal',
@@ -102,12 +102,18 @@ describe('a job from its day', () => {
       'No signal — showing the copy kept on this phone, updated 8:42am. Editing needs signal.',
     )
     expect(buttons(html)).toEqual([
+      // The job's own row, under its client.
+      'Call Priya',
+      'Text Priya',
+      'Map of 220 Hay St, Subiaco',
+      // Contacts.
       'Call Priya',
       'Text Priya',
       'Call Subi Café Group',
       'Text Subi Café Group',
-      'Map of 220 Hay St, Subiaco',
     ])
+    // Who to ask for, under the client's name, as on the card.
+    expect(html).toMatch(/Contact<\/span> <span[^>]*>Priya<\/span>/)
     expect(html).toContain('Site contact')
     // The client's own line is captioned beside another Call.
     expect(html).toContain('Head office')
@@ -125,12 +131,41 @@ describe('a job from its day', () => {
     expect(buttons(html)).toEqual([
       'Call Jan Morris',
       'Text Jan Morris',
+      'Email Subi Café Group',
+      'Map of 220 Hay St, Subiaco',
+      'Call Jan Morris',
+      'Text Jan Morris',
       'Call Subi Café Group',
       'Text Subi Café Group',
       'Email Subi Café Group',
-      'Map of 220 Hay St, Subiaco',
     ])
     expect(html).toContain('Contact person')
+  })
+
+  test('a contact person with no number of their own: Call rings the client, and the row says who to ask for', () => {
+    const html = render(job({ contactPersonName: 'Jan Morris' }), 'no-signal')
+    expect(buttons(html).slice(0, 2)).toEqual([
+      'Call Subi Café Group',
+      'Text Subi Café Group',
+    ])
+    expect(html).toMatch(/Contact<\/span> <span[^>]*>Jan Morris<\/span>/)
+    // Listed under Contacts, with nothing to press: the client's own
+    // line is the job's Call already.
+    expect(html).toContain('Contact person')
+    expect(html).not.toContain('Head office')
+  })
+
+  test('a site contact with no number is still who to ask for at the door, under the client’s name', () => {
+    const html = render(job({ siteContactName: 'Bob' }), 'no-signal')
+    // Call can't reach Bob: it rings the client's own line.
+    expect(buttons(html).slice(0, 2)).toEqual([
+      'Call Subi Café Group',
+      'Text Subi Café Group',
+    ])
+    expect(html).toMatch(/Site contact<\/span> <span[^>]*>Bob<\/span>/)
+    expect(html.indexOf('>Bob<')).toBeLessThan(
+      html.indexOf('aria-label="Call Subi Café Group"'),
+    )
   })
 
   test('a person’s job rings the client, who is their own site contact', () => {
@@ -150,10 +185,13 @@ describe('a job from its day', () => {
       'Text Daniel Price',
       'Map of 220 Hay St, Subiaco',
     ])
+    expect(html).not.toContain('Contacts')
     expect(html).not.toContain('Head office')
+    // Nobody to ask for who is the row's own name.
+    expect(html).not.toMatch(/Contact<\/span>/)
   })
 
-  test('laid out as the live sheet down to the property’s Call, with the line saying why after the property', () => {
+  test('laid out as the live sheet down to the job’s Call, Text and Map, with the line saying why after them', () => {
     const html = render(
       job({ siteContactName: 'Priya', siteContactPhone: '0433 111 222' }),
       'no-signal',
@@ -169,12 +207,32 @@ describe('a job from its day', () => {
     expect(html).toContain('· 1 hr 30 min')
     expect(at('Job #1042')).toBeLessThan(at('<h2>Termite Inspection</h2>'))
     expect(at('<h2>Termite Inspection</h2>')).toBeLessThan(at('Kevin Doyle'))
-    expect(at('Kevin Doyle')).toBeLessThan(at('Property'))
-    // Every Call and the Map before the line: nothing above a Call is
+    expect(at('Kevin Doyle')).toBeLessThan(at('Subi Café Group'))
+    expect(at('Subi Café Group')).toBeLessThan(at('aria-label="Call Priya"'))
+    // The job's own Call and Map before the line: nothing above them is
     // drawn where the live sheet has nothing.
     expect(at('aria-label="Map of 220 Hay St, Subiaco"')).toBeLessThan(
       at('No signal — showing the copy kept on this phone'),
     )
+    // Everyone else to call after the job's Details, as on the live
+    // sheet's Visit tab.
+    expect(at('No signal — showing the copy kept on this phone')).toBeLessThan(
+      at('Details'),
+    )
+    expect(at('Details')).toBeLessThan(at('Contacts'))
+    expect(at('Contacts')).toBeLessThan(at('Site contact'))
+  })
+
+  test('the job’s note as its card has it, under the line, with See all notes held unseen', () => {
+    const html = render(job({ notePreview: 'Gate code 4471' }), 'no-signal')
+    expect(html).toContain('Latest note: </span>Gate code 4471')
+    expect(html).toMatch(
+      /<span aria-hidden="true" class="invisible[^"]*">See all notes<\/span>/,
+    )
+    expect(html.indexOf('No signal — showing')).toBeLessThan(
+      html.indexOf('Gate code 4471'),
+    )
+    expect(render(job(), 'no-signal')).not.toContain('Latest note')
   })
 
   test('an invoiced job says so where the live sheet does', () => {
@@ -220,11 +278,13 @@ describe('a job from its day', () => {
     expect(invoiced).toContain('chevron-down')
   })
 
-  test('the client’s number beside their name, in the row the live sheet shares between them', () => {
+  test('the client’s number beside their name, in the row the live sheet shares between them, with its chevron held unseen', () => {
     const html = render(job(), 'no-signal', false, 1916)
     expect(html).toMatch(
-      /<div class="flex items-baseline justify-between gap-2"><p[^>]*>Subi Café Group<\/p><span class="shrink-0[^"]*">Client #1916<\/span><\/div>/,
+      /<span class="flex items-baseline justify-between gap-2"><span[^>]*>Subi Café Group<\/span><span class="shrink-0[^"]*">Client #1916<\/span><\/span>/,
     )
+    expect(html).toContain('220 Hay St, Subiaco WA 6008')
+    expect(html).toMatch(/class="lucide lucide-chevron-right[^"]*invisible"/)
     // Where the client list doesn't say, the name has the row to itself.
     expect(render(job(), 'no-signal')).not.toContain('Client #')
   })

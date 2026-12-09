@@ -263,15 +263,18 @@ test('a job for several services, with a note, books as one job that says both',
   const card = page.getByRole('button', { name: new RegExp(services) })
   await expect(card).toContainText('Tenant home after 10 — ring first.')
 
-  // On the job, it is this visit's note, in the one Notes card.
+  // On the job, it is this visit's note, in the one Notes card, on its own
+  // tab (8 Dec 2026).
   await card.click()
   const detail = page.getByRole('dialog')
+  await detail.getByRole('tab', { name: 'Notes' }).click()
   await expect(detail.getByRole('heading', { name: 'This visit', exact: true })).toBeVisible()
   await expect(
     detail.getByRole('button', { name: /Tenant home after 10 — ring first\./ }),
   ).toBeVisible()
 
-  // Both forms the job produces are a tap away.
+  // Both forms the job produces are a tap away, on the visit's tab.
+  await detail.getByRole('tab', { name: 'Visit' }).click()
   await expect(
     detail.getByRole('button', { name: 'Start Service' }),
   ).toBeVisible()
