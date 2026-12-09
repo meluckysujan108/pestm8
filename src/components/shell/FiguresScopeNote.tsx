@@ -1,7 +1,8 @@
 import { useAccess, useViewMode } from '#/lib/access'
 import { firstName } from '#/lib/jobPeople'
+import { useLineDown } from '#/lib/offline/useLineDown'
 import { useHydrated } from '#/lib/useHydrated'
-import { useSetView } from '#/lib/useSetView'
+import { NeedsSignal, VIEW_NEEDS_SIGNAL, useSetView } from '#/lib/useSetView'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
@@ -18,6 +19,9 @@ import type { Id } from '../../../convex/_generated/dataModel'
  *
  * `scope` is the server's answer for these figures (`wireScope` in
  * convex/lib/jobScope.ts), so it is never ahead of or behind the view.
+ *
+ * With the line down, Switch to Overview is refused at once and says so
+ * under it, while the line stays down (`NeedsSignal`).
  */
 export function FiguresScopeNote({
   businessId,
@@ -32,6 +36,8 @@ export function FiguresScopeNote({
   const { actingAs } = useAccess()
   const hydrated = useHydrated()
   const setView = useSetView(businessId)
+  const down = useLineDown()
+  const refused = setView.error instanceof NeedsSignal && down !== null
 
   if (scope !== 'assignee') return null
 
@@ -53,6 +59,11 @@ export function FiguresScopeNote({
           >
             Switch to Overview
           </button>
+          {refused && (
+            <span role="alert" className="block text-amber-ink">
+              {VIEW_NEEDS_SIGNAL}
+            </span>
+          )}
         </>
       )}
     </p>

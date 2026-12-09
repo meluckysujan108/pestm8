@@ -10,9 +10,9 @@ import { KeepingConvexQueryClient } from './KeepingConvexQueryClient'
 import { Keeper, lineDownAt, nextDownSince } from './keeper'
 import { openWorkHeld } from './useKept'
 import {
-  keepStartPage,
   keepStartPageIfMissing,
   purgeOtherBusinessPages,
+  redrawKeptPages,
 } from './keptPages'
 import {
   KEPT_FNS,
@@ -59,7 +59,6 @@ vi.mock('#/lib/rootState', () => ({ signedInUserId: () => who.id }))
 vi.mock('#/lib/connectionLog', () => ({ logConnection: vi.fn() }))
 const pagesKept = vi.hoisted(() => new Set<(kept: PageKept) => void>())
 vi.mock('./keptPages', () => ({
-  keepStartPage: vi.fn(async () => {}),
   // As if the start page were kept already, unless a test says otherwise.
   keepStartPageIfMissing: vi.fn(async () => false),
   onPageKept: (listener: (kept: PageKept) => void) => {
@@ -67,6 +66,7 @@ vi.mock('./keptPages', () => ({
     return () => pagesKept.delete(listener)
   },
   purgeOtherBusinessPages: vi.fn(async () => {}),
+  redrawKeptPages: vi.fn(async () => {}),
 }))
 
 /** A page put in the worker's cache just now, drawn at `renderedAt`. */
@@ -405,6 +405,23 @@ function goOffline() {
   ;(window as unknown as EventTarget).dispatchEvent(new Event('offline'))
 }
 
+/**
+ * `backend`'s claims from now on, each held until let go by the order it was
+ * asked in: an IndexedDB that answers when the test says.
+ */
+function holdClaims(backend: MemoryKeptBackend) {
+  const claim = backend.claim.bind(backend)
+  const waiting: Array<() => void> = []
+  backend.claim = async (next) => {
+    await new Promise<void>((resolve) => waiting.push(resolve))
+    return claim(next)
+  }
+  return {
+    asked: () => waiting.length,
+    release: (i: number) => waiting[i]?.(),
+  }
+}
+
 /** Something on screen showing each of `keys`. Returns the way to stop. */
 function observe(h: ReturnType<typeof harness>, ...keys: Array<QueryKey>) {
   const watching = keys.map((queryKey) =>
@@ -726,7 +743,7 @@ describe('live, and what is written', () => {
     const shown = observe(h, day(TODAY), roster())
     await vi.advanceTimersByTimeAsync(KEPT_WRITE_DELAY_MS + 10)
     expect(h.row(roster())?.lens).toBe(lensIn('everyone'))
-    vi.mocked(keepStartPage).mockClear()
+    vi.mocked(redrawKeptPages).mockClear()
 
     // My jobs: access:me and the day change in the one transition.
     // The team is the same in both views, so the server sends it no more.
@@ -744,19 +761,21 @@ describe('live, and what is written', () => {
       lens: lensIn('mine'),
       data: [job('mine')],
     })
-    // The start page, drawn again under the view now kept: a cold open with
-    // no signal reads whose view it is from that page.
-    expect(keepStartPage).toHaveBeenCalledWith('pest-co')
+    // The pages, drawn again under the view now kept: a cold open with no
+    // signal reads whose view it is from the page it opens.
+    expect(redrawKeptPages).toHaveBeenCalledWith('pest-co', {
+      startKept: false,
+    })
     shown()
   })
 
-  test('back from someone else’s account, the start page is drawn again though the copy was already this view’s', async () => {
+  test('back from someone else’s account, the pages are drawn again though the copy was already this view’s', async () => {
     const h = harness(await phoneKeeps([{ key: day(TODAY), data: [] }]))
     await claimed(h, {
       ...own,
       actingAs: { membershipId: 'm2' as Id<'memberships'>, name: 'Sam' },
     })
-    expect(keepStartPage).not.toHaveBeenCalled()
+    expect(redrawKeptPages).not.toHaveBeenCalled()
 
     h.convex.answer(accessKey(), own)
     await vi.advanceTimersByTimeAsync(10)
@@ -765,7 +784,9 @@ describe('live, and what is written', () => {
       'kept-claim',
       expect.anything(),
     )
-    expect(keepStartPage).toHaveBeenCalledWith('pest-co')
+    expect(redrawKeptPages).toHaveBeenCalledWith('pest-co', {
+      startKept: false,
+    })
   })
 
   test('switching business in the app leaves the new one’s answers live, and writes them', async () => {
@@ -820,7 +841,9 @@ describe('live, and what is written', () => {
     })
     await vi.advanceTimersByTimeAsync(10)
     expect(purgeOtherBusinessPages).toHaveBeenCalledWith('pest-co')
-    expect(keepStartPage).toHaveBeenCalledWith('pest-co')
+    expect(redrawKeptPages).toHaveBeenCalledWith('pest-co', {
+      startKept: false,
+    })
   })
 
   test('the first claim keeps this business’s start page, and drops another’s pages before IndexedDB answers', async () => {
@@ -832,14 +855,25 @@ describe('live, and what is written', () => {
       changed: 'user',
     })
     await vi.advanceTimersByTimeAsync(10)
-    expect(keepStartPage).toHaveBeenCalledWith('pest-co')
+    expect(redrawKeptPages).toHaveBeenCalledWith('pest-co', {
+      startKept: false,
+    })
+  })
+
+  test('a start page kept just now, as the claim was asked, is not fetched again with the rest', async () => {
+    vi.mocked(keepStartPageIfMissing).mockResolvedValueOnce(true)
+    await claimed(harness())
+    await vi.advanceTimersByTimeAsync(10)
+    expect(redrawKeptPages).toHaveBeenCalledWith('pest-co', {
+      startKept: true,
+    })
   })
 
   test('a claim of a copy already this one’s fetches the start page only if it is missing', async () => {
     const h = harness(await phoneKeeps([{ key: day(TODAY), data: [] }]))
     await claimed(h)
     expect(keepStartPageIfMissing).toHaveBeenCalledWith('pest-co')
-    expect(keepStartPage).not.toHaveBeenCalled()
+    expect(redrawKeptPages).not.toHaveBeenCalled()
   })
 
   test('a claim IndexedDB fails, or never answers, still drops the other business’s pages', async () => {
@@ -869,6 +903,100 @@ describe('live, and what is written', () => {
     h.convex.answer(accessKey(), own)
     await vi.advanceTimersByTimeAsync(10)
     expect(hung.owner).toMatchObject({ userId: 'u1', lens: LENS })
+  })
+
+  // A subcontractor's phone, 28 Nov to 7 Dec 2026: twelve claim-late, every one in
+  // the same millisecond as the app came back, after it was put away within
+  // a second or two of reconnecting. The claim's ten seconds ran out while
+  // the page was frozen, before the IndexedDB it was frozen with could say.
+  test('a claim the page froze on, put away before IndexedDB answered, is no late claim', async () => {
+    const backend = new MemoryKeptBackend()
+    const h = harness(backend)
+    await claimed(h, { ...own, view: { mode: 'everyone' } })
+    vi.mocked(redrawKeptPages).mockClear()
+    const held = holdClaims(backend)
+
+    // My jobs, claimed just as the app is put away.
+    h.convex.answer(accessKey(), { ...own, view: { mode: 'mine' } })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(held.asked()).toBe(1)
+    // Half an hour later it is back: the wait, frozen too, ends first.
+    vi.setSystemTime(Date.now() + 30 * 60_000)
+    h.convex.ping()
+    await vi.advanceTimersByTimeAsync(10_000)
+    held.release(0)
+    await vi.advanceTimersByTimeAsync(10)
+
+    expect(logConnection).not.toHaveBeenCalledWith(
+      'kept-write-failed',
+      expect.anything(),
+    )
+    expect(logConnection).toHaveBeenCalledWith('kept-claim', {
+      changed: 'lens',
+    })
+    h.convex.answer(day(TODAY), [job('mine')])
+    await vi.advanceTimersByTimeAsync(KEPT_WRITE_DELAY_MS + 10)
+    expect(h.row(day(TODAY))).toMatchObject({
+      lens: lensIn('mine'),
+      data: [job('mine')],
+    })
+    expect(redrawKeptPages).toHaveBeenCalledWith('pest-co', {
+      startKept: false,
+    })
+  })
+
+  test('a claim IndexedDB answers late still claims once it does, and keeps the pages up', async () => {
+    const backend = new MemoryKeptBackend()
+    const h = harness(backend)
+    await claimed(h, { ...own, view: { mode: 'everyone' } })
+    vi.mocked(redrawKeptPages).mockClear()
+    const held = holdClaims(backend)
+
+    h.convex.answer(accessKey(), { ...own, view: { mode: 'mine' } })
+    await pinging(h, 10_000)
+    expect(logConnection).toHaveBeenCalledWith('kept-write-failed', {
+      why: 'claim-late',
+    })
+    held.release(0)
+    await vi.advanceTimersByTimeAsync(10)
+
+    expect(backend.owner?.lens).toBe(lensIn('mine'))
+    h.convex.answer(day(TODAY), [job('mine')])
+    await vi.advanceTimersByTimeAsync(KEPT_WRITE_DELAY_MS + 10)
+    expect(h.row(day(TODAY))).toMatchObject({
+      lens: lensIn('mine'),
+      data: [job('mine')],
+    })
+    expect(redrawKeptPages).toHaveBeenCalledWith('pest-co', {
+      startKept: false,
+    })
+  })
+
+  test('a change of view whose late claim is overtaken still has its pages drawn again', async () => {
+    const backend = new MemoryKeptBackend()
+    const h = harness(backend)
+    await claimed(h, { ...own, view: { mode: 'everyone' } })
+    vi.mocked(redrawKeptPages).mockClear()
+    const held = holdClaims(backend)
+
+    h.convex.answer(accessKey(), { ...own, view: { mode: 'mine' } })
+    await pinging(h, 10_000)
+    // The socket is back before IndexedDB answers, and claims again.
+    h.convex.reconnect()
+    h.convex.answer(accessKey(), { ...own, view: { mode: 'mine' } })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(held.asked()).toBe(2)
+    // The first lands, with nobody left to hear it: IndexedDB has My jobs.
+    held.release(0)
+    await vi.advanceTimersByTimeAsync(10)
+    // So the second finds nothing changed.
+    held.release(1)
+    await vi.advanceTimersByTimeAsync(10)
+
+    expect(backend.owner?.lens).toBe(lensIn('mine'))
+    expect(redrawKeptPages).toHaveBeenCalledWith('pest-co', {
+      startKept: false,
+    })
   })
 
   test('nothing is claimed from the HTML’s access alone, so nothing is cleared with no signal', async () => {

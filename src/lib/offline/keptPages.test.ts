@@ -7,8 +7,10 @@ import {
   keepStartPageIfMissing,
   onPageKept,
   pagesToPurge,
+  pagesToRedraw,
   pagesToRefresh,
   purgeOtherBusinessPages,
+  redrawKeptPages,
   refreshKeptPages,
 } from './keptPages'
 import { RENDERED_AT_KEY } from './keptSet'
@@ -22,8 +24,9 @@ import type { PageKept } from './keptPages'
 
 /**
  * The pages kept for opening with no signal: which are fetched again after a
- * deploy, which go at a switch of business, and the order every put follows
- * so a sign-out landing part-way never leaves a page behind.
+ * deploy or a change of view, which go at a switch of business, and the
+ * order every put follows so a sign-out landing part-way never leaves a
+ * page behind.
  */
 
 vi.mock('#/lib/rootState', () => ({ signedInUserId: vi.fn() }))
@@ -80,6 +83,40 @@ describe('pagesToRefresh', () => {
       at('/acme/schedule'),
       at('/acme/job/j0'),
     ])
+  })
+})
+
+describe('pagesToRedraw', () => {
+  test("this business's pages but its start page, newest first", () => {
+    expect(
+      pagesToRedraw(
+        [
+          at('/'),
+          at('/acme/clients'),
+          at('/acme/schedule'),
+          at(HOME_MARKER),
+          at('/other/job/j9'),
+          at('/acme-pest/clients'),
+          at('/login'),
+          at('/acme/job/j1?tab=notes'),
+          at('/acme/clients'),
+        ],
+        'acme',
+      ),
+    ).toEqual({
+      redraw: [at('/acme/clients'), at('/acme/job/j1?tab=notes')],
+      drop: [],
+    })
+  })
+
+  test('as many as make 12 with the start page; the older rest go', () => {
+    const pages = Array.from({ length: 20 }, (_, i) => at(`/acme/job/j${i}`))
+    const { redraw, drop } = pagesToRedraw(
+      [at('/acme/schedule'), ...pages],
+      'acme',
+    )
+    expect(redraw).toEqual(pages.slice(9).reverse())
+    expect(drop).toEqual(pages.slice(0, 9).reverse())
   })
 })
 
@@ -414,6 +451,165 @@ describe('keepStartPage', () => {
     expect([...(storage.named.get(PAGES_CACHE)?.entries.keys() ?? [])]).toEqual(
       [],
     )
+  })
+})
+
+// After a change of view. Until now only the start page was drawn again: a
+// page left from Overview opened with no signal in My jobs still listed
+// everyone's jobs, and one left from someone else's account theirs.
+describe('redrawKeptPages', () => {
+  test("draws the start page and this business's other pages again, newest first", async () => {
+    await kept(
+      '/',
+      '/acme/schedule',
+      '/acme/clients',
+      '/other/schedule',
+      '/acme/job/j1',
+    )
+    await markHome('/acme/schedule')
+    for (const path of ['/acme/schedule', '/acme/clients', '/acme/job/j1']) {
+      answers.set(path, () => page(`new ${path}`))
+    }
+
+    await redrawKeptPages('acme')
+
+    expect(fetched.map(({ url }) => url)).toEqual([
+      '/acme/schedule',
+      '/acme/job/j1',
+      '/acme/clients',
+    ])
+    expect(await storage.text(PAGES_CACHE, '/acme/clients')).toBe(
+      'new /acme/clients',
+    )
+    expect(await storage.text(PAGES_CACHE, '/acme/job/j1')).toBe(
+      'new /acme/job/j1',
+    )
+    expect(await storage.text(PAGES_CACHE, '/acme/schedule')).toBe(
+      'new /acme/schedule',
+    )
+    expect(await storage.text(PAGES_CACHE, HOME_MARKER)).toBe('/acme/schedule')
+    // `/` only ever redirects, and another business's is the purge's.
+    expect(await storage.text(PAGES_CACHE, '/')).toBe('old')
+    expect(await storage.text(PAGES_CACHE, '/other/schedule')).toBe('old')
+    expect(logConnection).toHaveBeenCalledWith('pages-redraw', {
+      n: 2,
+      ok: 2,
+      gone: 0,
+    })
+  })
+
+  test('a page not drawn again goes, and every one after a fetch fails, but never the start page', async () => {
+    await kept('/acme/schedule', '/acme/a', '/acme/b', '/acme/c')
+    // The start page can't be fetched: it stays, the way in with no signal.
+    answers.set('/acme/c', () => new Response('gone', { status: 404 }))
+    // '/acme/b' has no answer: the fetch fails, so '/acme/a' isn't tried.
+    answers.set('/acme/a', () => page('new a'))
+
+    await redrawKeptPages('acme')
+
+    expect(fetched.map(({ url }) => url)).toEqual([
+      '/acme/schedule',
+      '/acme/c',
+      '/acme/b',
+    ])
+    expect([...(storage.named.get(PAGES_CACHE)?.entries.keys() ?? [])]).toEqual(
+      [at('/acme/schedule'), at(HOME_MARKER)],
+    )
+    expect(await storage.text(PAGES_CACHE, '/acme/schedule')).toBe('old')
+    expect(logConnection).toHaveBeenCalledWith('pages-redraw', {
+      n: 3,
+      ok: 0,
+      gone: 3,
+    })
+  })
+
+  test('the pages past the twelve drawn again go', async () => {
+    const jobs = Array.from({ length: 15 }, (_, i) => `/acme/job/j${i}`)
+    await kept('/acme/schedule', ...jobs)
+    answers.set('/acme/schedule', () => page('new schedule'))
+    for (const path of jobs) answers.set(path, () => page(`new ${path}`))
+
+    await redrawKeptPages('acme')
+
+    expect(fetched).toHaveLength(12)
+    for (const path of jobs.slice(0, 4)) {
+      expect(await storage.text(PAGES_CACHE, path)).toBeUndefined()
+    }
+    for (const path of jobs.slice(4)) {
+      expect(await storage.text(PAGES_CACHE, path)).toBe(`new ${path}`)
+    }
+  })
+
+  test('not the start page again when the caller has only just kept it', async () => {
+    await kept('/acme/schedule', '/acme/clients')
+    answers.set('/acme/clients', () => page('new clients'))
+
+    await redrawKeptPages('acme', { startKept: true })
+
+    expect(fetched.map(({ url }) => url)).toEqual(['/acme/clients'])
+  })
+
+  test('fetches nothing and drops nothing with no signal, or with nobody signed in', async () => {
+    await kept('/acme/schedule', '/acme/clients')
+
+    vi.mocked(isOffline).mockReturnValue(true)
+    await redrawKeptPages('acme')
+    vi.mocked(isOffline).mockReturnValue(false)
+    vi.mocked(signedInUserId).mockReturnValue(null)
+    await redrawKeptPages('acme')
+
+    expect(fetched).toEqual([])
+    expect(await storage.text(PAGES_CACHE, '/acme/clients')).toBe('old')
+  })
+
+  test('makes no cache where there was none', async () => {
+    await redrawKeptPages('acme')
+    expect(storage.named.has(PAGES_CACHE)).toBe(false)
+    expect(fetched).toEqual([])
+  })
+
+  test('changes of view while one is drawn draw them all once more after it, under the view by then', async () => {
+    await kept('/acme/schedule', '/acme/clients')
+    let view = 'Overview'
+    const calls: Array<Promise<void>> = []
+    answers.set('/acme/schedule', () => {
+      if (calls.length === 1) {
+        // My jobs, then Overview again, before this one is through.
+        view = 'My jobs'
+        calls.push(redrawKeptPages('acme'))
+        view = 'Overview again'
+        calls.push(redrawKeptPages('acme'))
+      }
+      return page(`schedule in ${view}`)
+    })
+    answers.set('/acme/clients', () => page(`clients in ${view}`))
+
+    calls.push(redrawKeptPages('acme'))
+    await Promise.all(calls)
+
+    // Twice through, not three times.
+    expect(fetched.map(({ url }) => url)).toEqual([
+      '/acme/schedule',
+      '/acme/clients',
+      '/acme/schedule',
+      '/acme/clients',
+    ])
+    expect(await storage.text(PAGES_CACHE, '/acme/clients')).toBe(
+      'clients in Overview again',
+    )
+  })
+
+  test('keeps nothing if the person changed while it was drawn', async () => {
+    await kept('/acme/schedule', '/acme/clients')
+    answers.set('/acme/schedule', () => page('new schedule'))
+    answers.set('/acme/clients', () => {
+      vi.mocked(signedInUserId).mockReturnValue('u2')
+      return page('someone else’s clients')
+    })
+
+    await redrawKeptPages('acme')
+
+    expect(await storage.text(PAGES_CACHE, '/acme/clients')).toBeUndefined()
   })
 })
 

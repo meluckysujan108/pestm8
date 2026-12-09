@@ -325,6 +325,23 @@ const PLAN = {
       await p.waitForTimeout(400)
     },
   },
+  // With no signal: Overview tapped and refused, the menu still open.
+  'view-menu-no-signal': {
+    before: async (p) => {
+      await p.waitForTimeout(400)
+      await p.getByRole('button', { name: 'Whose jobs to show' }).click()
+      await p.waitForTimeout(400)
+      await p.getByRole('menuitemradio', { name: /^Overview/ }).click()
+      await p.waitForTimeout(400)
+    },
+  },
+  'figures-scope-no-signal': {
+    before: async (p) => {
+      await p.waitForTimeout(400)
+      await p.getByRole('button', { name: 'Switch to Overview' }).click()
+      await p.waitForTimeout(400)
+    },
+  },
   'analytics-no-prices': {
     full: true,
     before: async (p) => p.waitForTimeout(1200),

@@ -6,8 +6,9 @@ import { BadgeCheck, Check, ChevronDown, Users } from 'lucide-react'
 import { api } from '../../../convex/_generated/api'
 import { useAccess, useActing, useViewMode } from '#/lib/access'
 import { roleLabel } from '#/lib/assignees'
+import { lineDown as lineDownNow, useLineDown } from '#/lib/offline/useLineDown'
 import { useHydrated } from '#/lib/useHydrated'
-import { useSetView } from '#/lib/useSetView'
+import { NeedsSignal, VIEW_NEEDS_SIGNAL, useSetView } from '#/lib/useSetView'
 import type { ReactNode } from 'react'
 import type { Id } from '../../../convex/_generated/dataModel'
 
@@ -31,6 +32,11 @@ import type { Id } from '../../../convex/_generated/dataModel'
  * is a glyph alone; readable at a glance from the ladder, which is the point:
  * a group for Overview, their own initial for My jobs, an amber ring when
  * they are working in someone else's account.
+ *
+ * With the line down a choice is refused at once (`NeedsSignal`), and the
+ * menu stays open to say so under the list, as the business switcher does,
+ * for as long as the line is down: never held for signal, to switch the
+ * view whenever it came.
  */
 export function ViewMenu({
   businessId,
@@ -53,6 +59,8 @@ export function ViewMenu({
     convexQuery(api.views.options, mode !== null ? { businessId } : 'skip'),
   )
   const setView = useSetView(businessId)
+  const down = useLineDown()
+  const refused = setView.error instanceof NeedsSignal && down !== null
 
   if (mode === null) return null
 
@@ -79,6 +87,9 @@ export function ViewMenu({
   // account being worked in.
   const current = mode === 'account' ? acting.membershipId : mode
 
+  // A choice the line will refuse leaves the menu open, to say so in it.
+  const keepOpen = (next: string) => next !== current && lineDownNow() !== null
+
   const choose = (next: string) => {
     if (next === current || setView.isPending) return
     if (next === 'everyone' || next === 'mine') {
@@ -92,7 +103,13 @@ export function ViewMenu({
   }
 
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root
+      // A refusal said is cleared as the menu opens again; never a switch
+      // under way, whose pending state is what holds the trigger.
+      onOpenChange={(open) => {
+        if (open && !setView.isPending) setView.reset()
+      }}
+    >
       <DropdownMenu.Trigger
         type="button"
         // Also while a choice is saving, so a second tap cannot land in the
@@ -132,6 +149,7 @@ export function ViewMenu({
         >
           <DropdownMenu.RadioGroup value={current} onValueChange={choose}>
             <Choice
+              keepOpen={keepOpen}
               value="everyone"
               glyph={
                 <Glyph>
@@ -144,6 +162,7 @@ export function ViewMenu({
               }
             />
             <Choice
+              keepOpen={keepOpen}
               value="mine"
               glyph={<Initial name={me?.name ?? ''} colour={me?.colour} />}
               title="My jobs"
@@ -182,6 +201,7 @@ export function ViewMenu({
                 {accounts.map((a) => (
                   <Choice
                     key={a.membershipId}
+                    keepOpen={keepOpen}
                     value={a.membershipId}
                     glyph={<Initial name={a.name} colour={a.colour} />}
                     title={a.name || roleLabel(a.role)}
@@ -191,6 +211,16 @@ export function ViewMenu({
               </>
             )}
           </DropdownMenu.RadioGroup>
+
+          {/* After the list, so nothing in it moves. */}
+          {refused && (
+            <p
+              role="alert"
+              className="px-2.5 pb-1.5 pt-1 text-caption text-amber-ink"
+            >
+              {VIEW_NEEDS_SIGNAL}
+            </p>
+          )}
 
           {/* Working his own jobs means signing his own certificates, which a
               blank licence number refuses — better said here than at the end
@@ -226,15 +256,20 @@ function Choice({
   glyph,
   title,
   caption,
+  keepOpen,
 }: {
   value: string
   glyph: ReactNode
   title: string
   caption: string
+  keepOpen: (value: string) => boolean
 }) {
   return (
     <DropdownMenu.RadioItem
       value={value}
+      onSelect={(event) => {
+        if (keepOpen(value)) event.preventDefault()
+      }}
       className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 outline-none transition data-[highlighted]:bg-surface-2"
     >
       {glyph}
