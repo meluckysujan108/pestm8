@@ -21,6 +21,9 @@ import {
  *   (`purgeOtherBusinessPages`), and this one's start page must be here
  *   (`keepStartPage`), with HOME_MARKER saying where the worker sends `/`
  *   when its own copy points at a page that's gone.
+ * - After a change of view, each page was drawn under the view it was
+ *   fetched in, and must be drawn again under the one now on screen, or go
+ *   (`redrawKeptPages`).
  *
  * Every put, HOME_MARKER's too, follows this order (`openForKeeping`, then
  * `keepPage`), because a sign-out can land at any point in it:
@@ -39,8 +42,9 @@ import {
  * `refreshKeptPages` is called from ServiceWorker.tsx; the others from the
  * keeper (keeper.ts) as it claims the copy with signal: the purge and
  * `keepStartPageIfMissing` before IndexedDB is asked, the first time a page
- * load claims for a business, and `keepStartPage` once a claim finds the
- * copy was another business's, nobody's or another view's. Until one has
+ * load claims for a business, and `redrawKeptPages` once a claim finds the
+ * copy was another business's, nobody's or another view's, or lands after
+ * the view changed on screen. Until one has
  * run there is no HOME_MARKER, so a refresh fetches only `/`; the worker's
  * 14 days of older files cover the rest.
  *
@@ -141,6 +145,32 @@ export function pagesToPurge(
       !inBusiness(at.pathname, slug)
     )
   })
+}
+
+/**
+ * Which of this business's kept pages are drawn again after a change of
+ * view, and which go. Never the start page (`keepStartPage` has it), `/` or
+ * the marker; of the rest, the most recently kept first (a cache lists its
+ * pages oldest first), as many as make MAX_REFRESHED with the start page.
+ * Every other one goes.
+ */
+export function pagesToRedraw(
+  urls: ReadonlyArray<string>,
+  slug: string,
+): { redraw: Array<string>; drop: Array<string> } {
+  const start = startPageOf(slug)
+  const seen = new Set<string>()
+  const pages: Array<string> = []
+  for (const url of [...urls].reverse()) {
+    const at = partsOf(url)
+    if (at === null || seen.has(at.path)) continue
+    seen.add(at.path)
+    if (at.path !== start && inBusiness(at.pathname, slug)) pages.push(url)
+  }
+  return {
+    redraw: pages.slice(0, MAX_REFRESHED - 1),
+    drop: pages.slice(MAX_REFRESHED - 1),
+  }
 }
 
 /**
@@ -346,6 +376,97 @@ export async function keepStartPageIfMissing(slug: string): Promise<boolean> {
   }
   await keepStartPage(slug)
   return true
+}
+
+type RedrawDue = { slug: string; startKept: boolean }
+
+/** A change of view waiting to be drawn, behind the one under way. */
+let redrawDue: RedrawDue | null = null
+let redrawing: Promise<void> | null = null
+
+/** What is due next, taken. */
+function takeRedrawDue(): RedrawDue | null {
+  const due = redrawDue
+  redrawDue = null
+  return due
+}
+
+/**
+ * Draws this business's kept pages again under the view the copy is kept
+ * for now: once a claim finds the copy was another view's, business's or
+ * person's, or lands after the view changed on screen (keeper.ts). Each page
+ * was drawn under whichever view was on screen when it was fetched, and one
+ * opened with no signal takes whose view it is, and what its lists hold,
+ * from its own HTML: a page left from Overview showed everyone's jobs in My
+ * jobs, and one left from someone else's account showed theirs.
+ *
+ * The start page first, with HOME_MARKER (`keepStartPage`), unless the
+ * caller has only just kept it (`startKept`); then the rest
+ * (`pagesToRedraw`), one at a time. A page that can't be drawn again goes,
+ * and so does every one after a fetch fails, and every one past
+ * MAX_REFRESHED: opened with no signal, the worker sends it to the start
+ * page instead (src/sw.ts). Never the start page itself, the way in with no
+ * signal. With no signal, or nobody signed in, nothing is fetched and
+ * nothing goes.
+ *
+ * Changes of view come in bursts (one subcontractor's phone claimed 173 new
+ * views in ten days, often two in a minute), so one runs at a time, and any
+ * call while it does has every page drawn once more after it, under the
+ * view by then. Never throws.
+ */
+export function redrawKeptPages(
+  slug: string,
+  { startKept = false }: { startKept?: boolean } = {},
+): Promise<void> {
+  redrawDue = { slug, startKept: startKept && redrawing === null }
+  redrawing ??= (async () => {
+    try {
+      for (let due = takeRedrawDue(); due; due = takeRedrawDue()) {
+        await redraw(due.slug, due.startKept)
+      }
+    } finally {
+      redrawing = null
+    }
+  })()
+  return redrawing
+}
+
+async function redraw(slug: string, startKept: boolean): Promise<void> {
+  try {
+    if (typeof caches === 'undefined' || !(await caches.has(PAGES_CACHE))) {
+      return
+    }
+    if (!startKept) await keepStartPage(slug)
+    const keeping = await openForKeeping()
+    if (keeping === null) return
+    const urls = (await keeping.cache.keys())
+      .map(({ url }) => url)
+      .filter(sameOrigin)
+    const { redraw: due, drop } = pagesToRedraw(urls, slug)
+    let kept = 0
+    let stopped = false
+    for (const url of due) {
+      const outcome = stopped
+        ? 'stopped'
+        : await keepPage(keeping, url, opensAsPage)
+      if (outcome === 'kept') {
+        kept++
+        continue
+      }
+      if (outcome === 'stopped') stopped = true
+      drop.push(url)
+    }
+    await Promise.all(
+      drop.map((url) => keeping.cache.delete(url, { ignoreVary: true })),
+    )
+    logConnection('pages-redraw', {
+      n: due.length,
+      ok: kept,
+      gone: drop.length,
+    })
+  } catch {
+    // Best-effort, as above.
+  }
 }
 
 /**

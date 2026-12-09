@@ -1,16 +1,21 @@
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { FakeLockManager } from './outbox/fakeLocks.fixtures'
 import { SEND_LOCK } from './outbox/outboxLocks'
 import { resetSwitchGateForTests, switchStarting } from './outbox/switchGate'
-import { chooseView } from './useSetView'
+import { NeedsSignal, VIEW_NEEDS_SIGNAL, chooseView } from './useSetView'
 import type { Id } from '../../convex/_generated/dataModel'
 import type { ViewChoice } from './useSetView'
 
 /**
  * The View menu's choice. What matters: picking someone's account opens a
  * switch, as Settings' switch does, so no booking kept on the phone goes
- * while it starts, from this tab or another (lib/outbox/switchGate.ts).
+ * while it starts, from this tab or another (lib/outbox/switchGate.ts); and
+ * with the line down nothing is asked at all, rather than held for signal.
  */
+
+// The line as the keeper decides it (keeper.ts), which the root state it
+// reads ties to a deployment: each test here says its own.
+vi.mock('./offline/useLineDown', () => ({ lineDown: () => null }))
 
 const B = 'b1' as Id<'businesses'>
 const KEVIN = 'm-kevin' as Id<'memberships'>
@@ -55,6 +60,26 @@ describe('choosing a view', () => {
     expect(switchStarting()).toBe(false)
     expect(phone.isHeld(SEND_LOCK)).toBe(false)
   })
+
+  // A switch made with no signal waited for as long as the signal was gone,
+  // and the view then changed under the person whenever it came.
+  test.each([
+    ['no-signal', { kind: 'mine' }],
+    ['unreachable', { kind: 'everyone' }],
+    ['no-signal', { kind: 'account', membershipId: KEVIN }],
+  ] as const)(
+    'with the line down (%s), %o is refused at once, and nothing is asked',
+    async (down, view) => {
+      const phone = new FakeLockManager()
+      const s = server()
+      const done = chooseView(s.set, B, view, phone.forTab('a'), () => down)
+      await expect(done).rejects.toBeInstanceOf(NeedsSignal)
+      await expect(done).rejects.toThrow(VIEW_NEEDS_SIGNAL)
+      expect(s.asked).toEqual([])
+      expect(switchStarting()).toBe(false)
+      expect(phone.held).toEqual([])
+    },
+  )
 
   test.each([[{ kind: 'everyone' }], [{ kind: 'mine' }]] as const)(
     '%o only closes one, back to their own account: nothing waits on it',

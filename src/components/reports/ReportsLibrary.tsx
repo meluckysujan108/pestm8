@@ -26,10 +26,11 @@ import { ConfirmDialog } from '#/components/settings/ConfirmDialog'
 import { FormAlert } from '#/components/forms/FormAlert'
 import { describeError } from '#/components/forms/describeError'
 import { isOffline } from '#/lib/online'
+import { useLineDown } from '#/lib/offline/useLineDown'
 import { useHydrated } from '#/lib/useHydrated'
 import { useAccess, useCan, useViewMode } from '#/lib/access'
 import { usePagedList } from '#/lib/usePagedList'
-import { useSetView } from '#/lib/useSetView'
+import { NeedsSignal, VIEW_NEEDS_SIGNAL, useSetView } from '#/lib/useSetView'
 import { cardDate, libraryCaption, startedSince } from '#/lib/reportsView'
 import type { ReportSort, ReportWhen } from '#/lib/reportsView'
 import type { FunctionReturnType } from 'convex/server'
@@ -362,6 +363,9 @@ function ReportsScopeNote({
   const mode = useViewMode()
   const hydrated = useHydrated()
   const setView = useSetView(businessId)
+  const down = useLineDown()
+  // Refused with the line down, as on Analytics (`FiguresScopeNote`).
+  const refused = setView.error instanceof NeedsSignal && down !== null
 
   if (scope === 'business') return null
 
@@ -383,6 +387,11 @@ function ReportsScopeNote({
           >
             Switch to Overview
           </button>
+          {refused && (
+            <span role="alert" className="block text-amber-ink">
+              {VIEW_NEEDS_SIGNAL}
+            </span>
+          )}
         </>
       )}
     </p>

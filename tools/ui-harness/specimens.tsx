@@ -13,6 +13,7 @@ import { JobPaymentSection } from '#/components/schedule/JobPayment'
 import { paymentSaveKey } from '#/lib/payments'
 import type { PaymentAsk, PaymentsTab } from '#/lib/payments'
 import { PaymentsView } from '#/components/payments/PaymentsView'
+import { FiguresScopeNote } from '#/components/shell/FiguresScopeNote'
 import { ViewMenu } from '#/components/shell/ViewMenu'
 import {
   KeptClientView,
@@ -676,6 +677,36 @@ function viewMenu(technician: boolean) {
 }
 const ViewMenuOwner = viewMenu(false)
 const ViewMenuKevin = viewMenu(true)
+
+/**
+ * The owner's view menu with no signal, Overview tapped: refused before
+ * anything is asked, and said under the list with the menu still open
+ * (`NeedsSignal`, lib/useSetView.ts).
+ */
+function ViewMenuNoSignal() {
+  return (
+    <NoSignal>
+      <ViewMenuOwner />
+    </NoSignal>
+  )
+}
+
+/** Analytics' note in My jobs with no signal, Switch to Overview tapped. */
+function FiguresScopeNoSignal() {
+  state.technician = false
+  state.view = 'mine'
+  return (
+    <NoSignal>
+      <Phone>
+        <AccessProvider businessId={bizId}>
+          <div className="p-4">
+            <FiguresScopeNote businessId={bizId} scope="assignee" />
+          </div>
+        </AccessProvider>
+      </Phone>
+    </NoSignal>
+  )
+}
 
 const PaymentAskSpecimen = payment('pay_ask')
 const PaymentCash = payment('pay_ask', { press: ['Cash'] })
@@ -5420,6 +5451,8 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'payments-mine': PaymentsMine,
   'view-menu': ViewMenuOwner,
   'view-menu-kevin': ViewMenuKevin,
+  'view-menu-no-signal': ViewMenuNoSignal,
+  'figures-scope-no-signal': FiguresScopeNoSignal,
   'payments-paid-hidden': PaymentsPaidHidden,
   'payments-countsfrom': PaymentsCountsFrom,
   'payments-handed': PaymentsHanded,

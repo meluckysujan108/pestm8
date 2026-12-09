@@ -10,10 +10,10 @@ import { signedInUserId } from '#/lib/rootState'
 import { rq, warm } from '#/lib/routeQueries'
 import { QUIET_LINE_MS } from '#/lib/socketWatch'
 import {
-  keepStartPage,
   keepStartPageIfMissing,
   onPageKept,
   purgeOtherBusinessPages,
+  redrawKeptPages,
 } from './keptPages'
 import {
   KEPT_DIRECTORY_DELAY_MS,
@@ -62,7 +62,7 @@ import type { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { PageKept } from './keptPages'
 import type { KeptFn, KeptWindow } from './keptSet'
-import type { KeptOwner, KeptRow } from './keptStore'
+import type { KeptChange, KeptOwner, KeptRow } from './keptStore'
 
 /**
  * The copy of the schedule this phone keeps, at run time: what answers from
@@ -185,6 +185,28 @@ type Claim = {
   lens: string
 }
 
+/** What a claim was last asked for: the connection, person, business, view. */
+type ClaimedOn = {
+  connection: number
+  userId: string
+  businessId: string
+  lens: string | null
+}
+
+/** A claim as it was asked of IndexedDB, for taking up its answer. */
+type Asked = {
+  b: KeptBusiness
+  userId: string
+  membershipId: Id<'memberships'>
+  lens: string
+  /** `claimedOn` as this claim set it: another there means a later claim. */
+  on: ClaimedOn
+  /** `keptWipeCount()` as it was asked. */
+  wipes: number
+  /** `tidyPages`: whether it kept the start page just now. */
+  pages: Promise<boolean>
+}
+
 type Dirty = { first: number; last: number; fn: KeptFn }
 
 /** A key pinned and since left behind is dropped from memory like any other. */
@@ -212,6 +234,28 @@ function codeOf(error: unknown): string | null {
   if (typeof error !== 'object' || error === null) return null
   const data = (error as { data?: unknown }).data
   return typeof data === 'string' ? data : null
+}
+
+/**
+ * `answer`, or 'late' once it has taken `ms` with the page on screen. A
+ * wait that ends more than GAP_MS after it was due slept through a freeze,
+ * the page put away, and IndexedDB was frozen with it: it is given its time
+ * again rather than counted late. On a phone put away a second after it
+ * reconnected, the wait used to end first as the app came back, every time.
+ */
+export function inTime<T>(answer: Promise<T>, ms: number): Promise<T | 'late'> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<'late'>((resolve) => {
+    const wait = () => {
+      const due = Date.now() + ms
+      timer = setTimeout(() => {
+        if (Date.now() - due > GAP_MS) wait()
+        else resolve('late')
+      }, ms)
+    }
+    wait()
+  })
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer))
 }
 
 function visible(): boolean {
@@ -264,17 +308,15 @@ export class Keeper {
   private ticks: Array<ReturnType<typeof setInterval>> = []
 
   private claim: Claim | null = null
-  private claimedOn: {
-    connection: number
-    userId: string
-    businessId: string
-    lens: string | null
-  } | null = null
+  private claimedOn: ClaimedOn | null = null
   private claiming: Promise<void> = Promise.resolve()
   private claimQueued = false
   private wipeQueued = false
   // The business whose pages the worker was last told to keep, this page load.
   private pagesFor: string | null = null
+  // The business whose pages are to be drawn again under the view now on
+  // screen, from a change of view seen until a claim lands (`landed`).
+  private pagesOwed: string | null = null
 
   private readonly dirty = new Map<string, Dirty>()
   // The data last written for each key this page load.
@@ -1330,6 +1372,12 @@ export class Keeper {
    * someone other than this page load's person. Nothing is taken off live
    * by a change of view or business (the top of this file says why), and
    * every answer live then is written under the new claim.
+   *
+   * IndexedDB is given CLAIM_WAIT_MS on screen (`inTime`), so one that never
+   * answers holds up no claim after it. One that answers later than that
+   * still claims, if nothing has been claimed since (`landed`): otherwise
+   * nothing was written until the next connection, and the change of view
+   * it saw was never drawn into the worker's pages.
    */
   private async claimNow(): Promise<void> {
     const qc = this.qc
@@ -1359,39 +1407,46 @@ export class Keeper {
     ) {
       return
     }
-    this.claimedOn = { connection, userId, businessId: b._id, lens }
+    const on: ClaimedOn = { connection, userId, businessId: b._id, lens }
+    this.claimedOn = on
     if (lens === null || !access) {
       this.claim = null
       return
     }
     // The view changed on screen since this page load last claimed, or it
-    // is back from someone else's account: the start page the worker keeps
-    // may have been drawn under the other, and a cold open with no signal
-    // takes whose view it is from that page's HTML.
-    const viewChanged =
-      before !== null && before.businessId === b._id && before.lens !== lens
-    const pages = this.tidyPages(b.slug)
+    // is back from someone else's account: the pages the worker keeps may
+    // have been drawn under the other, and a cold open with no signal takes
+    // whose view it is from a page's HTML. Owed until a claim lands, which
+    // may not be this one: a later claim finds the copy already this view's.
+    if (
+      before !== null &&
+      before.businessId === b._id &&
+      before.lens !== lens
+    ) {
+      this.pagesOwed = b.slug
+    }
+    const asked: Asked = {
+      b,
+      userId,
+      membershipId: access.membershipId,
+      lens,
+      on,
+      wipes: keptWipeCount(),
+      pages: this.tidyPages(b.slug),
+    }
 
-    const wipesBefore = keptWipeCount()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const claimed = await Promise.race([
-      currentKeptBackend()
-        .claim({
-          userId,
-          businessId: b._id,
-          slug: b.slug,
-          timezone: b.timezone,
-          membershipId: access.membershipId,
-          lens,
-        })
-        .catch(() => null),
-      // An IndexedDB that never answers, as WebKit's sometimes doesn't, must
-      // not hold every claim after this one too.
-      new Promise<'late'>((resolve) => {
-        timer = setTimeout(() => resolve('late'), CLAIM_WAIT_MS)
-      }),
-    ]).finally(() => clearTimeout(timer))
-    if (keptWipeCount() !== wipesBefore || signedInUserId() !== userId) {
+    const answer = currentKeptBackend()
+      .claim({
+        userId,
+        businessId: b._id,
+        slug: b.slug,
+        timezone: b.timezone,
+        membershipId: access.membershipId,
+        lens,
+      })
+      .catch(() => null)
+    const claimed = await inTime(answer, CLAIM_WAIT_MS)
+    if (keptWipeCount() !== asked.wipes || signedInUserId() !== userId) {
       this.claim = null
       return
     }
@@ -1400,6 +1455,33 @@ export class Keeper {
         why: claimed === null ? 'claim' : 'claim-late',
       })
       this.claim = null
+      if (claimed === 'late') {
+        void answer.then((late) => {
+          if (late) this.landed(asked, late)
+        })
+      }
+      return
+    }
+    this.landed(asked, claimed)
+  }
+
+  /**
+   * Takes up what IndexedDB answered a claim with: unless a wipe, a
+   * sign-out or another claim has come since it was asked, when the answer
+   * is the past and what is in memory is theirs.
+   */
+  private landed(
+    asked: Asked,
+    claimed: { epoch: string; changed: KeptChange },
+  ): void {
+    const qc = this.qc
+    const { b, userId, lens } = asked
+    if (
+      !qc ||
+      this.claimedOn !== asked.on ||
+      keptWipeCount() !== asked.wipes ||
+      signedInUserId() !== userId
+    ) {
       return
     }
 
@@ -1417,7 +1499,7 @@ export class Keeper {
       businessId: b._id,
       slug: b.slug,
       timezone: b.timezone,
-      membershipId: access.membershipId,
+      membershipId: asked.membershipId,
       lens,
       epoch,
       claimedAt: same ? kept.claimedAt : Date.now(),
@@ -1434,11 +1516,13 @@ export class Keeper {
           query.getObserversCount() === 0,
       })
     }
-    if (changed !== 'none' || viewChanged) {
-      // The start page drawn again, under the view the copy is kept for
-      // now, unless `tidyPages` has only just kept it.
-      void pages.then((justKept) =>
-        justKept ? undefined : keepStartPage(b.slug),
+    // The pages drawn again, under the view the copy is kept for now: the
+    // start page first, unless `tidyPages` has only just kept it.
+    const owed = this.pagesOwed === b.slug
+    this.pagesOwed = null
+    if (changed !== 'none' || owed) {
+      void asked.pages.then((startKept) =>
+        redrawKeptPages(b.slug, { startKept }),
       )
     }
 
@@ -1782,6 +1866,7 @@ export class Keeper {
     this.claim = null
     this.claimedOn = null
     this.pagesFor = null
+    this.pagesOwed = null
     this.dirty.clear()
     this.written.clear()
     clearTimeout(this.writeTimer)
