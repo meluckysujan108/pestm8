@@ -119,6 +119,7 @@ import type * as lib_reportMarkup from "../lib/reportMarkup.js";
 import type * as lib_reportSearch from "../lib/reportSearch.js";
 import type * as lib_richText from "../lib/richText.js";
 import type * as lib_sendLimit from "../lib/sendLimit.js";
+import type * as lib_seriesStart from "../lib/seriesStart.js";
 import type * as lib_signatures from "../lib/signatures.js";
 import type * as lib_siteContact from "../lib/siteContact.js";
 import type * as lib_siteWork from "../lib/siteWork.js";
@@ -294,6 +295,7 @@ declare const fullApi: ApiFromModules<{
   "lib/reportSearch": typeof lib_reportSearch;
   "lib/richText": typeof lib_richText;
   "lib/sendLimit": typeof lib_sendLimit;
+  "lib/seriesStart": typeof lib_seriesStart;
   "lib/signatures": typeof lib_signatures;
   "lib/siteContact": typeof lib_siteContact;
   "lib/siteWork": typeof lib_siteWork;
