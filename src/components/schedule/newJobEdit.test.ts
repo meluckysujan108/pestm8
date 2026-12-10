@@ -67,6 +67,50 @@ describe('an Edit’s form, booked unchanged, is the booking it opened on', () =
     expect(roundTrip(original)).toEqual(original)
   })
 
+  test('a Recurring Job whose repeats are for something else, free', () => {
+    const original = booking({
+      jobType: 'Termite Barrier',
+      price: 240_000,
+      repeat: {
+        count: 12,
+        unit: 'month',
+        jobType: 'Termite Barrier 12-Month Warranty Inspection',
+        price: 0,
+      },
+    })
+    const form = formFromBooking(original, {
+      timezone: TZ,
+      businessState: 'WA',
+    })
+    expect(form.repeatJobTypes).toEqual([
+      'Termite Barrier 12-Month Warranty Inspection',
+    ])
+    // Free is a price, not "the same as this visit".
+    expect(form.repeatPrice).toBe('0')
+    expect(roundTrip(original)).toEqual(original)
+  })
+
+  test('repeats chosen as this visit’s own services send nothing extra', () => {
+    const form = formFromBooking(
+      booking({ repeat: { count: 3, unit: 'month' } }),
+      { timezone: TZ, businessState: 'WA' },
+    )
+    const sent = bookingFromForm(
+      {
+        ...form,
+        repeatJobTypes: ['General Pest Control'],
+        repeatPrice: '50',
+      },
+      {
+        businessId: B,
+        timezone: TZ,
+        durationMinutes: 90,
+        clientKind: undefined,
+      },
+    )
+    expect(sent.repeat).toEqual({ count: 3, unit: 'month' })
+  })
+
   test('an existing site, nothing but what must be: no price, no note', () => {
     const original = booking({ price: 0 })
     const form = formFromBooking(original, {

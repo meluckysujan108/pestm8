@@ -246,6 +246,33 @@ export function firstVisitAt(
   return first ?? series.anchorDate
 }
 
+/**
+ * The repeat a job made recurring late has already missed: the latest
+ * occurrence after its anchor that is more than a day gone (`isBackfill`),
+ * and no older than the window the schedule looks back over for visits left
+ * to book (HORIZON_DAYS), or null. "Make recurring" on a termite barrier
+ * done 13 months ago: the 12-month warranty inspection was due a month ago,
+ * and the engine, which never backfills, would book only the one a year
+ * after it. `recurrences.convertJobToRecurring` adds this one when asked
+ * (`addMissed`), and the sheet asks the same question with this, so the two
+ * never disagree about which date it is.
+ */
+export function missedOccurrence(
+  series: { anchorDate: number } & Interval,
+  timezone: string,
+  now: number,
+): number | null {
+  const missed = occurrencesFrom(series.anchorDate, series, {
+    timezone,
+    // Never the anchor itself: that is the job being made recurring.
+    from: Math.max(series.anchorDate + 1, now - HORIZON_DAYS * DAY_MS),
+    until: now - DAY_MS - 1,
+    // A daily series has at most one a day in the window.
+    limit: HORIZON_DAYS + 2,
+  })
+  return missed.at(-1) ?? null
+}
+
 const UNIT_NOUN: Record<IntervalUnit, string> = {
   day: 'day',
   week: 'week',
