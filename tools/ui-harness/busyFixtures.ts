@@ -501,6 +501,7 @@ export function busyServices() {
         addressLine: site?.addressLine ?? '',
         suburb: site?.suburb ?? '',
         lastTaken: undefined,
+        startedWith: null,
       }
     }),
     visits: summary.visits,

@@ -76,3 +76,40 @@ describe('one Recurring Job asked for', () => {
     }
   })
 })
+
+describe('a Recurring Job for something else than its first visit', () => {
+  test('its card says what it started with, and when', () => {
+    const data = {
+      services: [
+        {
+          ...service('r-morgan', 'J. Morgan'),
+          jobType: 'Termite Barrier 12-Month Warranty Inspection',
+          interval: { count: 12, unit: 'month' },
+          startedWith: {
+            jobId: 'j-1042',
+            jobType: 'Termite Barrier',
+            // 15 Jan 2026, 9am in Perth.
+            scheduledAt: Date.UTC(2026, 0, 15, 1),
+          },
+        },
+        service('r-amy', 'Amy Lo'),
+      ],
+      visits: [],
+      loose: [],
+    } as unknown as Data
+    const html = renderToStaticMarkup(
+      <RecurringServices
+        data={data}
+        day={DAY}
+        roster={[]}
+        businessSlug="demo"
+        onOpenJob={() => {}}
+        sort="client"
+      />,
+    )
+    const [amy, morgan] = html.split('<li>').slice(1)
+    expect(morgan).toContain('Termite Barrier 12-Month Warranty Inspection')
+    expect(morgan).toContain('Started with Termite Barrier, Thu 15 Jan')
+    expect(amy).not.toContain('Started with')
+  })
+})

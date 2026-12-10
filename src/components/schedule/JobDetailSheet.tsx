@@ -134,6 +134,13 @@ const MakeRecurringSheet = lazy(() =>
   })),
 )
 
+/** Changing a Recurring Job's service: on demand, as Make recurring is. */
+const RepeatJobTypeSheet = lazy(() =>
+  import('./RepeatJobTypeSheet').then((m) => ({
+    default: m.RepeatJobTypeSheet,
+  })),
+)
+
 /**
  * A job's notes and reports, loaded on demand for the same reason, by a far
  * wider margin. The notes bring the rich-text editor (`NoteEditor`, ~411 KB
@@ -413,6 +420,7 @@ function JobDetailBody({
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false)
   const [confirmStopRepeatingOpen, setConfirmStopRepeatingOpen] = useState(false)
   const [makeRecurringOpen, setMakeRecurringOpen] = useState(false)
+  const [repeatTypeOpen, setRepeatTypeOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<'job' | 'series' | null>(
     null,
   )
@@ -1246,6 +1254,7 @@ function JobDetailBody({
                   disabled={!hydrated}
                   onStop={() => setConfirmStopRepeatingOpen(true)}
                   onMake={() => setMakeRecurringOpen(true)}
+                  onChangeType={() => setRepeatTypeOpen(true)}
                 />
                 {/* Weather for this property on this day, not the day in
                     general — two jobs on the same day can be in different
@@ -1441,7 +1450,17 @@ function JobDetailBody({
                 open
                 onClose={() => setMakeRecurringOpen(false)}
                 businessId={businessId}
-                jobId={job._id}
+                timezone={timezone}
+                job={job}
+              />
+            )}
+            {repeatTypeOpen && job.recurrence?.jobType !== undefined && (
+              <RepeatJobTypeSheet
+                open
+                onClose={() => setRepeatTypeOpen(false)}
+                businessId={businessId}
+                recurrenceId={job.recurrence._id}
+                jobType={job.recurrence.jobType}
               />
             )}
           </Suspense>
@@ -2360,6 +2379,7 @@ function RepeatsRow({
   disabled,
   onStop,
   onMake,
+  onChangeType,
 }: {
   businessId: Id<'businesses'>
   timezone: string
@@ -2382,6 +2402,16 @@ function RepeatsRow({
       /** May stop the whole Recurring Job, not just change this visit.
        * Absent from an older backend, which offered it on `canEdit`. */
       canStop?: boolean
+      /** What its visits are for now. Absent from an older backend. */
+      jobType?: string
+      /** The visit it started from, when that was for something else (a
+       * termite barrier, before its warranty inspections). Absent from an
+       * older backend. */
+      startedWith?: {
+        jobId: Id<'jobs'>
+        jobType: string
+        scheduledAt: number
+      } | null
     } | null
   }
   /** Who leads it, by name, where the stop isn't theirs to make. */
@@ -2389,6 +2419,7 @@ function RepeatsRow({
   disabled: boolean
   onStop: () => void
   onMake: () => void
+  onChangeType: () => void
 }) {
   // The same visits the History section reads, so one subscription.
   const { data: visits } = useQuery(
@@ -2425,6 +2456,10 @@ function RepeatsRow({
   }
 
   const next = visits && nextVisit(job, visits, now)
+  const startedWith = job.recurrence.startedWith
+  const repeatType = job.recurrence.jobType
+  // Changing what it books is the whole Recurring Job's, as stopping it is.
+  const mayChangeSeries = job.recurrence.canStop ?? true
   return (
     <DetailRow
       label="Repeats"
@@ -2437,6 +2472,35 @@ function RepeatsRow({
         <>
           {/* Cancelling one visit is not the same as ending a contract, so
               the distinction is spelled out rather than implied. */}
+          {/* What it follows, so nobody has to remember that this client
+              had a barrier put in a year ago. */}
+          {startedWith && startedWith.jobId !== job._id && (
+            <p className="mb-1.5 text-caption text-ink-2">
+              Follows {startedWith.jobType},{' '}
+              {formatJobDate(
+                dayKeyOf(startedWith.scheduledAt, timezone),
+                dayKeyOf(now, timezone),
+              )}
+            </p>
+          )}
+          {repeatType !== undefined && (
+            <p className="mb-1.5 text-caption text-ink-2">
+              Repeat visits are for {repeatType}
+              {changeable && mayChangeSeries && (
+                <>
+                  {' · '}
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={onChangeType}
+                    className="relative tap-target font-semibold text-blue disabled:opacity-50"
+                  >
+                    Change
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           <p className="text-caption text-ink-2">
             Future visits are booked automatically. Cancelling this one leaves
             the rest in place.

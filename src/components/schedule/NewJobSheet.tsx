@@ -685,6 +685,16 @@ function NewJobForm({
   // rather than appearing and reflowing the form under the person's thumb.
   const [repeats, setRepeats] = useState(edit?.repeats ?? false)
   const [interval, setInterval] = useState(edit?.interval ?? DEFAULT_INTERVAL)
+  // What the repeats are for, when not this visit's services: behind "Repeat
+  // visits are for something else", as the work order is behind its own
+  // button, so the usual series is the form it always was.
+  const [repeatJobTypes, setRepeatJobTypes] = useState<Array<string>>(
+    () => edit?.repeatJobTypes ?? [],
+  )
+  const [repeatPrice, setRepeatPrice] = useState(edit?.repeatPrice ?? '')
+  const [repeatsOther, setRepeatsOther] = useState(
+    (edit?.repeatJobTypes.length ?? 0) > 0,
+  )
 
   // Anything filled in locks the sheet against a swipe, and ✕ asks before
   // throwing it away (useSheetLock). An untouched New Job still swipes shut.
@@ -709,6 +719,8 @@ function NewJobForm({
     workOrder,
     repeats,
     interval,
+    repeatJobTypes,
+    repeatPrice,
   }))
   // Whether the booking an Edit opened on has been booked in its place:
   // closing the form loses nothing from then (`replaceItem`).
@@ -734,7 +746,9 @@ function NewJobForm({
     repeats !== opened.repeats ||
     (repeats &&
       (interval.count !== opened.interval.count ||
-        interval.unit !== opened.interval.unit))
+        interval.unit !== opened.interval.unit ||
+        repeatJobTypes.join() !== opened.repeatJobTypes.join() ||
+        repeatPrice.trim() !== opened.repeatPrice.trim()))
   // Each opening of the sheet is one draft, with its own request id
   // (`useDraftRequestId`), and its own Book, with the sheet's lock
   // (`useNewJobBooking`): once the booking is kept on the phone, closing the
@@ -1084,6 +1098,8 @@ function NewJobForm({
         alsoGoing: alsoGoingNow,
         repeats,
         interval,
+        repeatJobTypes: repeatsOther ? repeatJobTypes : [],
+        repeatPrice: repeatsOther ? repeatPrice : '',
       },
       {
         businessId,
@@ -2798,6 +2814,46 @@ function NewJobForm({
                 onChange={setInterval}
                 idPrefix="new-job-repeat"
               />
+              {/* A termite barrier today, then its warranty inspection every
+                  year: the repeats are another service, booked as one. */}
+              {repeatsOther ? (
+                <>
+                  <Field label="Repeat visits are for">
+                    <JobTypePicker
+                      jobTypes={jobTypeList}
+                      value={repeatJobTypes}
+                      onChange={setRepeatJobTypes}
+                      label="Repeat visits are for"
+                      description="Tick every service on the visits after this one."
+                    />
+                  </Field>
+                  <p className="mt-1.5 text-caption text-muted">
+                    {repeatJobTypes.length > 0
+                      ? 'The first visit is the job type above. Every visit after it is this.'
+                      : 'Choose a service, or leave it empty to repeat this visit’s.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRepeatsOther(false)
+                      setRepeatJobTypes([])
+                      setRepeatPrice('')
+                    }}
+                    className="relative tap-target mt-1 text-caption font-semibold text-blue"
+                  >
+                    Repeat this visit’s service instead
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setRepeatsOther(true)}
+                  className="relative tap-target mt-3 inline-flex items-center gap-1 text-body font-semibold text-blue"
+                >
+                  <Plus size={16} strokeWidth={2.2} />
+                  Repeat visits are for another service
+                </button>
+              )}
             </div>
           )}
         </FieldGroup>
@@ -2814,6 +2870,24 @@ function NewJobForm({
             className={`${FIELD} w-full`}
           />
         </Field>
+        {repeats && repeatsOther && repeatJobTypes.length > 0 && (
+          <Field label="Each repeat visit (AUD)">
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              inputMode="decimal"
+              value={repeatPrice}
+              onChange={(e) => setRepeatPrice(e.target.value)}
+              // Blank costs what this visit does; 0 is free, as a warranty
+              // inspection often is.
+              placeholder={
+                price ? `${price} (same as this visit)` : 'Same as this visit'
+              }
+              className={`${FIELD} w-full`}
+            />
+          </Field>
+        )}
 
         <Field label="Note for this visit (optional)">
           <textarea

@@ -251,6 +251,14 @@ function ServiceCard({
           <span className="block text-body text-ink-2">
             {series.jobType} · {describeInterval(series.interval)}
           </span>
+          {/* The warranty inspection's card says what it follows. Absent
+              from a backend before it. */}
+          {series.startedWith && (
+            <span className="block text-caption text-muted">
+              Started with {series.startedWith.jobType},{' '}
+              {on(series.startedWith.scheduledAt)}
+            </span>
+          )}
           <span className="block text-caption text-muted">
             {withStreet
               ? [series.addressLine, series.suburb].filter(Boolean).join(', ')
