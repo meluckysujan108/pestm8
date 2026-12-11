@@ -185,6 +185,11 @@ export const rq = {
    * it, the business's connection (owner only) and their own (`xero.ts`).
    * Anyone may ask; it answers with what is theirs to see. */
   xeroStatus: (businessId: B) => convexQuery(api.xero.status, { businessId }),
+  /** The owner's phones on Settings → Phone contacts, and whether the
+   * deployment has a contacts feed at all (`phoneContacts.list`). Owner
+   * only: anyone else is refused. */
+  phoneContacts: (businessId: B) =>
+    convexQuery(api.phoneContacts.list, { businessId }),
   /** One member's own Xero, read-only, for the owner's Team page. */
   xeroMemberStatus: (businessId: B, membershipId: Id<'memberships'>) =>
     convexQuery(api.xero.memberStatus, { businessId, membershipId }),

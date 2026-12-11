@@ -2875,6 +2875,8 @@ export default defineSchema({
       v.literal('xeroConnected'),
       /** To the owner, when a member connects their own Xero. */
       v.literal('memberXeroConnected'),
+      /** To whoever's account added a phone to phone contacts (Dec 2026). */
+      v.literal('phoneContactsAdded'),
     ),
     /** The Better Auth user it is sent to. */
     userId: v.string(),
@@ -3405,4 +3407,46 @@ export default defineSchema({
     timezone: v.string(),
     monday: v.string(),
   }).index('by_timezone', ['timezone']),
+
+  /**
+   * A phone (iPhone, iPad or Mac) given the business's clients as a contacts
+   * account of its own (convex/phoneContacts.ts, docs/phone-contacts.md). One
+   * row a device, made by its set-up link. Deleted when the owner removes it
+   * or resets their password, which signs the device out at its next check,
+   * or a day after the link was made if no device ever installed from it.
+   *
+   * Only hashes are kept. The set-up link's token is hashed here while the
+   * link is open. Every profile a download of it hands out has its own
+   * password, and each password's hash waits in `setupSecretHashes` until the
+   * device first signs in with one, which becomes `secretHash` for good. A
+   * second tap on the link (Safari downloads it again) still works, and
+   * nothing that reads this row can sign in as the device.
+   *
+   * New table, so nothing to migrate.
+   */
+  phoneContactDevices: defineTable({
+    businessId: v.id('businesses'),
+    /** Whose phone it is; the feed answers only while they own the business. */
+    membershipId: v.id('memberships'),
+    /** Random and URL-safe: the device's user name and its paths' segment.
+     * Not a secret. */
+    handle: v.string(),
+    /** SHA-256 (hex) of the installed profile's password. */
+    secretHash: v.optional(v.string()),
+    /** While the set-up link may still be downloaded. */
+    setupTokenHash: v.optional(v.string()),
+    setupExpiresAt: v.optional(v.number()),
+    /** Each password a download of the link handed out, until one signs in. */
+    setupSecretHashes: v.optional(v.array(v.string())),
+    createdAt: v.number(),
+    /** Its first sign-in. */
+    installedAt: v.optional(v.number()),
+    /** Its latest check, to the nearest ten minutes. */
+    lastSeenAt: v.optional(v.number()),
+    /** What the device calls itself ("iOS/27.2 (24B115) dataaccessd/1.0"). */
+    userAgent: v.optional(v.string()),
+  })
+    .index('by_handle', ['handle'])
+    .index('by_setupTokenHash', ['setupTokenHash'])
+    .index('by_business_and_membership', ['businessId', 'membershipId']),
 })

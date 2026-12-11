@@ -46,6 +46,7 @@ import { Route as BusinessSlugSettingsDetailsRouteImport } from './routes/$busin
 import { Route as BusinessSlugSettingsInstallRouteImport } from './routes/$businessSlug/settings/install'
 import { Route as BusinessSlugSettingsJobTypesRouteImport } from './routes/$businessSlug/settings/job-types'
 import { Route as BusinessSlugSettingsPaymentsRouteImport } from './routes/$businessSlug/settings/payments'
+import { Route as BusinessSlugSettingsPhoneContactsRouteImport } from './routes/$businessSlug/settings/phone-contacts'
 import { Route as BusinessSlugSettingsSignInRouteImport } from './routes/$businessSlug/settings/sign-in'
 import { Route as BusinessSlugSettingsSignatureRouteImport } from './routes/$businessSlug/settings/signature'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -265,6 +266,12 @@ const BusinessSlugSettingsPaymentsRoute =
     path: '/settings/payments',
     getParentRoute: () => BusinessSlugRouteRoute,
   } as any)
+const BusinessSlugSettingsPhoneContactsRoute =
+  BusinessSlugSettingsPhoneContactsRouteImport.update({
+    id: '/settings/phone-contacts',
+    path: '/settings/phone-contacts',
+    getParentRoute: () => BusinessSlugRouteRoute,
+  } as any)
 const BusinessSlugSettingsSignInRoute =
   BusinessSlugSettingsSignInRouteImport.update({
     id: '/settings/sign-in',
@@ -406,6 +413,7 @@ export interface FileRoutesByFullPath {
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
+  '/$businessSlug/settings/phone-contacts': typeof BusinessSlugSettingsPhoneContactsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
   '/$businessSlug/settings/signature': typeof BusinessSlugSettingsSignatureRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -462,6 +470,7 @@ export interface FileRoutesByTo {
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
+  '/$businessSlug/settings/phone-contacts': typeof BusinessSlugSettingsPhoneContactsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
   '/$businessSlug/settings/signature': typeof BusinessSlugSettingsSignatureRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -520,6 +529,7 @@ export interface FileRoutesById {
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
+  '/$businessSlug/settings/phone-contacts': typeof BusinessSlugSettingsPhoneContactsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
   '/$businessSlug/settings/signature': typeof BusinessSlugSettingsSignatureRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -579,6 +589,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
     | '/$businessSlug/settings/payments'
+    | '/$businessSlug/settings/phone-contacts'
     | '/$businessSlug/settings/sign-in'
     | '/$businessSlug/settings/signature'
     | '/api/auth/$'
@@ -635,6 +646,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
     | '/$businessSlug/settings/payments'
+    | '/$businessSlug/settings/phone-contacts'
     | '/$businessSlug/settings/sign-in'
     | '/$businessSlug/settings/signature'
     | '/api/auth/$'
@@ -692,6 +704,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
     | '/$businessSlug/settings/payments'
+    | '/$businessSlug/settings/phone-contacts'
     | '/$businessSlug/settings/sign-in'
     | '/$businessSlug/settings/signature'
     | '/api/auth/$'
@@ -995,6 +1008,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BusinessSlugSettingsPaymentsRouteImport
       parentRoute: typeof BusinessSlugRouteRoute
     }
+    '/$businessSlug/settings/phone-contacts': {
+      id: '/$businessSlug/settings/phone-contacts'
+      path: '/settings/phone-contacts'
+      fullPath: '/$businessSlug/settings/phone-contacts'
+      preLoaderRoute: typeof BusinessSlugSettingsPhoneContactsRouteImport
+      parentRoute: typeof BusinessSlugRouteRoute
+    }
     '/$businessSlug/settings/sign-in': {
       id: '/$businessSlug/settings/sign-in'
       path: '/settings/sign-in'
@@ -1156,6 +1176,7 @@ interface BusinessSlugRouteRouteChildren {
   BusinessSlugSettingsInstallRoute: typeof BusinessSlugSettingsInstallRoute
   BusinessSlugSettingsJobTypesRoute: typeof BusinessSlugSettingsJobTypesRoute
   BusinessSlugSettingsPaymentsRoute: typeof BusinessSlugSettingsPaymentsRoute
+  BusinessSlugSettingsPhoneContactsRoute: typeof BusinessSlugSettingsPhoneContactsRoute
   BusinessSlugSettingsSignInRoute: typeof BusinessSlugSettingsSignInRoute
   BusinessSlugSettingsSignatureRoute: typeof BusinessSlugSettingsSignatureRoute
   BusinessSlugAnalyticsIndexRoute: typeof BusinessSlugAnalyticsIndexRoute
@@ -1198,6 +1219,8 @@ const BusinessSlugRouteRouteChildren: BusinessSlugRouteRouteChildren = {
   BusinessSlugSettingsInstallRoute: BusinessSlugSettingsInstallRoute,
   BusinessSlugSettingsJobTypesRoute: BusinessSlugSettingsJobTypesRoute,
   BusinessSlugSettingsPaymentsRoute: BusinessSlugSettingsPaymentsRoute,
+  BusinessSlugSettingsPhoneContactsRoute:
+    BusinessSlugSettingsPhoneContactsRoute,
   BusinessSlugSettingsSignInRoute: BusinessSlugSettingsSignInRoute,
   BusinessSlugSettingsSignatureRoute: BusinessSlugSettingsSignatureRoute,
   BusinessSlugAnalyticsIndexRoute: BusinessSlugAnalyticsIndexRoute,

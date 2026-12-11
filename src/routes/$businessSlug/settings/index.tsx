@@ -9,6 +9,7 @@ import { useMutation, useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
 import {
   Building2,
+  Contact,
   FileText,
   IdCard,
   Info,
@@ -51,6 +52,7 @@ import {
 import { useHiddenGuide } from '#/components/onboarding/SetupGuide'
 import { FormAlert } from '#/components/forms/FormAlert'
 import { XeroBadge, xeroRowValue } from '#/components/xero/XeroBadge'
+import { phoneCount } from '#/components/phoneContacts/phoneContactsCopy'
 import { useAccess, useActing, useCan } from '#/lib/access'
 import { APP_VERSION } from '#/lib/appVersion'
 import { roleLabel } from '#/lib/assignees'
@@ -143,6 +145,9 @@ export const Route = createFileRoute('/$businessSlug/settings/')({
         // rather than arriving under a thumb. (The job types' count comes
         // from the list the layout already warmed.)
         ...(owner ? [rq.setupGuide(business._id)] : []),
+        // Whether this deployment has phone contacts, which decides whether
+        // its row is there: the owner's alone, since only they may ask.
+        ...(owner ? [rq.phoneContacts(business._id)] : []),
         ...(switches ? [rq.switchTargets(business._id)] : []),
         // Whether this deployment has Xero at all, which decides whether the
         // Xero rows are there — warmed, so they don't arrive under a thumb.
@@ -208,6 +213,15 @@ function SettingsHub() {
   const xeroStatus = useQuery(rq.xeroStatus(business._id)).data
   const xero =
     xeroStatus?.configured === true && !xeroStatus.demo ? xeroStatus : null
+
+  // Phone contacts, the owner's, only where this deployment has a contacts
+  // feed: as with Xero, no row rather than one opening onto "isn't set up
+  // here". Skipped for anyone else, who would only be refused.
+  const phoneContacts = useQuery(
+    canManageBusiness
+      ? rq.phoneContacts(business._id)
+      : convexQuery(api.phoneContacts.list, 'skip'),
+  ).data
 
   // Codes shown at set-up but never confirmed saved (lib/twoStepReminders).
   // Read after hydration: the server has no browser storage to agree with.
@@ -444,6 +458,20 @@ function SettingsHub() {
                 title="Xero"
                 value={xeroRowValue(xero.business)}
                 badge={<XeroBadge view={xero.business} />}
+              />
+            )}
+            {canManageBusiness && phoneContacts?.configured === true && (
+              <SettingsLinkRow
+                to="/$businessSlug/settings/phone-contacts"
+                params={{ businessSlug }}
+                icon={Contact}
+                tint="green"
+                title="Phone contacts"
+                value={phoneCount(
+                  phoneContacts.phones.filter(
+                    (device) => device.installedAt !== undefined,
+                  ).length,
+                )}
               />
             )}
             {/* Who changed which job: the whole business's history, for

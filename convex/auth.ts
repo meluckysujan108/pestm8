@@ -836,6 +836,11 @@ export const createAuth = (ctx: GenericCtx<DataModel>) =>
       revokeSessionsOnPasswordReset: true,
       onPasswordReset: async ({ user }) => {
         if (!('runMutation' in ctx)) return
+        // Phones added to phone contacts too: they sign in with passwords of
+        // their own, which the sessions ending above don't reach.
+        await ctx.runMutation(internal.phoneContacts.signOutPhones, {
+          userId: user.id,
+        })
         await ctx.runMutation(internal.accountEmails.passwordChanged, {
           userId: user.id,
           email: user.email,

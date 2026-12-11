@@ -1,0 +1,34 @@
+# PestM8's contacts relay (src/index.ts, docs/phone-contacts.md).
+#
+# One Worker per Convex deployment, as with Xero's apps: phones of prod's
+# businesses talk to pestm8-contacts, dev's to pestm8-contacts-dev. After the
+# first deploy, set that deployment's CONTACTS_FEED_URL to the Worker's URL.
+#
+#   npx wrangler@4 deploy              # prod
+#   npx wrangler@4 deploy --env dev    # dev
+
+name = "pestm8-contacts"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# Off on purpose: a request's URL can be a set-up link, and its headers a
+# phone's password. Nothing about a request is worth keeping here; Convex has
+# the device's last check.
+[observability]
+enabled = false
+
+[vars]
+UPSTREAM = "https://rare-retriever-156.convex.site"
+
+[env.dev]
+name = "pestm8-contacts-dev"
+workers_dev = true
+preview_urls = false
+
+[env.dev.vars]
+UPSTREAM = "https://acoustic-schnauzer-237.convex.site"
+
+[env.dev.observability]
+enabled = false

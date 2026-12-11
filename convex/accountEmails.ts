@@ -13,6 +13,7 @@ import {
   memberXeroConnectedEmail,
   passwordChangedEmail,
   passwordResetEmail,
+  phoneContactsAddedEmail,
   xeroConnectedEmail,
 } from './lib/accountEmail'
 import type { Doc } from './_generated/dataModel'
@@ -112,6 +113,7 @@ async function queue(
     name,
     url,
     xero,
+    phone,
   }: {
     kind: Doc<'accountEmails'>['kind']
     userId: string
@@ -119,6 +121,7 @@ async function queue(
     name?: string
     url: string
     xero?: Infer<typeof xeroFacts>
+    phone?: Infer<typeof phoneFacts>
   },
 ) {
   const emailId = await ctx.db.insert('accountEmails', {
@@ -133,6 +136,7 @@ async function queue(
     ...(name ? { name } : {}),
     url,
     ...(xero ? { xero } : {}),
+    ...(phone ? { phone } : {}),
   })
 }
 
@@ -147,6 +151,52 @@ const xeroFacts = v.object({
   mine: v.boolean(),
   memberName: v.optional(v.string()),
 })
+
+/** What a "phone added" email says (lib/accountEmail.ts
+ * `PhoneContactsAddedFacts`). */
+const phoneFacts = v.object({
+  businessName: v.string(),
+  device: v.string(),
+  when: v.string(),
+})
+
+/**
+ * A device was just added to phone contacts (convex/phoneContacts.ts
+ * `signIn`, its first sign-in): tell whoever's account made its link. Queued
+ * in the sign-in's own transaction; nothing on a deployment that can't send
+ * account email.
+ */
+export async function queuePhoneContactsAdded(
+  ctx: MutationCtx,
+  {
+    business,
+    membership,
+    device,
+    at,
+  }: {
+    business: Doc<'businesses'>
+    /** Whose link it was. */
+    membership: Doc<'memberships'>
+    device: string
+    at: number
+  },
+): Promise<void> {
+  if (!accountEmailFrom()) return
+  const account = await accountOf(ctx, membership.userId)
+  if (!account) return
+  await queue(ctx, {
+    kind: 'phoneContactsAdded',
+    userId: membership.userId,
+    email: account.email.trim().toLowerCase(),
+    name: account.name,
+    url: `${siteUrl()}/${business.slug}/settings`,
+    phone: {
+      businessName: business.name,
+      device,
+      when: emailWhen(at, business.timezone),
+    },
+  })
+}
 
 /**
  * A member's sign-in name and address, or null when the account can't be
@@ -271,8 +321,9 @@ export const send = internalAction({
     name: v.optional(v.string()),
     url: v.string(),
     xero: v.optional(xeroFacts),
+    phone: v.optional(phoneFacts),
   },
-  handler: async (ctx, { emailId, name, url, xero }) => {
+  handler: async (ctx, { emailId, name, url, xero, phone }) => {
     const row = await ctx.runQuery(internal.accountEmails.forSending, {
       emailId,
     })
@@ -290,7 +341,7 @@ export const send = internalAction({
     // The app's own address, which serves its icon; none on a deployment
     // without one, and the email goes without the mark.
     const markUrl = siteUrl() ? `${siteUrl()}${APP_MARK_PATH}` : undefined
-    const content = contentOf(row.kind, { name, url, markUrl, xero })
+    const content = contentOf(row.kind, { name, url, markUrl, xero, phone })
     if (!content) {
       await ctx.runMutation(internal.accountEmails.settle, {
         emailId,
@@ -349,14 +400,25 @@ function contentOf(
     url,
     markUrl,
     xero,
+    phone,
   }: {
     name?: string
     url: string
     markUrl?: string
     xero?: Infer<typeof xeroFacts>
+    phone?: Infer<typeof phoneFacts>
   },
 ) {
   switch (kind) {
+    case 'phoneContactsAdded':
+      return phone
+        ? phoneContactsAddedEmail({
+            name,
+            facts: phone,
+            settingsUrl: url,
+            markUrl,
+          })
+        : null
     case 'passwordReset':
       return passwordResetEmail({ name, url, markUrl })
     case 'passwordChanged':

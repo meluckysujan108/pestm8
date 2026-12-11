@@ -350,3 +350,55 @@ export function reviewAlertEmail(
     text: [...lines, facts.url, FOOTER].join('\n\n'),
   }
 }
+
+/** What a "phone added" email says. */
+export type PhoneContactsAddedFacts = {
+  businessName: string
+  /** "iPhone or iPad, iOS 27.2" (convex/phoneContacts.ts `deviceLabel`). */
+  device: string
+  /** `emailWhen` of the install. */
+  when: string
+}
+
+/**
+ * To whoever's account added a phone to phone contacts, when the phone first
+ * signs in (convex/phoneContacts.ts `signIn`). The phone gets every client in
+ * the business, so as with a Xero connect, someone whose password was taken
+ * learns of it within minutes, and what to do: a password reset signs every
+ * phone out as well as every session.
+ */
+export function phoneContactsAddedEmail({
+  name,
+  facts,
+  settingsUrl,
+  markUrl,
+}: {
+  name?: string
+  facts: PhoneContactsAddedFacts
+  settingsUrl: string
+  markUrl?: string
+}): AccountEmail {
+  const hi = greeting(name)
+  const lines = [
+    `Your PestM8 account added a device to ${facts.businessName}’s phone contacts on ${facts.when}: ${facts.device}.`,
+    `It now has every client in ${facts.businessName} as a contact, and gets every change after that.`,
+    `If you didn’t add it, choose a new password straight away with “Forgot password?” on the sign-in page. That signs every phone out too.`,
+  ]
+  return {
+    subject: `A device now has ${facts.businessName}’s clients as contacts`,
+    html: layout({
+      heading: 'A device was added to phone contacts',
+      paragraphs: [escapeHtml(hi), ...lines.map(escapeHtml)],
+      button: { label: 'Open Settings', url: settingsUrl },
+      markUrl,
+    }),
+    text: [
+      hi,
+      '',
+      ...lines.flatMap((line) => [line, '']),
+      settingsUrl,
+      '',
+      FOOTER,
+    ].join('\n'),
+  }
+}
