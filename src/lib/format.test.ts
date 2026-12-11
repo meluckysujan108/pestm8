@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   formatJobDate,
+  formatRecentDay,
   formatTimeRange,
   formatUpdated,
   formatWhen,
@@ -27,6 +28,17 @@ describe('the date a job is booked for', () => {
   test('keeps the months en-AU writes in full', () => {
     expect(formatJobDate('2026-06-02', '2026-01-01')).toBe('Tue 2 June')
     expect(formatJobDate('2026-07-14', '2026-01-01')).toBe('Tue 14 July')
+  })
+})
+
+describe('the day something was done, mid-sentence', () => {
+  test('today and yesterday by name, earlier days as dated', () => {
+    expect(formatRecentDay('2026-12-11', '2026-12-11')).toBe('today')
+    expect(formatRecentDay('2026-12-10', '2026-12-11')).toBe('yesterday')
+    expect(formatRecentDay('2026-12-09', '2026-12-11')).toBe('Wed 9 Dec')
+    // Across a year end, as the day before.
+    expect(formatRecentDay('2026-12-31', '2027-01-01')).toBe('yesterday')
+    expect(formatRecentDay('2026-12-30', '2027-01-01')).toBe('Wed 30 Dec 2026')
   })
 })
 

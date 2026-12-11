@@ -10,8 +10,10 @@ import { contactPersonOf } from './lib/contactPerson'
 import { mayEditThisJob, requireEditableJob } from './lib/jobAccess'
 import { recordJobActivity } from './lib/jobActivity'
 import { jobInScope } from './lib/jobPeople'
+import { reviewWarnWithin } from './schema'
 import {
   DEFAULT_REVIEW_MESSAGE,
+  DEFAULT_REVIEW_WARN_WITHIN,
   canTakeText,
   checkReviewLink,
   checkReviewMessage,
@@ -115,6 +117,7 @@ export const settings = query({
       link: business.reviewLink ?? '',
       message: business.reviewMessage ?? DEFAULT_REVIEW_MESSAGE,
       standard: business.reviewMessage === undefined,
+      warnWithin: business.reviewWarnWithin ?? DEFAULT_REVIEW_WARN_WITHIN,
       // The preview's fill-ins, as a text sent by this person would have them.
       sample: {
         business: businessName(business),
@@ -126,7 +129,8 @@ export const settings = query({
 })
 
 /**
- * Saves the review link and the words. A blank link turns review texts off:
+ * Saves the review link, the words, and how long after an ask the job sheet
+ * warns (left as it is when not given). A blank link turns review texts off:
  * the job sheet then offers none. Refused, with the reason, where a text
  * could not work: a link that isn't a web address, or words without the
  * link or with a fill-in that isn't one.
@@ -136,8 +140,9 @@ export const saveSettings = mutation({
     businessId: v.id('businesses'),
     link: v.string(),
     message: v.string(),
+    warnWithin: v.optional(reviewWarnWithin),
   },
-  handler: async (ctx, { businessId, link, message }) => {
+  handler: async (ctx, { businessId, link, message, warnWithin }) => {
     const env = await requireWriteActor(ctx, businessId)
     requireCapability(env, 'business.manage')
     const business = await ctx.db.get(businessId)
@@ -164,23 +169,31 @@ export const saveSettings = mutation({
       )
     }
     const nextMessage = keptReviewMessage(message)
+    // The standard is kept as nothing, as the standard message is.
+    const nextWarn =
+      warnWithin === undefined
+        ? business.reviewWarnWithin
+        : warnWithin === DEFAULT_REVIEW_WARN_WITHIN
+          ? undefined
+          : warnWithin
 
-    if (
-      nextLink === business.reviewLink &&
-      nextMessage === business.reviewMessage
-    ) {
-      return
-    }
-    await ctx.db.patch(businessId, {
+    const fields = [
+      ...(nextLink !== business.reviewLink ? ['reviewLink'] : []),
+      ...(nextMessage !== business.reviewMessage ? ['reviewMessage'] : []),
+      ...(nextWarn !== business.reviewWarnWithin ? ['reviewWarnWithin'] : []),
+    ]
+    if (fields.length === 0) return
+    await ctx.db.patch('businesses', businessId, {
       reviewLink: nextLink,
       reviewMessage: nextMessage,
+      reviewWarnWithin: nextWarn,
     })
     await recordOnBehalf(ctx, writeAttribution(env.actor), {
       businessId,
       action: 'business.update',
       entityType: 'businesses',
       entityId: businessId,
-      meta: { fields: ['reviewLink', 'reviewMessage'] },
+      meta: { fields },
     })
   },
 })
@@ -208,7 +221,9 @@ export const offered = query({
  * - `noMobile`: whoever the text would go to has no number that takes one.
  * - `ready`: who it goes to, and the text, written.
  *
- * `askedAt` is when the client was last asked, from any of their jobs.
+ * `askedAt` is when the client was last asked, from any of their jobs, and
+ * `warnWithin` how long after that the sheet warns of it (lib/reviews.ts
+ * `REVIEW_WARN_MS`).
  * `canAsk` is whether this person may record an ask here: the question
  * `recordAsk` asks, so the button is never an invitation to a refusal.
  */
@@ -234,6 +249,7 @@ export const forJob = query({
     const { client, property } = place
 
     const askedAt = client.reviewAskedAt ?? null
+    const warnWithin = business.reviewWarnWithin ?? DEFAULT_REVIEW_WARN_WITHIN
     const canAsk = await mayEditThisJob(ctx, env, job)
     if (client.reviewTextsOffAt !== undefined) {
       return {
@@ -254,6 +270,7 @@ export const forJob = query({
         name: to.name,
         hasPhone: phone !== undefined,
         askedAt,
+        warnWithin,
         canAsk,
       }
     }
@@ -273,6 +290,7 @@ export const forJob = query({
       to: { name: to.name, phone },
       body,
       askedAt,
+      warnWithin,
       canAsk,
     }
   },

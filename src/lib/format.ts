@@ -53,6 +53,18 @@ export function formatJobDate(dayKey: string, thisDayKey: string): string {
 }
 
 /**
+ * "today", "yesterday", else "Fri 25 Sept": the day something was done, said
+ * mid-sentence ("Already asked today", "Off since yesterday"). Only with a
+ * today kept current (`useBusinessDay`): unlike `formatJobDate`, a sheet
+ * left open past midnight would otherwise go on saying "today".
+ */
+export function formatRecentDay(dayKey: string, thisDayKey: string): string {
+  if (dayKey === thisDayKey) return 'today'
+  if (dayKey === addDaysToKey(thisDayKey, -1)) return 'yesterday'
+  return formatJobDate(dayKey, thisDayKey)
+}
+
+/**
  * "Fri 25 Sept, 9:30am" — the moment something happened (a report sent, an
  * entry in its history), in the tenant's time zone, with the year only when
  * it is not this year.

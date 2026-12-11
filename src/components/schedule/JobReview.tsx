@@ -4,13 +4,15 @@ import { Link } from '@tanstack/react-router'
 import { Star, TriangleAlert } from 'lucide-react'
 import { api } from '../../../convex/_generated/api'
 import { dayKeyOf } from '../../../convex/lib/dates'
-import { RECENT_ASK_MS, smsHref } from '../../../convex/lib/reviews'
+import { REVIEW_WARN_MS, smsHref } from '../../../convex/lib/reviews'
 import { FormAlert } from '#/components/forms/FormAlert'
 import { LoadFailed } from '#/components/primitives/EmptyState'
 import { HoldButton } from '#/components/primitives/HoldButton'
 import { LINK_BUTTON_COMPACT } from '#/components/primitives/buttons'
-import { formatJobDate } from '#/lib/format'
+import { formatRecentDay } from '#/lib/format'
+import { useBusinessDay } from '#/lib/useBusinessDay'
 import { useHydrated } from '#/lib/useHydrated'
+import type { ReviewWarnWithin } from '../../../convex/lib/reviews'
 import type { ErrorCopy } from '#/components/forms/describeError'
 import type { ReactNode } from 'react'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -23,6 +25,14 @@ const ASK_ERROR_COPY: ErrorCopy = {
     'Messages opened, but this job isn’t done yet, so the ask wasn’t noted. Mark it completed first.',
   default:
     'Messages opened, but PestM8 could not note the ask in this job’s History. The text itself is unaffected — send it as usual.',
+}
+
+/** How often the business asks, after "Already asked today — ". */
+const WARN_WORDS: Record<ReviewWarnWithin, string> = {
+  threeMonths: 'once every three months is plenty',
+  sixMonths: 'once every six months is plenty',
+  oneYear: 'once a year is plenty',
+  never: '',
 }
 
 /**
@@ -45,6 +55,7 @@ export function JobReviewSection({
   timezone: string
 }) {
   const hydrated = useHydrated()
+  const today = useBusinessDay(timezone).key
   const query = useQuery(convexQuery(api.reviews.forJob, { businessId, jobId }))
   const convexRecord = useConvexMutation(api.reviews.recordAsk)
   const record = useMutation({
@@ -64,11 +75,13 @@ export function JobReviewSection({
   }
   if (data === null) return null
 
-  const today = dayKeyOf(Date.now(), timezone)
-  const askedLine = (askedAt: number | null) => {
+  // Warned within the business's choice (Settings → Reviews); never a
+  // block, and with "Never" only when they were last asked.
+  const askedLine = (askedAt: number | null, warnWithin: ReviewWarnWithin) => {
     if (askedAt === null) return null
-    const day = formatJobDate(dayKeyOf(askedAt, timezone), today)
-    return Date.now() - askedAt < RECENT_ASK_MS ? (
+    const day = formatRecentDay(dayKeyOf(askedAt, timezone), today)
+    const warnMs = REVIEW_WARN_MS[warnWithin]
+    return warnMs !== null && Date.now() - askedAt < warnMs ? (
       <p className="mt-2 flex items-start gap-1.5 text-caption text-amber-ink">
         <TriangleAlert
           aria-hidden
@@ -76,7 +89,7 @@ export function JobReviewSection({
           strokeWidth={2}
           className="mt-0.5 shrink-0"
         />
-        Already asked {day} — once in six months is plenty.
+        Already asked {day} — {WARN_WORDS[warnWithin]}.
       </p>
     ) : (
       <p className="mt-2 text-caption text-muted">Last asked {day}</p>
@@ -126,7 +139,7 @@ export function JobReviewSection({
           <p className="mt-1 text-caption text-muted">
             Add a mobile number to text them a review link.
           </p>
-          {askedLine(data.askedAt)}
+          {askedLine(data.askedAt, data.warnWithin)}
         </ReviewCard>
       )
 
@@ -141,7 +154,7 @@ export function JobReviewSection({
           <p className="mt-0.5 text-caption text-ink-2 tabular-nums">
             {data.to.phone}
           </p>
-          {askedLine(data.askedAt)}
+          {askedLine(data.askedAt, data.warnWithin)}
           {data.canAsk ? (
             <HoldButton
               ariaLabel={`${label}: text ${data.to.name}`}

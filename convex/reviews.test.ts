@@ -133,6 +133,7 @@ describe('Settings → Reviews', () => {
       link: '',
       message: DEFAULT_REVIEW_MESSAGE,
       standard: true,
+      warnWithin: 'sixMonths',
       sample: {
         business: 'Coastal Pest',
         phone: '08 9000 0000',
@@ -189,6 +190,44 @@ describe('Settings → Reviews', () => {
     expect(business?.reviewMessage).toBeUndefined()
   })
 
+  test('keeps how long to warn, the standard as absent, and leaves it when not given', async () => {
+    const s = await setup()
+    const save = (
+      warnWithin?: 'threeMonths' | 'sixMonths' | 'oneYear' | 'never',
+    ) =>
+      s.terence.as.mutation(api.reviews.saveSettings, {
+        businessId: s.businessId,
+        link: LINK,
+        message: DEFAULT_REVIEW_MESSAGE,
+        ...(warnWithin !== undefined && { warnWithin }),
+      })
+    const stored = async () =>
+      (await s.t.run((ctx) => ctx.db.get(s.businessId)))?.reviewWarnWithin
+
+    await save('oneYear')
+    expect(await stored()).toBe('oneYear')
+    expect(
+      await s.terence.as.query(api.reviews.settings, {
+        businessId: s.businessId,
+      }),
+    ).toMatchObject({ warnWithin: 'oneYear' })
+
+    // An older screen that sends none leaves it as it is.
+    await save()
+    expect(await stored()).toBe('oneYear')
+
+    await save('sixMonths')
+    expect(await stored()).toBeUndefined()
+
+    // The job sheet is told, to warn by it.
+    await save('never')
+    const jobId = await kevinsJob(s)
+    expect(await sheet(s, s.kevin, jobId)).toMatchObject({
+      kind: 'ready',
+      warnWithin: 'never',
+    })
+  })
+
   test('a blank link turns review texts off', async () => {
     const s = await setup()
     await turnOn(s)
@@ -230,6 +269,7 @@ describe('the job sheet', () => {
       to: { name: 'Jane Nguyen', phone: '0412 345 678' },
       body: `Hi Jane, thanks for choosing Coastal Pest. If you have a minute, an honest Google review would really help us: ${LINK} — Kevin, Coastal Pest 08 9000 0000. Reply STOP to opt out.`,
       askedAt: null,
+      warnWithin: 'sixMonths',
       canAsk: true,
     })
     const owners = await sheet(s, s.terence, jobId)
@@ -276,6 +316,7 @@ describe('the job sheet', () => {
       name: 'Jane Nguyen',
       hasPhone: true,
       askedAt: null,
+      warnWithin: 'sixMonths',
       canAsk: true,
     })
   })

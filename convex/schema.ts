@@ -33,6 +33,18 @@ const wipedRequestFields = {
 }
 
 /**
+ * How long after a review text the job sheet warns that the client was
+ * already asked (Settings → Reviews; lib/reviews.ts `REVIEW_WARN_MS`).
+ * Never a block: "Ask again" is always there.
+ */
+export const reviewWarnWithin = v.union(
+  v.literal('threeMonths'),
+  v.literal('sixMonths'),
+  v.literal('oneYear'),
+  v.literal('never'),
+)
+
+/**
  * `contractor` is new: a member who has a team of subcontractors, sees their
  * own jobs, dispatches to their team, and can be given read-write access to
  * their team's accounts. Widening a union is additive — every row already
@@ -700,6 +712,9 @@ export default defineSchema({
     /** The review text's words, with its fill-ins ({first name}, {link}…;
      * lib/reviews.ts). Absent: the standard message. */
     reviewMessage: v.optional(v.string()),
+    /** How long after an ask the job sheet warns the client was already
+     * asked. Absent: six months. */
+    reviewWarnWithin: v.optional(reviewWarnWithin),
     /**
      * How far the owner has got through set-up (src/routes/onboarding.tsx),
      * so a home-screen app that reloads half-way — iOS does, after a trip to

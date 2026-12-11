@@ -4,7 +4,8 @@ import { api } from '../../../convex/_generated/api'
 import { dayKeyOf } from '../../../convex/lib/dates'
 import { ReportSwitchRow } from '#/components/settings/ReportSwitchRow'
 import { useCan } from '#/lib/access'
-import { formatJobDate } from '#/lib/format'
+import { formatRecentDay } from '#/lib/format'
+import { useBusinessDay } from '#/lib/useBusinessDay'
 import { useHydrated } from '#/lib/useHydrated'
 import type { Id } from '../../../convex/_generated/dataModel'
 
@@ -46,8 +47,8 @@ export function ClientReviewTexts({
       convexSet({ businessId, clientId, wanted }),
   })
 
-  const today = dayKeyOf(Date.now(), timezone)
-  const day = (at: number) => formatJobDate(dayKeyOf(at, timezone), today)
+  const today = useBusinessDay(timezone).key
+  const day = (at: number) => formatRecentDay(dayKeyOf(at, timezone), today)
   const wanted = offAt === undefined
   const description = wanted
     ? askedAt !== undefined

@@ -210,6 +210,29 @@ function textNumber(phone: string): string {
   return /^4\d{8}$/.test(national) ? `0${national}` : national
 }
 
-/** How long after an ask the job sheet says it was recent: twice in half a
- * year is as often as a client should be asked. */
-export const RECENT_ASK_MS = 182 * 24 * 60 * 60 * 1000
+/**
+ * How long after an ask the job sheet warns the client was already asked,
+ * for each choice in Settings → Reviews (schema.ts `reviewWarnWithin`).
+ * Google takes one review per person, so a second ask of someone who left
+ * one gets nothing new; half a year apart is the standard. `null`: no
+ * warning, only when they were last asked.
+ */
+export type ReviewWarnWithin = 'threeMonths' | 'sixMonths' | 'oneYear' | 'never'
+
+export const REVIEW_WARN_WITHIN: ReadonlyArray<ReviewWarnWithin> = [
+  'threeMonths',
+  'sixMonths',
+  'oneYear',
+  'never',
+]
+
+export const DEFAULT_REVIEW_WARN_WITHIN: ReviewWarnWithin = 'sixMonths'
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+export const REVIEW_WARN_MS: Record<ReviewWarnWithin, number | null> = {
+  threeMonths: 91 * DAY_MS,
+  sixMonths: 182 * DAY_MS,
+  oneYear: 365 * DAY_MS,
+  never: null,
+}

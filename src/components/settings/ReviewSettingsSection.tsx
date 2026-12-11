@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { Check } from 'lucide-react'
 import { useConvexMutation } from '@convex-dev/react-query'
 import { api } from '../../../convex/_generated/api'
 import {
@@ -17,11 +18,12 @@ import { LoadFailed } from '#/components/primitives/EmptyState'
 import { ListPending } from '#/components/shell/Pending'
 import { rq } from '#/lib/routeQueries'
 import { useHydrated } from '#/lib/useHydrated'
-import { FieldRow, SaveBar, SettingsGroup } from './ui'
+import { FieldRow, ROW_CLASS, RowBody, SaveBar, SettingsGroup } from './ui'
 import { useSavedFlash } from './useJustSaved'
 import type {
   ReviewLinkCheck,
   ReviewMessageCheck,
+  ReviewWarnWithin,
 } from '../../../convex/lib/reviews'
 import type { ErrorCopy } from '#/components/forms/describeError'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -40,6 +42,17 @@ const SAVE_ERROR_COPY: ErrorCopy = {
     'Could not save: something in braces in the message isn’t a fill-in. Use the ones listed under it.',
 }
 
+/**
+ * Rows rather than the `Segmented` control a four-way choice would be: at a
+ * phone's width four segments wrap "3 months" onto two lines.
+ */
+const WARN_OPTIONS: Array<{ value: ReviewWarnWithin; label: string }> = [
+  { value: 'threeMonths', label: 'Within 3 months' },
+  { value: 'sixMonths', label: 'Within 6 months' },
+  { value: 'oneYear', label: 'Within a year' },
+  { value: 'never', label: 'Never warn' },
+]
+
 /** Where the link goes in the preview while none is saved. */
 const SAMPLE_LINK = 'https://g.page/r/…/review'
 
@@ -50,6 +63,7 @@ type Saved = {
   link: string
   message: string
   standard: boolean
+  warnWithin: ReviewWarnWithin
   sample: { business: string; phone: string; technician: string }
 }
 
@@ -92,6 +106,7 @@ function ReviewSettingsForm({
   // Only what has been typed; otherwise what is saved, live.
   const [linkDraft, setLinkDraft] = useState<string | null>(null)
   const [messageDraft, setMessageDraft] = useState<string | null>(null)
+  const [warnDraft, setWarnDraft] = useState<ReviewWarnWithin | null>(null)
   // Errors show once a field is left, or a Save is refused: not mid-word.
   const [linkLeft, setLinkLeft] = useState(false)
   const [messageLeft, setMessageLeft] = useState(false)
@@ -99,20 +114,27 @@ function ReviewSettingsForm({
 
   const link = linkDraft ?? saved.link
   const message = messageDraft ?? saved.message
+  const warnWithin = warnDraft ?? saved.warnWithin
   const linkCheck = link.trim() === '' ? null : checkReviewLink(link)
   const messageCheck = checkReviewMessage(message)
   const dirty =
-    link.trim() !== saved.link || message.trim() !== saved.message.trim()
+    link.trim() !== saved.link ||
+    message.trim() !== saved.message.trim() ||
+    warnWithin !== saved.warnWithin
   const refused = linkCheck?.level === 'error' || !messageCheck.ok
 
   const convexSave = useConvexMutation(api.reviews.saveSettings)
   const save = useMutation({
-    mutationFn: (sent: { link: string; message: string }) =>
-      convexSave({ businessId, ...sent }),
+    mutationFn: (sent: {
+      link: string
+      message: string
+      warnWithin: ReviewWarnWithin
+    }) => convexSave({ businessId, ...sent }),
     onSuccess: (_, sent) => {
       // Typed again while it saved: that stays, as it isn't saved yet.
       setLinkDraft((now) => (now === sent.link ? null : now))
       setMessageDraft((now) => (now === sent.message ? null : now))
+      setWarnDraft((now) => (now === sent.warnWithin ? null : now))
       flash.mark()
     },
   })
@@ -150,7 +172,7 @@ function ReviewSettingsForm({
           setMessageLeft(true)
           return
         }
-        save.mutate({ link: link.trim(), message: message.trim() })
+        save.mutate({ link: link.trim(), message: message.trim(), warnWithin })
       }}
     >
       <SettingsGroup
@@ -264,6 +286,43 @@ function ReviewSettingsForm({
             </button>
           </div>
         )}
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="Warn if already asked"
+        footer="The job sheet says when a client was asked again too soon, and still lets you ask. Google takes one review per person, so a second ask rarely gets another."
+      >
+        <div role="radiogroup" aria-label="Warn if already asked">
+          {WARN_OPTIONS.map(({ value, label }) => {
+            const selected = value === warnWithin
+            return (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={!hydrated}
+                onClick={() => {
+                  save.reset()
+                  setWarnDraft(value)
+                }}
+                // The card's hairlines are drawn between its direct
+                // children, and the radiogroup is its only one.
+                className={`${ROW_CLASS} border-hairline disabled:opacity-50 [&:not(:first-child)]:border-t`}
+              >
+                <RowBody title={label} />
+                {selected && (
+                  <Check
+                    aria-hidden
+                    size={18}
+                    strokeWidth={2}
+                    className="shrink-0 text-blue"
+                  />
+                )}
+              </button>
+            )
+          })}
+        </div>
       </SettingsGroup>
 
       <SettingsGroup

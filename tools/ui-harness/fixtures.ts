@@ -1282,6 +1282,7 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
           message:
             'Hi {first name}! Thanks for having us out. Tell us how we did: {link} — {technician}, {business}',
           standard: false,
+          warnWithin: 'oneYear',
           sample: {
             business: 'Coastal Pest',
             phone: '08 9000 0000',
@@ -1292,6 +1293,7 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
           link: REVIEW_LINK,
           message: DEFAULT_REVIEW_MESSAGE,
           standard: true,
+          warnWithin: 'sixMonths',
           sample: {
             business: 'Coastal Pest',
             phone: '08 9000 0000',
@@ -1315,6 +1317,7 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
       link: REVIEW_LINK,
     }),
     askedAt: args.jobId === 'jp1' ? Date.now() - 3 * 24 * 60 * 60 * 1000 : null,
+    warnWithin: 'sixMonths',
     canAsk: true,
   }),
   'payments:forJob': (args: { jobId: string }) =>
