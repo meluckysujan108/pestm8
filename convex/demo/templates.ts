@@ -1226,7 +1226,7 @@ async function cloneBuiltin(
     terms: source.terms,
     print: source.print,
     // A creatable built-in, as `cloneBuiltin` takes: never 'custom'.
-    clonedFrom: sourceTemplateId as Exclude<TemplateId, 'custom'>,
+    clonedFrom: sourceTemplateId,
     createdByMembershipId: ownerId,
     createdAt: now,
     updatedAt: now,
