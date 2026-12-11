@@ -580,22 +580,34 @@ describe('the short link', () => {
       opens: { count: 0, lastAt: null },
     })
 
+    // Previews, an empty name, a look and a team member: each forwarded,
+    // none counted.
+    for (const not of [
+      { userAgent: IMESSAGE_PREVIEW },
+      { userAgent: '' },
+      { method: 'HEAD' },
+      { peek: true },
+    ]) {
+      const answer = await tap(s, code, not)
+      expect(answer.status).toBe(302)
+      expect(answer.headers.get('location')).toBe(LINK)
+    }
+    expect(await sheet(s, s.kevin, jobId)).toMatchObject({
+      opens: { count: 0, lastAt: null },
+    })
+
+    // A person's tap is.
     const answer = await tap(s, code)
     expect(answer.status).toBe(302)
     expect(answer.headers.get('location')).toBe(LINK)
     expect(answer.headers.get('referrer-policy')).toBe('no-referrer')
     expect(answer.headers.get('cache-control')).toBe('no-store')
+    expect(await sheet(s, s.kevin, jobId)).toMatchObject({
+      opens: { count: 1 },
+    })
 
-    // Previews, a look, a team member, and the same tap again: all still
-    // forwarded, none counted.
-    for (const not of [
-      { userAgent: IMESSAGE_PREVIEW },
-      { userAgent: '' },
-      { peek: true },
-      {},
-    ]) {
-      expect((await tap(s, code, not)).status).toBe(302)
-    }
+    // The same tap again within a minute is the same tap.
+    expect((await tap(s, code)).status).toBe(302)
     expect(await sheet(s, s.kevin, jobId)).toMatchObject({
       opens: { count: 1 },
     })
