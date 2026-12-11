@@ -572,6 +572,17 @@ function jobGet(args: { jobId: string }) {
           // (the viewer leading it is the owner in another's account).
           leadMembershipId: notLead ? 'm_kev' : row.assignedMembershipId,
           canStop: !notLead,
+          // A warranty inspection that follows a termite barrier: what the
+          // Repeats row says it follows, and what its visits are for.
+          jobType: row.jobType,
+          startedWith:
+            row.recurrenceId === 'r2'
+              ? {
+                  jobId: 'j_barrier',
+                  jobType: 'Termite Barrier',
+                  scheduledAt: row.scheduledAt - 365 * 24 * 60 * 60 * 1000,
+                }
+              : null,
         }
       : null,
     assignee: {

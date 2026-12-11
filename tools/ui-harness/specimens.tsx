@@ -76,6 +76,8 @@ import {
 } from '#/components/schedule/RecurringView'
 import { useBusinessDay } from '#/lib/useBusinessDay'
 import { JobDetailSheet } from '#/components/schedule/JobDetailSheet'
+import { MakeRecurringSheet } from '#/components/schedule/MakeRecurringSheet'
+import { RepeatJobTypeSheet } from '#/components/schedule/RepeatJobTypeSheet'
 import { JobActivitySection } from '#/components/schedule/JobActivity'
 import { ActivityFeed } from '#/components/settings/ActivityFeed'
 import type { ActivityFilters, ActivitySort } from '#/lib/activityView'
@@ -1666,6 +1668,48 @@ function ClientBusy() {
 }
 
 const JobDetailBusy = jobDetail(BUSY_JOB_ID)
+
+/**
+ * Make recurring on a termite barrier done 400 days ago (Dec 2026): what the
+ * repeats are for, and the repeat already missed, offered to book.
+ */
+function MakeRecurringLate() {
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <Header title="Schedule" />
+        <MakeRecurringSheet
+          open
+          onClose={() => {}}
+          businessId={bizId}
+          timezone={TZ}
+          job={{
+            _id: 'j_barrier' as never,
+            jobType: 'Termite Barrier',
+            price: 240000,
+            scheduledAt: Date.now() - 400 * 24 * 60 * 60 * 1000,
+          }}
+        />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+/** A running Recurring Job's service, being changed from one of its visits. */
+function RepeatJobType() {
+  return (
+    <Phone>
+      <Header title="Schedule" />
+      <RepeatJobTypeSheet
+        open
+        onClose={() => {}}
+        businessId={bizId}
+        recurrenceId={'r2' as never}
+        jobType="Termite Inspection"
+      />
+    </Phone>
+  )
+}
 
 /** The Recurring Job view's markup over the busy client's projections. */
 /** The Recurring Job page by service: one card per service, the weekly one
@@ -5564,6 +5608,8 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   jobdetailbusy: JobDetailBusy,
   recurringbusy: RecurringBusy,
   recurringservices: RecurringServicesBusy,
+  'makerecurring-late': MakeRecurringLate,
+  'repeat-jobtype': RepeatJobType,
   'schedule-day-filters': scheduleDayFilters(),
   'schedule-day-sorted': scheduleDayFilters({
     staff: 'all',

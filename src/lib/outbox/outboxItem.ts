@@ -63,7 +63,18 @@ export type BookingArgs = {
   notes?: string
   /** A one-off's only: a repeating service takes people visit by visit. */
   alsoGoing?: Array<Id<'memberships'>>
-  repeat: { count: number; unit: IntervalUnit } | null
+  /**
+   * How often, for a Recurring Job; and, when its repeats are for something
+   * other than this visit (a termite barrier, then its yearly warranty
+   * inspection), what they are for and cost (cents). Absent from a booking
+   * kept before repeats could differ: every visit is then this one.
+   */
+  repeat: {
+    count: number
+    unit: IntervalUnit
+    jobType?: string
+    price?: number
+  } | null
 }
 
 /** A booking ready to send: its site is one the server knows. */
@@ -847,6 +858,13 @@ export function bookingCall(
       anchorDate: job.scheduledAt,
       durationMinutes: job.durationMinutes,
       workOrder: job.workOrder,
+      // Only when asked for, so a series repeating its first visit never
+      // depends on a backend that knows them.
+      ...(recurrence.jobType !== undefined && {
+        repeatJobType: recurrence.jobType,
+      }),
+      ...(recurrence.jobType !== undefined &&
+        recurrence.price !== undefined && { repeatPrice: recurrence.price }),
       // The first visit's only (recurrences.create says why). No people
       // also going: a series takes them visit by visit.
       notes: job.notes,

@@ -225,6 +225,11 @@ export type NewJobFormValues = {
   alsoGoing: Array<string>
   repeats: boolean
   interval: IntervalDraft
+  /** What the repeats are for, when not this visit's services; none = the
+   * same (a termite barrier, then its warranty inspection). */
+  repeatJobTypes: Array<string>
+  /** Each repeat's price, with `repeatJobTypes` only; blank = this one's. */
+  repeatPrice: string
 }
 
 /**
@@ -249,7 +254,23 @@ export function bookingFromForm(
   // differ (a technician travelling, or simply a differently-configured
   // device) and would otherwise silently book the wrong instant.
   const scheduledAt = zonedDateTimeToUtc(form.day, hh, mm, at.timezone)
-  const repeat = form.repeats ? intervalFromDraft(form.interval) : null
+  const interval = form.repeats ? intervalFromDraft(form.interval) : null
+  // Only when it differs from this visit: a repeat of the same services is
+  // the series every booking was before (and sends what it always sent).
+  const repeatJobType = joinJobTypes(form.repeatJobTypes)
+  const repeatsOther =
+    repeatJobType !== '' && repeatJobType !== joinJobTypes(form.jobTypes)
+  const repeat =
+    interval === null
+      ? null
+      : {
+          ...interval,
+          ...(repeatsOther && { jobType: repeatJobType }),
+          ...(repeatsOther &&
+            form.repeatPrice.trim() !== '' && {
+              price: Math.round(Number(form.repeatPrice) * 100),
+            }),
+        }
   return {
     businessId: at.businessId,
     property:
@@ -371,5 +392,10 @@ export function formFromBooking(
       booking.repeat === null
         ? DEFAULT_INTERVAL
         : { count: String(booking.repeat.count), unit: booking.repeat.unit },
+    repeatJobTypes: splitJobTypes(booking.repeat?.jobType),
+    repeatPrice:
+      booking.repeat?.price === undefined
+        ? ''
+        : String(booking.repeat.price / 100),
   }
 }

@@ -54,6 +54,7 @@ import {
 } from './lib/jobStatus'
 import { moneyOnJob, paymentOnCard } from './lib/payments'
 import { hidePrices, redactJob } from './lib/prices'
+import { startedWithOf } from './lib/seriesStart'
 import { HORIZON_DAYS, intervalOf } from './lib/recurrence'
 import { contactPersonOf } from './lib/contactPerson'
 import type { RowScope } from './lib/capabilities'
@@ -1301,6 +1302,12 @@ export const get = query({
         // `frequency` enum instead.
         interval: intervalOf(recurrence),
         active: recurrence.active,
+        // What its visits are for now, which this one may not be (the
+        // termite barrier its warranty inspections follow), and the visit
+        // it started from when that was for something else, for "Follows
+        // Termite Barrier, 15 Jan 2026". Absent from a backend before them.
+        jobType: recurrence.jobType,
+        startedWith: await startedWithOf(ctx, recurrence),
         // Who leads it: the sheet names them where it can't offer the stop.
         leadMembershipId: recurrence.assignedMembershipId,
         // Stopping it ends the whole Recurring Job, so it asks what

@@ -1063,6 +1063,37 @@ const PLAN = {
     },
   },
   // New Job's start and end (25 Oct 2026: they were Start and Minutes).
+  'newjob-repeat-other': {
+    spec: 'newjob',
+    before: async (p) => {
+      await p.waitForTimeout(900)
+      await repeatEvery(p, '12', 'month')
+      await p
+        .getByRole('button', { name: 'Repeat visits are for another service' })
+        .click()
+      await p.waitForTimeout(300)
+      await p.getByRole('button', { name: 'Repeat visits are for' }).click()
+      const types = p.getByRole('dialog', { name: 'Repeat visits are for' })
+      await types.getByRole('checkbox', { name: 'Termite Inspection' }).click()
+      await types.getByRole('button', { name: 'Done' }).click()
+      await p.waitForTimeout(500)
+      await p.getByRole('group', { name: 'Repeat' }).scrollIntoViewIfNeeded()
+      await p.waitForTimeout(300)
+    },
+  },
+  'makerecurring-late': {
+    before: async (p) => {
+      await p.waitForTimeout(900)
+      await p.getByLabel('Repeat every', { exact: true }).fill('12')
+      await p.getByRole('button', { name: 'Repeat visits are for' }).click()
+      const types = p.getByRole('dialog', { name: 'Repeat visits are for' })
+      await types.getByRole('checkbox', { name: 'Termite Barrier' }).click()
+      await types.getByRole('checkbox', { name: 'Termite Inspection' }).click()
+      await types.getByRole('button', { name: 'Done' }).click()
+      await p.waitForTimeout(600)
+    },
+  },
+  'repeat-jobtype': { before: async (p) => p.waitForTimeout(900) },
   newjob: {
     before: async (p) => {
       await p.waitForTimeout(900)

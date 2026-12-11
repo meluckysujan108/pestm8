@@ -41,6 +41,8 @@ export function JobTypePicker({
   invalid,
   errorId,
   triggerRef,
+  label = 'Job type',
+  description = 'Tick every service on this job.',
 }: {
   /** The business's list (`useJobTypes`). */
   jobTypes: ReadonlyArray<JobTypeEntry>
@@ -49,6 +51,11 @@ export function JobTypePicker({
   invalid?: boolean
   errorId?: string
   triggerRef?: Ref<HTMLButtonElement>
+  /** The field's name and its list's title: "Repeat visits are for" where
+   * it picks what a Recurring Job's repeats are. */
+  label?: string
+  /** Under the list's title. */
+  description?: string
 }) {
   const options = jobTypes
     .filter((entry) => entry.offered)
@@ -63,11 +70,11 @@ export function JobTypePicker({
       options={options}
       allowCustom
       customLabel={(q) => `Use “${q}” on this job only`}
-      title="Job type"
-      description="Tick every service on this job."
+      title={label}
+      description={description}
       placeholder="Search or type a job type"
       emptyLabel="Choose one or more"
-      ariaLabel="Job type"
+      ariaLabel={label}
       invalid={invalid}
       errorId={errorId}
       triggerRef={triggerRef}

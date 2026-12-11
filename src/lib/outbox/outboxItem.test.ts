@@ -210,6 +210,35 @@ describe('the mutation a booking goes as', () => {
     expect(call.args).not.toHaveProperty('alsoGoing')
   })
 
+  test('repeats for something else go as the series’ service and price', () => {
+    const booking = bookingFor({
+      ...BLANK,
+      repeat: {
+        count: 12,
+        unit: 'month',
+        jobType: 'Termite Barrier 12-Month Warranty Inspection',
+        price: 0,
+      },
+    }) as SendableBooking
+    const call = bookingCall(booking)
+    expect(call.fn).toBe('recurrences.create')
+    expect(call.args).toMatchObject({
+      jobType: booking.jobType,
+      price: booking.price,
+      intervalCount: 12,
+      repeatJobType: 'Termite Barrier 12-Month Warranty Inspection',
+      repeatPrice: 0,
+    })
+  })
+
+  test('a price for the repeats never goes without their service', () => {
+    const booking = bookingFor({
+      ...BLANK,
+      repeat: { count: 3, unit: 'month', price: 5000 },
+    }) as SendableBooking
+    expect(bookingCall(booking).args).not.toHaveProperty('repeatPrice')
+  })
+
   test('the sheet’s own checks go to either mutation as given, and only when given (M7)', () => {
     const checks = {
       matchCheck: {
@@ -276,7 +305,12 @@ describe('the mutation a booking goes as', () => {
         ),
       ].sort()
     expect(sent({})).toEqual(declared(createJob))
-    expect(sent(SERIES)).toEqual(declared(createSeries))
+    // A series with repeats for another service, which sends their two.
+    expect(
+      sent({
+        repeat: { ...SERIES.repeat, jobType: 'Warranty Inspection', price: 0 },
+      }),
+    ).toEqual(declared(createSeries))
   })
 
   test('refuseBackfill goes only when asked', () => {

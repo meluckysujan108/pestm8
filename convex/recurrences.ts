@@ -17,10 +17,11 @@ import {
   initialJobStatus,
   setJobStatus,
 } from './lib/jobStatus'
-import { redactJob } from './lib/prices'
+import { hidePrices, redactJob } from './lib/prices'
 import { normaliseWorkOrder } from './lib/workOrder'
 import { normaliseJobNotes } from './lib/jobNotes'
 import { canonicalLabelFor } from './lib/jobTypeList'
+import { startedWithOf } from './lib/seriesStart'
 import { requireMembership } from './lib/access'
 import {
   checkClientRequestId,
@@ -40,6 +41,7 @@ import {
   firstVisitAt,
   intervalOf,
   isBackfill,
+  missedOccurrence,
   occurrencesFrom,
 } from './lib/recurrence'
 import {
@@ -239,6 +241,9 @@ export const services = query({
           jobType: r.jobType,
           interval: intervalOf(r),
           active: r.active,
+          // The visit it started from, when that was for something else:
+          // "Started with Termite Barrier" on a warranty inspection's card.
+          startedWith: await startedWithOf(ctx, r),
           propertyId: r.propertyId,
           ...(await place(r.propertyId)),
           assignedMembershipId: r.assignedMembershipId,
@@ -276,6 +281,17 @@ export const create = mutation({
     durationMinutes: v.number(),
     workOrder: v.optional(v.string()),
     /**
+     * What the visits after the first are for, when it isn't what the first
+     * is: a termite barrier booked today, then a "12-Month Warranty
+     * Inspection" every year (Terence, Dec 2026). `jobType` and `price` are
+     * then the first visit's only, and these are the series' — every visit
+     * it books from here. Absent, every visit is `jobType` at `price`, as
+     * before; a phone on an older build sends neither.
+     */
+    repeatJobType: v.optional(v.string()),
+    /** Cents; with `repeatJobType` only. Absent, the repeats cost `price`. */
+    repeatPrice: v.optional(v.number()),
+    /**
      * A note typed while booking. It goes on the FIRST visit only — a job's
      * note is about that visit (schema.ts), and the series copies no note onto
      * the rest. What every visit needs is a site note ("Before you arrive"),
@@ -307,6 +323,8 @@ export const create = mutation({
       refuseBackfill,
       matchCheck,
       siteCheck,
+      repeatJobType,
+      repeatPrice,
       ...args
     },
   ) => {
@@ -408,15 +426,24 @@ export const create = mutation({
     // (lib/clientRecord.ts), even when its first visit is in the past.
     await activateLeadAt(ctx, propertyId)
 
+    // In the business's own words, as jobs.create saves a job's.
+    const firstJobType = await canonicalLabelFor(
+      ctx,
+      args.businessId,
+      args.jobType,
+    )
+    const repeats = await repeatsOf(ctx, env, args.businessId, {
+      jobType: repeatJobType,
+      price: repeatPrice,
+    })
     const recurrenceId = await ctx.db.insert('recurrences', {
       businessId: args.businessId,
       propertyId,
       assignedMembershipId: args.assignedMembershipId,
       intervalCount: args.intervalCount,
       intervalUnit: args.intervalUnit,
-      // In the business's own words, as jobs.create saves a job's.
-      jobType: await canonicalLabelFor(ctx, args.businessId, args.jobType),
-      price: args.price,
+      jobType: repeats?.jobType ?? firstJobType,
+      price: repeats?.price ?? args.price,
       anchorDate: args.anchorDate,
       active: true,
       ...(workOrder !== undefined && { workOrder }),
@@ -431,12 +458,14 @@ export const create = mutation({
     // projects only the visits after it.
     const recurrence = await ctx.db.get(recurrenceId)
     if (recurrence && !isBackfill(recurrence.anchorDate, Date.now())) {
+      // What was booked for today, whatever the repeats are for.
       const visitId = await insertVisit(
         ctx,
         recurrence,
         recurrence.anchorDate,
         args.durationMinutes,
         'manual',
+        { jobType: firstJobType, price: args.price },
       )
       // Booked by hand, so its history starts with whoever booked it, as
       // a job's from New Job does — not as a visit the series put there.
@@ -536,6 +565,33 @@ export async function firstVisitOf(
 }
 
 /**
+ * What a series' repeats are for and cost, when asked for something other
+ * than the visit it starts from: the service in the business's own words
+ * (`canonicalLabelFor`), and the price only from someone who may see prices
+ * — anyone else's is a placeholder (jobs.create says why). Null when no
+ * service was given, which is every booking before this, and every phone
+ * still on an older build.
+ */
+async function repeatsOf(
+  ctx: MutationCtx,
+  env: WriteEnvelope,
+  businessId: Id<'businesses'>,
+  asked: { jobType?: string; price?: number },
+): Promise<{ jobType: string; price?: number } | null> {
+  const jobType = asked.jobType?.trim()
+  if (!jobType) return null
+  const price =
+    asked.price === undefined || hidePrices(env.caps) ? undefined : asked.price
+  if (price !== undefined && !(Number.isFinite(price) && price >= 0)) {
+    throw new ConvexError('INVALID_PRICE')
+  }
+  return {
+    jobType: await canonicalLabelFor(ctx, businessId, jobType),
+    ...(price !== undefined && { price: Math.round(price) }),
+  }
+}
+
+/**
  * A series changed inside someone else's account, on that account's record.
  * Nothing when the writer was working as themselves — see `recordOnBehalf`.
  */
@@ -593,6 +649,58 @@ export const setActive = mutation({
     } else {
       await stopSeries(ctx, env, recurrence)
     }
+  },
+})
+
+/**
+ * What a running series' visits are for, changed: a Recurring Job set up as
+ * "Termite Barrier" that is really the yearly warranty inspection. The
+ * series books the new service from here on, and so does every visit it
+ * projected that nobody has acted on yet (still `recurring`). A visit
+ * someone booked, finished, invoiced or cancelled keeps its own — that is
+ * what happened, or what was agreed with the client — and so does one in
+ * the Recycle bin. Each visit changed says so in its own Activity.
+ */
+export const setJobType = mutation({
+  args: {
+    businessId: v.id('businesses'),
+    recurrenceId: v.id('recurrences'),
+    jobType: v.string(),
+  },
+  handler: async (ctx, { businessId, recurrenceId, jobType: asked }) => {
+    const env = await requireWriteActor(ctx, businessId)
+
+    const recurrence = unbinned(await ctx.db.get(recurrenceId))
+    if (!recurrence || recurrence.businessId !== businessId) {
+      throw new ConvexError('NOT_FOUND')
+    }
+    await requireEditableSeries(ctx, env, recurrence)
+    if (!recurrence.active) throw new ConvexError('NOT_RECURRING')
+    if (!asked.trim()) throw new ConvexError('JOB_TYPE_REQUIRED')
+
+    const jobType = await canonicalLabelFor(ctx, businessId, asked)
+    if (jobType === recurrence.jobType) return { changed: 0 }
+
+    await ctx.db.patch(recurrenceId, { jobType })
+    await recordSeriesWrite(ctx, env, recurrenceId, 'recurrence.setJobType', {
+      from: recurrence.jobType,
+      to: jobType,
+    })
+
+    const by = writeAttribution(env.actor)
+    let changed = 0
+    const visits = await ctx.db
+      .query('jobs')
+      .withIndex('by_recurrence', (q) => q.eq('recurrenceId', recurrenceId))
+      .collect()
+    for (const visit of visits) {
+      if (visit.status !== 'recurring' || isBinned(visit)) continue
+      if (visit.jobType === jobType) continue
+      await ctx.db.patch(visit._id, { jobType })
+      await recordJobActivity(ctx, by, visit, 'job.update')
+      changed++
+    }
+    return { changed }
   },
 })
 
@@ -715,6 +823,9 @@ export async function insertVisit(
   scheduledAt: number,
   durationMinutes: number,
   origin: 'manual' | 'recurrence',
+  /** The first visit of a series booked for something else than its
+   * repeats (`recurrences.create`'s `repeatJobType`). */
+  own?: { jobType: string; price: number },
 ): Promise<Id<'jobs'>> {
   return ctx.db.insert('jobs', {
     // Which occurrence this is, kept even if the visit is later moved — see
@@ -723,8 +834,8 @@ export async function insertVisit(
     businessId: recurrence.businessId,
     propertyId: recurrence.propertyId,
     assignedMembershipId: recurrence.assignedMembershipId,
-    jobType: recurrence.jobType,
-    price: recurrence.price,
+    jobType: own?.jobType ?? recurrence.jobType,
+    price: own?.price ?? recurrence.price,
     scheduledAt,
     durationMinutes,
     status: initialJobStatus(origin),
@@ -876,10 +987,33 @@ export const convertJobToRecurring = mutation({
     jobId: v.id('jobs'),
     intervalCount: v.number(),
     intervalUnit,
+    /**
+     * What the repeats are for, when not what this job was: a termite
+     * barrier done, then a "12-Month Warranty Inspection" every year. The
+     * job itself keeps its own service. Absent, the repeats are this job's
+     * service at its price, as before.
+     */
+    jobType: v.optional(v.string()),
+    /** Cents; with `jobType` only. Absent, the repeats cost this job's. */
+    price: v.optional(v.number()),
+    /**
+     * Add the repeat already missed (`missedOccurrence`) as a visit to book,
+     * rather than start from the one after it. Absent or false, nothing is
+     * invented for a date gone, as the engine never does by itself.
+     */
+    addMissed: v.optional(v.boolean()),
   },
   handler: async (
     ctx,
-    { businessId, jobId, intervalCount, intervalUnit: unit },
+    {
+      businessId,
+      jobId,
+      intervalCount,
+      intervalUnit: unit,
+      jobType: repeatJobType,
+      price: repeatPrice,
+      addMissed,
+    },
   ) => {
     const interval: Interval = { count: intervalCount, unit }
     assertInterval(interval)
@@ -897,14 +1031,18 @@ export const convertJobToRecurring = mutation({
     await requireBookable(ctx, env, businessId, job.assignedMembershipId)
     await activateLeadAt(ctx, job.propertyId)
 
+    const repeats = await repeatsOf(ctx, env, businessId, {
+      jobType: repeatJobType,
+      price: repeatPrice,
+    })
     const recurrenceId = await ctx.db.insert('recurrences', {
       businessId,
       propertyId: job.propertyId,
       assignedMembershipId: job.assignedMembershipId,
       intervalCount,
       intervalUnit: unit,
-      jobType: job.jobType,
-      price: job.price,
+      jobType: repeats?.jobType ?? job.jobType,
+      price: repeats?.price ?? job.price,
       anchorDate: job.scheduledAt,
       active: true,
       // The job's work order becomes the series', so the visits projected
@@ -917,10 +1055,35 @@ export const convertJobToRecurring = mutation({
     // occupying the anchor occurrence and skips generating a duplicate for it.
     await ctx.db.patch(jobId, { recurrenceId, occurrenceAt: job.scheduledAt })
 
+    // The repeat already missed, added as a visit to book when asked: it
+    // shows with the overdue ones, as any projected visit nobody actioned
+    // does. Only when the series was booked now: a job made recurring late.
+    if (addMissed) {
+      const business = await ctx.db.get(businessId)
+      const recurrence = await ctx.db.get(recurrenceId)
+      const missed =
+        business &&
+        missedOccurrence(
+          { anchorDate: job.scheduledAt, ...interval },
+          business.timezone,
+          Date.now(),
+        )
+      if (recurrence && missed) {
+        await insertVisit(
+          ctx,
+          recurrence,
+          missed,
+          job.durationMinutes,
+          'recurrence',
+        )
+      }
+    }
+
     await materialiseOne(ctx, recurrenceId, job.durationMinutes)
     await recordSeriesWrite(ctx, env, recurrenceId, 'recurrence.convert', {
       jobId,
       interval: describeInterval(interval),
+      ...(repeats && { jobType: repeats.jobType }),
     })
     await recordJobActivity(
       ctx,
