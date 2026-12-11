@@ -1564,9 +1564,23 @@ export default defineSchema({
     /**
      * The business's own template, when `report` is 'custom'; never set
      * otherwise. Archived, it suggests nothing until it is back; deleted
-     * (`customTemplates.remove`), the service goes back to No report.
+     * (`customTemplates.remove`), the service goes back to `formToRestore`.
      */
     customTemplateId: v.optional(v.id('customReportTemplates')),
+    /**
+     * The standard form (or No report) this service made before one of the
+     * business's own templates was made its default from Templates
+     * (`setTemplateServices`). Taking that default away, or deleting the
+     * template, puts this back. Cleared whenever the form is set by hand.
+     */
+    replacedForm: v.optional(
+      v.union(
+        v.literal('serviceReport'),
+        v.literal('timberPestInspection'),
+        v.literal('termiteManagementCert'),
+        v.literal('none'),
+      ),
+    ),
     /**
      * Names it had before a rename or a merge, newest last, at most
      * MAX_FORMER_NAMES. A label still carrying one — a phone on last week's
@@ -2254,6 +2268,19 @@ export default defineSchema({
     // empty by design.
     terms: v.optional(v.any()),
     print: v.optional(printSpec),
+    /**
+     * The built-in this was made from (`cloneBuiltin`, kept by `duplicate`):
+     * how Templates says "Replaced by …" on that built-in and puts it back.
+     * Absent on a template made before 11 Dec 2026, or from scratch.
+     */
+    clonedFrom: v.optional(
+      v.union(
+        v.literal('treatmentRecord'),
+        v.literal('timberPestInspection'),
+        v.literal('termiteManagementCert'),
+        v.literal('serviceReport'),
+      ),
+    ),
     // Removes it from the "start a new report" picker only — has zero
     // effect on any report already referencing it. Mirrors how
     // `memberships.status` never hard-deletes ('removed' instead) and
@@ -2414,6 +2441,12 @@ export default defineSchema({
      * own `required` flags stand.
      */
     requiredSigners: v.optional(v.array(v.string())),
+    /**
+     * Left out of the "start a report" picker's Standard forms: a business
+     * that made its own version of a built-in. A service still producing it
+     * still suggests it, so a visit is never left without its form.
+     */
+    hidden: v.optional(v.boolean()),
     updatedByMembershipId: v.id('memberships'),
     updatedAt: v.number(),
   }).index('by_business_template', ['businessId', 'templateRef']),

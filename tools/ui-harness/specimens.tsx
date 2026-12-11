@@ -156,6 +156,7 @@ import { JobTimeFields, useJobTimes } from '#/components/schedule/JobTimeFields'
 import { ClientSheet } from '#/components/clients/ClientSheet'
 import { RecycleBinList } from '#/components/settings/RecycleBin'
 import { JobTypesSection } from '#/components/settings/JobTypesSection'
+import { TemplateServices } from '#/components/reports/TemplateServices'
 import { PaymentMethodsSection } from '#/components/settings/PaymentMethodsSection'
 import { ReviewSettingsSection } from '#/components/settings/ReviewSettingsSection'
 import { ReportSettingsForm } from '#/components/settings/ReportSettingsForm'
@@ -4781,6 +4782,30 @@ function JobTypes() {
   )
 }
 
+/** Templates → Edit on a built-in: the job types the copy is used for. */
+function TemplateServicesSpecimen() {
+  const [picked, setPicked] = useState<Array<string>>(['Ants', 'Bait Stations'])
+  return (
+    <Phone>
+      <div className="px-4 pt-4">
+        <h1 className="text-sheet-title text-ink">Edit Pest Service Report</h1>
+        <p className="mt-1 text-body text-muted">
+          You’ll edit your own version: change any question, answer or wording.
+          The standard form stays as it is, so reports already written on it are
+          unaffected.
+        </p>
+        <TemplateServices
+          businessId={bizId}
+          value={picked}
+          onChange={setPicked}
+          label="Use it for these job types"
+          templateNames={new Map([['ct_rodent', 'Rodent Bait Station Check']])}
+        />
+      </div>
+    </Phone>
+  )
+}
+
 /**
  * Settings → Payments: cheques turned off and the machine named, or (`one`)
  * the last way left on, whose switch can't go.
@@ -5439,6 +5464,7 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'team-member': TeamMember,
   'team-member-xero': TeamMemberXero,
   jobtypes: JobTypes,
+  'template-services': TemplateServicesSpecimen,
   'settings-payments': PaymentSettings,
   'settings-reviews': ReviewSettings,
   'settings-reviews-custom': ReviewSettingsCustom,

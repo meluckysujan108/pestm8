@@ -903,7 +903,7 @@ describe('a service on one of the business’s own templates', () => {
     })
   })
 
-  test('deleted, the service goes back to No report', async () => {
+  test('deleted, the service goes back to its standard form', async () => {
     const s = await setup()
     await policyOn(s)
     const customTemplateId = await template(s)
@@ -917,15 +917,20 @@ describe('a service on one of the business’s own templates', () => {
       businessId: s.businessId,
       templateId: customTemplateId,
     })
+    // The Service Report it made from the start, as taking a default away
+    // gives back (`formToRestore`), never No report — a job then waits for
+    // that form's report.
     const rodents = await entry(s, 'Rodents')
-    expect(rodents?.report).toBe('none')
+    expect(rodents?.report).toBe('serviceReport')
     expect(rodents).not.toHaveProperty('customTemplateId')
 
     const jobId = await book(s, 'Rodents', -1)
-    await s.owner.as.mutation(api.jobs.complete, {
-      businessId: s.businessId,
-      jobId,
-    })
+    await expect(
+      s.owner.as.mutation(api.jobs.complete, {
+        businessId: s.businessId,
+        jobId,
+      }),
+    ).rejects.toThrow(/REPORT_REQUIRED/)
   })
 })
 
@@ -1038,5 +1043,347 @@ describe('what the reviews found', () => {
       }),
     )
     expect(await label(s, jobId)).toBe('WASPS')
+  })
+})
+
+describe('a default set from Templates', () => {
+  const cloneRodents = (s: Setup, services: Array<string>) =>
+    s.owner.as.mutation(api.customTemplates.cloneBuiltin, {
+      businessId: s.businessId,
+      sourceTemplateId: 'serviceReport',
+      name: 'Our Service Report',
+      services,
+    })
+
+  const entryFor = async (s: Setup, name: string) =>
+    (await list(s)).find((e) => e.name === name)
+
+  test('cloning with services makes the copy their form', async () => {
+    const s = await setup()
+    const id = await cloneRodents(s, ['Rodents', 'ants'])
+    expect(await entryFor(s, 'Rodents')).toMatchObject({
+      report: 'custom',
+      customTemplateId: id,
+    })
+    expect(await entryFor(s, 'Ants')).toMatchObject({
+      report: 'custom',
+      customTemplateId: id,
+    })
+    // The rest are as they were.
+    expect(await entryFor(s, 'Wasps')).toMatchObject({
+      report: 'serviceReport',
+    })
+  })
+
+  test('cloning with no services leaves the list alone', async () => {
+    const s = await setup()
+    await cloneRodents(s, [])
+    expect(await list(s)).toEqual(
+      DEFAULT_JOB_TYPES.map((e) => ({ ...e })).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      ),
+    )
+  })
+
+  test('duplicating can hand services over too', async () => {
+    const s = await setup()
+    const first = await cloneRodents(s, ['Rodents'])
+    const copy = await s.owner.as.mutation(api.customTemplates.duplicate, {
+      businessId: s.businessId,
+      templateId: first,
+      name: 'Copy',
+      services: ['Rodents', 'Spiders'],
+    })
+    expect(await entryFor(s, 'Rodents')).toMatchObject({
+      customTemplateId: copy,
+    })
+    expect(await entryFor(s, 'Spiders')).toMatchObject({
+      customTemplateId: copy,
+    })
+  })
+
+  test('setServices is exact: one left out goes back to its standard form', async () => {
+    const s = await setup()
+    const id = await cloneRodents(s, ['Rodents', 'Termite Inspection'])
+    await s.owner.as.mutation(api.customTemplates.setServices, {
+      businessId: s.businessId,
+      templateId: id,
+      services: ['Rodents'],
+    })
+    expect(await entryFor(s, 'Rodents')).toMatchObject({ report: 'custom' })
+    const back = await entryFor(s, 'Termite Inspection')
+    expect(back).toMatchObject({ report: 'timberPestInspection' })
+    expect(back).not.toHaveProperty('customTemplateId')
+
+    await s.owner.as.mutation(api.customTemplates.setServices, {
+      businessId: s.businessId,
+      templateId: id,
+      services: [],
+    })
+    expect(await entryFor(s, 'Rodents')).toMatchObject({
+      report: 'serviceReport',
+    })
+  })
+
+  test('a service the built-ins never covered goes back to No report', async () => {
+    const s = await setup()
+    await s.owner.as.mutation(api.jobTypes.create, {
+      businessId: s.businessId,
+      name: 'Possums',
+      report: 'none',
+    })
+    const id = await cloneRodents(s, ['Possums'])
+    await s.owner.as.mutation(api.customTemplates.setServices, {
+      businessId: s.businessId,
+      templateId: id,
+      services: [],
+    })
+    expect(await entryFor(s, 'Possums')).toMatchObject({ report: 'none' })
+  })
+
+  test('a service that is not on the list is refused, and nothing changes', async () => {
+    const s = await setup()
+    await expect(cloneRodents(s, ['Dragons'])).rejects.toThrow(
+      /JOB_TYPE_NOT_FOUND/,
+    )
+    const id = await cloneRodents(s, [])
+    await expect(
+      s.owner.as.mutation(api.customTemplates.setServices, {
+        businessId: s.businessId,
+        templateId: id,
+        services: ['Rodents', 'Dragons'],
+      }),
+    ).rejects.toThrow(/JOB_TYPE_NOT_FOUND/)
+    expect(await entryFor(s, 'Rodents')).toMatchObject({
+      report: 'serviceReport',
+    })
+  })
+
+  test('an archived template cannot be made anyone’s form', async () => {
+    const s = await setup()
+    const id = await cloneRodents(s, [])
+    await s.owner.as.mutation(api.customTemplates.archive, {
+      businessId: s.businessId,
+      templateId: id,
+    })
+    await expect(
+      s.owner.as.mutation(api.customTemplates.setServices, {
+        businessId: s.businessId,
+        templateId: id,
+        services: ['Rodents'],
+      }),
+    ).rejects.toThrow(/TEMPLATE_ARCHIVED/)
+  })
+
+  test('only the owner sets a default', async () => {
+    const s = await setup()
+    const id = await cloneRodents(s, [])
+    await expect(
+      s.kevin.as.mutation(api.customTemplates.setServices, {
+        businessId: s.businessId,
+        templateId: id,
+        services: ['Rodents'],
+      }),
+    ).rejects.toThrow()
+    await expect(
+      s.kevin.as.mutation(api.customTemplates.cloneBuiltin, {
+        businessId: s.businessId,
+        sourceTemplateId: 'serviceReport',
+        name: 'x',
+        services: ['Rodents'],
+      }),
+    ).rejects.toThrow()
+  })
+})
+
+describe('making a built-in your own', () => {
+  const entryFor = async (s: Setup, name: string) =>
+    (await list(s)).find((e) => e.name === name)
+
+  const editBuiltin = (
+    s: Setup,
+    sourceTemplateId: 'serviceReport' | 'timberPestInspection',
+    services: Array<string>,
+    name = 'Ours',
+  ) =>
+    s.owner.as.mutation(api.customTemplates.cloneBuiltin, {
+      businessId: s.businessId,
+      sourceTemplateId,
+      name,
+      services,
+    })
+
+  test('the copy remembers its built-in, and a duplicate keeps it', async () => {
+    const s = await setup()
+    const id = await editBuiltin(s, 'serviceReport', [])
+    const copy = await s.owner.as.mutation(api.customTemplates.duplicate, {
+      businessId: s.businessId,
+      templateId: id,
+      name: 'Copy',
+    })
+    const rows = await s.t.run(async (ctx) => [
+      await ctx.db.get(id),
+      await ctx.db.get(copy),
+    ])
+    expect(rows.map((r) => r?.clonedFrom)).toEqual([
+      'serviceReport',
+      'serviceReport',
+    ])
+  })
+
+  test('taking a default away gives back the form the service made before', async () => {
+    const s = await setup()
+    // Set by hand to a form that is not its starting one.
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'timberPestInspection',
+    })
+    const id = await editBuiltin(s, 'serviceReport', ['Rodents'])
+    await s.owner.as.mutation(api.customTemplates.setServices, {
+      businessId: s.businessId,
+      templateId: id,
+      services: [],
+    })
+    expect(await entryFor(s, 'Rodents')).toMatchObject({
+      report: 'timberPestInspection',
+    })
+  })
+
+  test('moved from one of your own to another, it still goes back to the standard form', async () => {
+    const s = await setup()
+    const first = await editBuiltin(s, 'serviceReport', ['Ants'], 'First')
+    const second = await editBuiltin(s, 'serviceReport', ['Ants'], 'Second')
+    expect(await entryFor(s, 'Ants')).toMatchObject({
+      customTemplateId: second,
+    })
+    await s.owner.as.mutation(api.customTemplates.setServices, {
+      businessId: s.businessId,
+      templateId: second,
+      services: [],
+    })
+    expect(await entryFor(s, 'Ants')).toMatchObject({ report: 'serviceReport' })
+    expect(first).toBeDefined()
+  })
+
+  test('deleting a default puts its services back on their standard form, not No report', async () => {
+    const s = await setup()
+    const id = await editBuiltin(s, 'timberPestInspection', [
+      'Termite Inspection',
+    ])
+    await s.owner.as.mutation(api.customTemplates.remove, {
+      businessId: s.businessId,
+      templateId: id,
+    })
+    const back = await entryFor(s, 'Termite Inspection')
+    expect(back).toMatchObject({ report: 'timberPestInspection' })
+    expect(back).not.toHaveProperty('customTemplateId')
+  })
+
+  test('archiving a default keeps the services on it, to come back with it', async () => {
+    const s = await setup()
+    const id = await editBuiltin(s, 'serviceReport', ['Wasps'])
+    await s.owner.as.mutation(api.customTemplates.archive, {
+      businessId: s.businessId,
+      templateId: id,
+    })
+    expect(await entryFor(s, 'Wasps')).toMatchObject({
+      report: 'custom',
+      customTemplateId: id,
+    })
+  })
+
+  test('Restore standard form moves every copy’s services back and shows the built-in again', async () => {
+    const s = await setup()
+    const a = await editBuiltin(s, 'serviceReport', ['Ants', 'Rodents'], 'A')
+    await editBuiltin(s, 'serviceReport', ['Spiders'], 'B')
+    const timber = await editBuiltin(s, 'timberPestInspection', [
+      'Termite Inspection',
+    ])
+    await s.owner.as.mutation(api.templateSettings.setHidden, {
+      businessId: s.businessId,
+      templateRef: 'serviceReport',
+      hidden: true,
+    })
+
+    const { restored } = await s.owner.as.mutation(
+      api.customTemplates.restoreStandard,
+      { businessId: s.businessId, sourceTemplateId: 'serviceReport' },
+    )
+    expect(restored).toBe(3)
+    for (const name of ['Ants', 'Rodents', 'Spiders']) {
+      const entry = await entryFor(s, name)
+      expect(entry).toMatchObject({ report: 'serviceReport' })
+      expect(entry).not.toHaveProperty('customTemplateId')
+    }
+    // Another built-in's copy is left alone, and so are the copies.
+    expect(await entryFor(s, 'Termite Inspection')).toMatchObject({
+      customTemplateId: timber,
+    })
+    expect(await s.t.run((ctx) => ctx.db.get(a))).not.toBeNull()
+    const settings = await s.owner.as.query(api.templateSettings.get, {
+      businessId: s.businessId,
+      templateRef: 'serviceReport',
+    })
+    expect(settings?.hidden).toBeUndefined()
+  })
+
+  test('a form set by hand forgets what a default replaced', async () => {
+    const s = await setup()
+    const id = await editBuiltin(s, 'serviceReport', ['Rodents'])
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'custom',
+      customTemplateId: id,
+    })
+    const row = await s.t.run((ctx) =>
+      ctx.db
+        .query('jobTypes')
+        .withIndex('by_business_key', (q) =>
+          q.eq('businessId', s.businessId).eq('key', 'rodents'),
+        )
+        .unique(),
+    )
+    // Unchanged by hand (same form), so still remembered.
+    expect(row?.replacedForm).toBe('serviceReport')
+    await s.owner.as.mutation(api.jobTypes.update, {
+      businessId: s.businessId,
+      name: 'Rodents',
+      report: 'none',
+    })
+    const after = await s.t.run((ctx) => ctx.db.get(row!._id))
+    expect(after?.replacedForm).toBeUndefined()
+  })
+
+  test('hiding a built-in, and only an owner may', async () => {
+    const s = await setup()
+    await s.owner.as.mutation(api.templateSettings.setHidden, {
+      businessId: s.businessId,
+      templateRef: 'timberPestInspection',
+      hidden: true,
+    })
+    const rows = await s.owner.as.query(api.templateSettings.list, {
+      businessId: s.businessId,
+    })
+    expect(rows).toEqual([
+      expect.objectContaining({
+        templateRef: 'timberPestInspection',
+        hidden: true,
+      }),
+    ])
+    await expect(
+      s.kevin.as.mutation(api.templateSettings.setHidden, {
+        businessId: s.businessId,
+        templateRef: 'timberPestInspection',
+        hidden: false,
+      }),
+    ).rejects.toThrow()
+    await expect(
+      s.kevin.as.mutation(api.customTemplates.restoreStandard, {
+        businessId: s.businessId,
+        sourceTemplateId: 'serviceReport',
+      }),
+    ).rejects.toThrow()
   })
 })
