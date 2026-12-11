@@ -62,6 +62,7 @@ export function TemplateSettingsSheet({
     coverSubtitle: string
     formName: string
     requiredSigners: Array<string>
+    shown: boolean
   } | null>(null)
 
   const current = draft ?? {
@@ -74,18 +75,33 @@ export function TemplateSettingsSheet({
       saved?.requiredSigners ??
       signers.filter((field) => field.required).map((field) => field.slot)
     ).filter((slot) => technicianSlots.includes(slot)),
+    shown: saved?.hidden !== true,
   }
 
   const convexSet = useConvexMutation(api.templateSettings.set)
+  const convexHide = useConvexMutation(api.templateSettings.setHidden)
   const save = useMutation({
-    mutationFn: (args: {
+    mutationFn: async ({
+      shown,
+      ...args
+    }: {
       businessId: Id<'businesses'>
       templateRef: string
       coverTitle?: string
       coverSubtitle?: string
       formName?: string
       requiredSigners?: Array<string>
-    }) => convexSet(args),
+      shown: boolean
+    }) => {
+      await convexSet(args)
+      if (shown !== (saved?.hidden !== true)) {
+        await convexHide({
+          businessId: args.businessId,
+          templateRef: args.templateRef,
+          hidden: !shown,
+        })
+      }
+    },
     onSuccess: () => {
       setDraft(null)
       onClose()
@@ -126,6 +142,7 @@ export function TemplateSettingsSheet({
                 coverSubtitle: current.coverSubtitle,
                 formName: current.formName,
                 requiredSigners: current.requiredSigners,
+                shown: current.shown,
               })
             }
             className={`${PRIMARY_BUTTON} w-full`}
@@ -246,10 +263,31 @@ export function TemplateSettingsSheet({
             </>
           )}
 
+          <h3 className="section-label mt-4">Report picker</h3>
+          <button
+            type="button"
+            aria-pressed={current.shown}
+            onClick={() => update({ shown: !current.shown })}
+            className={`mt-1.5 flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left ${
+              current.shown
+                ? 'border-ink/15 bg-surface'
+                : 'border-hairline bg-surface-2'
+            }`}
+          >
+            <TickBox on={current.shown} />
+            <span className="min-w-0 flex-1 text-body text-ink">
+              Show when starting a report
+            </span>
+          </button>
+          <p className="mt-1.5 text-caption text-muted">
+            Off, it’s left out of the list of forms. A job type still on it
+            keeps suggesting it, so no visit is left without its form.
+          </p>
+
           <p className="mt-4 text-caption text-muted">
             Changing a question, an answer list or the printed wording is a
-            different thing: clone this form first, and your copy stops
-            receiving corrections to the original.
+            different thing: tap Edit to make your own version, and your copy
+            stops receiving corrections to the original.
           </p>
         </>
       )}

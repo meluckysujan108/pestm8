@@ -39,6 +39,7 @@ export function TemplatePicker({
   startingKey,
   onPick,
   canMakeTemplates,
+  hidden,
 }: {
   businessSlug: string
   standard: ReadonlyArray<PickerTemplate>
@@ -59,6 +60,8 @@ export function TemplatePicker({
   onPick: (template: PickerTemplate) => void
   /** "Make a new template", for whoever may (`templates.manage`). */
   canMakeTemplates: boolean
+  /** Standard forms the business left out of the picker, by key. */
+  hidden?: ReadonlySet<string>
 }) {
   const [query, setQuery] = useState('')
 
@@ -77,12 +80,14 @@ export function TemplatePicker({
     )
   }
 
-  const total = standard.length + yours.length
+  const total =
+    standard.filter((row) => !hidden?.has(row.key)).length + yours.length
   const sections = pickerSections({
     standard,
     yours,
     forServices,
     lastHere,
+    hidden,
     query,
   })
   const none =

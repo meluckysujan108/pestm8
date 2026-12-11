@@ -301,3 +301,32 @@ describe('the form last finished at the address', () => {
     ).toBeNull()
   })
 })
+
+describe('a standard form the business hid', () => {
+  const hidden = new Set([builtinKey('serviceReport')])
+
+  test('is left out of Standard forms', () => {
+    const sections = pickerSections({
+      standard,
+      yours,
+      forServices: [],
+      lastHere: null,
+      hidden,
+    })
+    expect(names(sections.standard)).toEqual(['Timber Pest Inspection'])
+    expect(names(sections.yours)).toHaveLength(2)
+  })
+
+  test('is still suggested where a service still makes it', () => {
+    const sections = pickerSections({
+      standard,
+      yours,
+      forServices: [{ templateId: 'serviceReport', services: ['Rodents'] }],
+      lastHere: null,
+      hidden,
+    })
+    expect(sections.suggested).toMatchObject([
+      { name: 'Pest Service Report', reasons: ['For Rodents'] },
+    ])
+  })
+})

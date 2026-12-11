@@ -39,7 +39,7 @@ export async function settingsFor(
   ctx: QueryCtx | MutationCtx,
   businessId: Id<'businesses'>,
   templateRef: string,
-): Promise<TemplateSettings | null> {
+): Promise<ReturnType<typeof project> | null> {
   const row = await ctx.db
     .query('templateSettings')
     .withIndex('by_business_template', (q) =>
@@ -119,6 +119,43 @@ export const set = mutation({
   },
 })
 
+/**
+ * Shows a built-in in the "start a report" picker, or leaves it out of the
+ * Standard forms there — for a business that made its own version of it. A
+ * service still producing the built-in still suggests it.
+ */
+export const setHidden = mutation({
+  args: {
+    businessId: v.id('businesses'),
+    templateRef: v.string(),
+    hidden: v.boolean(),
+  },
+  handler: async (ctx, { businessId, templateRef, hidden }) => {
+    const env = await requireActor(ctx, businessId)
+    requireCapability(env, 'templates.manage')
+    const owner = env.actor.real
+    const existing = await ctx.db
+      .query('templateSettings')
+      .withIndex('by_business_template', (q) =>
+        q.eq('businessId', businessId).eq('templateRef', templateRef),
+      )
+      .unique()
+    const patch = {
+      hidden: hidden ? true : undefined,
+      updatedByMembershipId: owner._id,
+      updatedAt: Date.now(),
+    }
+    if (existing) await ctx.db.patch(existing._id, patch)
+    else if (hidden) {
+      await ctx.db.insert('templateSettings', {
+        businessId,
+        templateRef,
+        ...patch,
+      })
+    }
+  },
+})
+
 function trimmed(value: string | undefined): string | undefined {
   const text = value?.trim()
   return text === undefined || text === '' ? undefined : text
@@ -126,10 +163,12 @@ function trimmed(value: string | undefined): string | undefined {
 
 function project(row: Doc<'templateSettings'>): TemplateSettings & {
   templateRef: string
+  hidden?: true
 } {
   return {
     templateRef: row.templateRef,
     print: row.print,
     requiredSigners: row.requiredSigners,
+    ...(row.hidden === true && { hidden: true as const }),
   }
 }

@@ -22,7 +22,11 @@ import { formatJobDate, formatTime } from '#/lib/format'
 import { visitChoices } from '#/lib/jobHistory'
 import { propertyOptions } from '#/lib/propertyOptions'
 import { CREATABLE_TEMPLATES } from '#/lib/reportTemplates'
-import { lastFinishedHere, pickerTemplates } from '#/lib/reportTemplates/picker'
+import {
+  builtinKey,
+  lastFinishedHere,
+  pickerTemplates,
+} from '#/lib/reportTemplates/picker'
 import type { PickerTemplate } from '#/lib/reportTemplates/picker'
 import { suggestReports } from '#/lib/reportTemplates/suggest'
 import { rq } from '#/lib/routeQueries'
@@ -177,6 +181,20 @@ export function NewReport({
       ? suggestReports(visitType, jobTypes.entries)
       : []
   const custom = useQuery(convexQuery(api.customTemplates.list, { businessId }))
+  // Standard forms the business left out of the picker (Templates). Until
+  // they are read, every one is offered: a form too many beats none.
+  const settings = useQuery(
+    convexQuery(api.templateSettings.list, { businessId }),
+  )
+  const hidden = useMemo(
+    () =>
+      new Set(
+        (settings.data ?? [])
+          .filter((row) => row.hidden)
+          .map((row) => builtinKey(row.templateRef)),
+      ),
+    [settings.data],
+  )
   const { standard, yours } = useMemo(
     () => pickerTemplates(CREATABLE_TEMPLATES, custom.data ?? []),
     [custom.data],
@@ -359,6 +377,7 @@ export function NewReport({
         yours={yours}
         forServices={forServices}
         lastHere={lastHere}
+        hidden={hidden}
         pending={pending}
         failed={custom.isError && custom.data === undefined}
         onRetry={() => void custom.refetch()}

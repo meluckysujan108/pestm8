@@ -9,8 +9,15 @@ import {
   getTemplate,
   sectionsOf,
 } from '../src/lib/reportTemplates'
-import { hasCapability, requireActor, requireCapability } from './lib/actor'
+import {
+  hasCapability,
+  requireActor,
+  requireCapability,
+  requireWriteActor,
+} from './lib/actor'
 import { jobTypeRows } from './lib/jobTypeList'
+import { formToRestore, setTemplateServices } from './jobTypes'
+import { recordAudit, forSelf } from './lib/audit'
 
 /** The 4 built-in ids — never `'custom'`, which only ever names a *resolved*
  * template, not a source one to clone from. */
@@ -277,7 +284,10 @@ export const get = query({
     // The draft is template administration: `templates.manage`, which a
     // switch drops, so an owner working inside a technician's account is
     // handed what that technician would be — the issued form.
-    const canEdit = hasCapability(await requireActor(ctx, businessId), 'templates.manage')
+    const canEdit = hasCapability(
+      await requireActor(ctx, businessId),
+      'templates.manage',
+    )
     const doc = await ctx.db.get(templateId)
     if (!doc || doc.businessId !== businessId) return null
 
@@ -327,10 +337,17 @@ export const cloneBuiltin = mutation({
     businessId: v.id('businesses'),
     sourceTemplateId: builtinTemplateId,
     name: v.string(),
+    /** Services (Settings → Job types) that should produce the copy. */
+    services: v.optional(v.array(v.string())),
   },
-  handler: async (ctx, { businessId, sourceTemplateId, name }) => {
-    const env = await requireActor(ctx, businessId)
+  handler: async (ctx, { businessId, sourceTemplateId, name, services }) => {
+    // Changing which form a service makes is a write to the service list, so
+    // it is checked as Settings → Job types checks it.
+    const env = services?.length
+      ? await requireWriteActor(ctx, businessId)
+      : await requireActor(ctx, businessId)
     requireCapability(env, 'templates.manage')
+    if (services?.length) requireCapability(env, 'business.manage')
     const membership = env.actor.real
     if (RETIRED_TEMPLATES.has(sourceTemplateId)) {
       throw new ConvexError('TEMPLATE_RETIRED')
@@ -338,7 +355,7 @@ export const cloneBuiltin = mutation({
     const source = getTemplate(sourceTemplateId)
 
     const now = Date.now()
-    return ctx.db.insert('customReportTemplates', {
+    const id = await ctx.db.insert('customReportTemplates', {
       businessId,
       name,
       shortName: source.shortName,
@@ -353,10 +370,13 @@ export const cloneBuiltin = mutation({
       // empty `boilerplate` — without these a clone would silently lose them.
       terms: source.terms,
       print: source.print,
+      clonedFrom: sourceTemplateId,
       createdByMembershipId: membership._id,
       createdAt: now,
       updatedAt: now,
     })
+    await linkServices(ctx, businessId, id, services, membership._id)
+    return id
   },
 })
 
@@ -367,10 +387,14 @@ export const duplicate = mutation({
     businessId: v.id('businesses'),
     templateId: v.id('customReportTemplates'),
     name: v.string(),
+    services: v.optional(v.array(v.string())),
   },
-  handler: async (ctx, { businessId, templateId, name }) => {
-    const env = await requireActor(ctx, businessId)
+  handler: async (ctx, { businessId, templateId, name, services }) => {
+    const env = services?.length
+      ? await requireWriteActor(ctx, businessId)
+      : await requireActor(ctx, businessId)
     requireCapability(env, 'templates.manage')
+    if (services?.length) requireCapability(env, 'business.manage')
     const membership = env.actor.real
 
     const source = await ctx.db.get(templateId)
@@ -379,7 +403,7 @@ export const duplicate = mutation({
     }
 
     const now = Date.now()
-    return ctx.db.insert('customReportTemplates', {
+    const id = await ctx.db.insert('customReportTemplates', {
       businessId,
       name,
       shortName: source.shortName,
@@ -389,36 +413,91 @@ export const duplicate = mutation({
       boilerplate: source.boilerplate,
       terms: source.terms,
       print: source.print,
+      ...(source.clonedFrom !== undefined && { clonedFrom: source.clonedFrom }),
       createdByMembershipId: membership._id,
       createdAt: now,
       updatedAt: now,
     })
+    await linkServices(ctx, businessId, id, services, membership._id)
+    return id
+  },
+})
+
+async function linkServices(
+  ctx: MutationCtx,
+  businessId: Id<'businesses'>,
+  templateId: Id<'customReportTemplates'>,
+  services: ReadonlyArray<string> | undefined,
+  by: Id<'memberships'>,
+) {
+  if (!services || services.length === 0) return
+  const template = await ctx.db.get(templateId)
+  if (template)
+    await setTemplateServices(ctx, businessId, template, services, by)
+}
+
+/**
+ * Sets which services produce this template — the business's "default" for
+ * them. Exactly these: one it produced before and is not listed goes back to
+ * its standard form, which is how a default is taken away. Owner only, as
+ * both the template and the service list are the owner's.
+ */
+export const setServices = mutation({
+  args: {
+    businessId: v.id('businesses'),
+    templateId: v.id('customReportTemplates'),
+    services: v.array(v.string()),
+  },
+  handler: async (ctx, { businessId, templateId, services }) => {
+    const env = await requireWriteActor(ctx, businessId)
+    requireCapability(env, 'templates.manage')
+    requireCapability(env, 'business.manage')
+    const template = await requireOwn(ctx, businessId, templateId)
+    await setTemplateServices(
+      ctx,
+      businessId,
+      template,
+      services,
+      env.actor.real._id,
+    )
   },
 })
 
 /** Removes it from the "start a new report" picker only — has zero effect
  * on any report already referencing it, draft or finalised. */
 export const archive = mutation({
-  args: { businessId: v.id('businesses'), templateId: v.id('customReportTemplates') },
+  args: {
+    businessId: v.id('businesses'),
+    templateId: v.id('customReportTemplates'),
+  },
   handler: async (ctx, { businessId, templateId }) => {
     requireCapability(await requireActor(ctx, businessId), 'templates.manage')
     const existing = await ctx.db.get(templateId)
     if (!existing || existing.businessId !== businessId) {
       throw new ConvexError('NOT_FOUND')
     }
-    await ctx.db.patch(templateId, { archivedAt: Date.now(), updatedAt: Date.now() })
+    await ctx.db.patch(templateId, {
+      archivedAt: Date.now(),
+      updatedAt: Date.now(),
+    })
   },
 })
 
 export const unarchive = mutation({
-  args: { businessId: v.id('businesses'), templateId: v.id('customReportTemplates') },
+  args: {
+    businessId: v.id('businesses'),
+    templateId: v.id('customReportTemplates'),
+  },
   handler: async (ctx, { businessId, templateId }) => {
     requireCapability(await requireActor(ctx, businessId), 'templates.manage')
     const existing = await ctx.db.get(templateId)
     if (!existing || existing.businessId !== businessId) {
       throw new ConvexError('NOT_FOUND')
     }
-    await ctx.db.patch(templateId, { archivedAt: undefined, updatedAt: Date.now() })
+    await ctx.db.patch(templateId, {
+      archivedAt: undefined,
+      updatedAt: Date.now(),
+    })
   },
 })
 
@@ -432,7 +511,10 @@ export const unarchive = mutation({
  * erasing history.
  */
 export const remove = mutation({
-  args: { businessId: v.id('businesses'), templateId: v.id('customReportTemplates') },
+  args: {
+    businessId: v.id('businesses'),
+    templateId: v.id('customReportTemplates'),
+  },
   handler: async (ctx, { businessId, templateId }) => {
     requireCapability(await requireActor(ctx, businessId), 'templates.manage')
     const existing = await ctx.db.get(templateId)
@@ -442,19 +524,23 @@ export const remove = mutation({
 
     const inUse = await ctx.db
       .query('reports')
-      .withIndex('by_custom_template', (q) => q.eq('customTemplateId', templateId))
+      .withIndex('by_custom_template', (q) =>
+        q.eq('customTemplateId', templateId),
+      )
       .first()
     if (inUse) throw new ConvexError('TEMPLATE_IN_USE')
 
     await ctx.db.delete(templateId)
-    // A service that produced it goes back to No report (Settings → Job
-    // types), rather than naming a template that is gone. Archived, it is
-    // kept: back from the archive, the service suggests it again.
+    // A service that produced it goes back to the form it made before it was
+    // made the default (`formToRestore`), as taking the default away does.
+    // Archived, it is kept: back from the archive, the service suggests it
+    // again.
     for (const row of await jobTypeRows(ctx, businessId)) {
       if (row.customTemplateId === templateId) {
         await ctx.db.patch(row._id, {
-          report: 'none',
+          report: formToRestore(row),
           customTemplateId: undefined,
+          replacedForm: undefined,
         })
       }
     }
@@ -533,5 +619,67 @@ export const update = mutation({
       byMembershipId: owner._id,
       at: now,
     })
+  },
+})
+
+/**
+ * "Restore standard form" on a built-in: every service whose form is one of
+ * the business's own copies of it goes back to the built-in itself, and the
+ * built-in is shown in the report picker again. The copies are kept, as they
+ * were — only what each service suggests changes.
+ */
+export const restoreStandard = mutation({
+  args: {
+    businessId: v.id('businesses'),
+    sourceTemplateId: builtinTemplateId,
+  },
+  handler: async (ctx, { businessId, sourceTemplateId }) => {
+    const env = await requireWriteActor(ctx, businessId)
+    requireCapability(env, 'templates.manage')
+    requireCapability(env, 'business.manage')
+    // Retired: no service can be put back on it (`checkedForm` refuses it).
+    if (
+      sourceTemplateId === 'treatmentRecord' ||
+      RETIRED_TEMPLATES.has(sourceTemplateId)
+    ) {
+      throw new ConvexError('TEMPLATE_RETIRED')
+    }
+    const by = env.actor.real._id
+
+    let restored = 0
+    for (const row of await jobTypeRows(ctx, businessId)) {
+      if (row.report !== 'custom' || row.customTemplateId === undefined)
+        continue
+      const template = await ctx.db.get(row.customTemplateId)
+      if (template?.clonedFrom !== sourceTemplateId) continue
+      await ctx.db.patch(row._id, {
+        report: sourceTemplateId,
+        customTemplateId: undefined,
+        replacedForm: undefined,
+      })
+      restored += 1
+      await recordAudit(ctx, forSelf(by), {
+        businessId,
+        action: 'jobType.update',
+        entityType: 'jobTypes',
+        entityId: row._id,
+        meta: { report: sourceTemplateId },
+      })
+    }
+
+    const settings = await ctx.db
+      .query('templateSettings')
+      .withIndex('by_business_template', (q) =>
+        q.eq('businessId', businessId).eq('templateRef', sourceTemplateId),
+      )
+      .unique()
+    if (settings?.hidden) {
+      await ctx.db.patch(settings._id, {
+        hidden: undefined,
+        updatedByMembershipId: by,
+        updatedAt: Date.now(),
+      })
+    }
+    return { restored }
   },
 })
