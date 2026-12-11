@@ -325,8 +325,9 @@ export const update = mutation({
     }
     await ctx.db.patch(row._id, {
       // An unset `customTemplateId` clears it: a service moved off its own
-      // template keeps no stale pointer to it.
-      ...(reportChanged && form),
+      // template keeps no stale pointer to it. Set by hand, the form it had
+      // before a default from Templates is no longer what to go back to.
+      ...(reportChanged && { ...form, replacedForm: undefined }),
       ...(renamed && {
         name: next,
         key: nextKey,
@@ -514,6 +515,94 @@ async function requireOwner(
   return env.actor.real._id
 }
 
+/**
+ * Makes a business's own template the form for exactly these services — the
+ * "default" an owner sets from Templates.
+ *
+ * A service in `services` now produces the template, and remembers the
+ * standard form it made before (`replacedForm`). A service that produced it
+ * and is not listed goes back to that form (`formToRestore`), so this is
+ * also how a default is taken away. Nothing a job or a finished report says
+ * changes: only what a service suggests from here on.
+ *
+ * Returns how many services changed, so a no-op writes nothing.
+ */
+export async function setTemplateServices(
+  ctx: MutationCtx,
+  businessId: Id<'businesses'>,
+  template: Doc<'customReportTemplates'>,
+  services: ReadonlyArray<string>,
+  by: Id<'memberships'>,
+): Promise<number> {
+  if (services.length > 0 && template.archivedAt !== undefined) {
+    throw new ConvexError('TEMPLATE_ARCHIVED')
+  }
+  const rows = await ensureRows(ctx, businessId)
+  const wanted = new Set<Id<'jobTypes'>>()
+  for (const raw of services) {
+    const entry = findJobType(entriesOf(rows), raw)
+    const row = entry && rows.find((r) => r.key === jobTypeKey(entry.name))
+    if (!row || row.archivedAt !== undefined) {
+      throw new ConvexError('JOB_TYPE_NOT_FOUND')
+    }
+    wanted.add(row._id)
+  }
+
+  let changed = 0
+  for (const row of rows) {
+    const isNow =
+      row.report === 'custom' && row.customTemplateId === template._id
+    if (wanted.has(row._id) && !isNow) {
+      await ctx.db.patch(row._id, {
+        report: 'custom',
+        customTemplateId: template._id,
+        // What to go back to: the standard form it made, or, moved here from
+        // another of the business's own, whatever that one would have gone
+        // back to.
+        replacedForm: row.report === 'custom' ? formToRestore(row) : row.report,
+      })
+      changed += 1
+      await recordAudit(ctx, forSelf(by), {
+        businessId,
+        action: 'jobType.update',
+        entityType: 'jobTypes',
+        entityId: row._id,
+        meta: { report: 'custom', customTemplateId: template._id },
+      })
+    } else if (!wanted.has(row._id) && isNow) {
+      const report = formToRestore(row)
+      await ctx.db.patch(row._id, {
+        report,
+        customTemplateId: undefined,
+        replacedForm: undefined,
+      })
+      changed += 1
+      await recordAudit(ctx, forSelf(by), {
+        businessId,
+        action: 'jobType.update',
+        entityType: 'jobTypes',
+        entityId: row._id,
+        meta: { report },
+      })
+    }
+  }
+  return changed
+}
+
+/**
+ * The form a service goes back to when its own template is taken away: the
+ * one it made before (`replacedForm`), else what the built-in list gives a
+ * service of that name, else No report.
+ */
+export function formToRestore(
+  row: Pick<Doc<'jobTypes'>, 'key' | 'replacedForm'>,
+): Exclude<Doc<'jobTypes'>['report'], 'custom'> {
+  if (row.replacedForm !== undefined) return row.replacedForm
+  const standard = DEFAULT_JOB_TYPES.find((e) => jobTypeKey(e.name) === row.key)
+  const report = standard?.report ?? 'none'
+  return report === 'custom' ? 'none' : report
+}
+
 function checkedName(raw: string): string {
   const problem = jobTypeNameProblem(raw)
   if (problem) throw new ConvexError(problem)
@@ -584,7 +673,7 @@ function findRow(
  * The business's rows, writing the built-in nine first if it has none — the
  * first change a business makes is to a list that is then wholly its own.
  */
-async function ensureRows(
+export async function ensureRows(
   ctx: MutationCtx,
   businessId: Id<'businesses'>,
 ): Promise<Array<Doc<'jobTypes'>>> {

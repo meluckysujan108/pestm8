@@ -115,6 +115,7 @@ export function pickerSections({
   yours,
   forServices,
   lastHere,
+  hidden,
   query = '',
 }: {
   standard: ReadonlyArray<PickerTemplate>
@@ -123,6 +124,12 @@ export function pickerSections({
   forServices: ReadonlyArray<ReportSuggestion>
   /** The template last finished here, and the words that say so. */
   lastHere: { key: string; reason: string } | null
+  /**
+   * Standard forms the business left out of the picker (Templates → a
+   * built-in's Settings), by key. Still suggested where a service makes one
+   * or it was last used here: a visit is never left without its form.
+   */
+  hidden?: ReadonlySet<string>
   query?: string
 }): PickerSections {
   const offered = new Map(
@@ -159,7 +166,7 @@ export function pickerSections({
   return {
     suggested: suggested.filter(matches),
     yours: rest(yours),
-    standard: rest(standard),
+    standard: rest(standard).filter((row) => !hidden?.has(row.key)),
   }
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { createFileRoute, notFound } from '@tanstack/react-router'
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { createFileRoute, Link, notFound } from '@tanstack/react-router'
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { convexQuery } from '@convex-dev/react-query'
 import { api } from '../../../../../convex/_generated/api'
 import { PageHeader } from '#/components/shell/PageHeader'
@@ -10,7 +10,9 @@ import type { Id } from '../../../../../convex/_generated/dataModel'
 import type { SectionDef } from '#/lib/reportTemplates'
 import { useCan } from '#/lib/access'
 
-export const Route = createFileRoute('/$businessSlug/reports/templates/$templateId')({
+export const Route = createFileRoute(
+  '/$businessSlug/reports/templates/$templateId',
+)({
   component: TemplateDetailPage,
 })
 
@@ -29,6 +31,22 @@ function TemplateDetailPage() {
       templateId: templateId as Id<'customReportTemplates'>,
     }),
   )
+
+  // Which job types start it: its "default for", said where it is edited.
+  const { data: jobTypes } = useQuery(
+    convexQuery(
+      api.jobTypes.manage,
+      canManageTemplates ? { businessId: business._id } : 'skip',
+    ),
+  )
+  const defaultFor = (jobTypes?.types ?? [])
+    .filter(
+      (type) =>
+        type.offered &&
+        type.report === 'custom' &&
+        type.customTemplateId === templateId,
+    )
+    .map((type) => type.name)
 
   if (!canManageTemplates) {
     return (
@@ -60,7 +78,8 @@ function TemplateDetailPage() {
       shortName: template.draft?.shortName ?? template.shortName,
       legalBasis: template.draft?.legalBasis ?? template.legalBasis,
       blurb: template.draft?.blurb ?? template.blurb,
-      sections: (template.draft?.sections ?? template.sections) as Array<SectionDef>,
+      sections: (template.draft?.sections ??
+        template.sections) as Array<SectionDef>,
       boilerplate: template.draft?.boilerplate ?? template.boilerplate,
     },
   }
@@ -74,6 +93,23 @@ function TemplateDetailPage() {
         title={template.name}
       />
 
+      {jobTypes && (
+        <div className="px-4 pt-4">
+          <p className="text-caption text-ink-2">
+            {defaultFor.length > 0
+              ? `Default for ${defaultFor.join(', ')}. `
+              : 'Not the default for any job type yet. '}
+            <Link
+              to="/$businessSlug/reports/templates"
+              params={{ businessSlug: business.slug }}
+              className="font-semibold text-blue"
+            >
+              Change on Templates
+            </Link>
+          </p>
+        </div>
+      )}
+
       {template.hasUnpublishedChanges && (
         <div className="px-4 pt-4">
           <p className="rounded-xl border border-hairline bg-surface px-3 py-2 text-caption text-muted">
@@ -86,8 +122,8 @@ function TemplateDetailPage() {
       {template.archivedAt && (
         <div className="px-4 pt-4">
           <p className="rounded-xl border border-amber-line bg-amber-bg px-3 py-2 text-caption text-amber-ink">
-            This template is archived — it no longer appears when starting a
-            new report, but any report already using it is unaffected.
+            This template is archived — it no longer appears when starting a new
+            report, but any report already using it is unaffected.
           </p>
         </div>
       )}

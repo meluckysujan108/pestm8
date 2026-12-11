@@ -161,8 +161,36 @@ open.
 
 ## Business-authored templates
 
-An owner never edits a built-in. "Editing" one clones it
-(`customTemplates.cloneBuiltin`) into a `customReportTemplates` row they own.
+An owner never edits a built-in in place. **Edit** on a built-in (Templates)
+clones it (`customTemplates.cloneBuiltin`) into a `customReportTemplates` row
+they own, which records the built-in in `clonedFrom` (kept by `duplicate`).
+
+### Defaults: which job types start a template
+
+A business's "default template" for a job type is that job type's own form
+(`jobTypes.report` / `customTemplateId`, Settings → Job types). There is no
+default flag on a template. Templates sets it three ways, all through
+`setTemplateServices` in `convex/jobTypes.ts`:
+
+- **Edit** on a built-in, with the job types that make the built-in now
+  ticked: `cloneBuiltin({ services })`. Ticked by default, the built-in is also
+  hidden from the report picker (`templateSettings.setHidden`).
+- **Duplicate** with job types: `duplicate({ services })`.
+- **Default for…** on a custom template: `customTemplates.setServices`, which
+  is exact — a job type left out goes back.
+
+Each job type moved onto a template remembers the form it made before
+(`jobTypes.replacedForm`). Taking the default away, or deleting the template,
+puts that back (`formToRestore`: `replacedForm`, else the built-in list's form
+for that name, else No report). Setting a job type's form by hand clears it.
+Archiving keeps the job types on the template, to come back with it; the page
+asks first. **Restore standard form** on a built-in
+(`customTemplates.restoreStandard`) moves every job type on one of its copies
+back to it and shows it in the picker again; the copies are kept.
+
+A hidden built-in (`templateSettings.hidden`) is left out of the picker's
+Standard forms only: a job type still on it, or the address's last form, still
+suggests it (`pickerSections`' `hidden`).
 
 Saving and issuing are **different acts**:
 
