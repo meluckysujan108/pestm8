@@ -45,6 +45,7 @@ import { Route as BusinessSlugSettingsDetailsRouteImport } from './routes/$busin
 import { Route as BusinessSlugSettingsInstallRouteImport } from './routes/$businessSlug/settings/install'
 import { Route as BusinessSlugSettingsJobTypesRouteImport } from './routes/$businessSlug/settings/job-types'
 import { Route as BusinessSlugSettingsPaymentsRouteImport } from './routes/$businessSlug/settings/payments'
+import { Route as BusinessSlugSettingsReviewsRouteImport } from './routes/$businessSlug/settings/reviews'
 import { Route as BusinessSlugSettingsSignInRouteImport } from './routes/$businessSlug/settings/sign-in'
 import { Route as BusinessSlugSettingsSignatureRouteImport } from './routes/$businessSlug/settings/signature'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -257,6 +258,12 @@ const BusinessSlugSettingsPaymentsRoute =
     path: '/settings/payments',
     getParentRoute: () => BusinessSlugRouteRoute,
   } as any)
+const BusinessSlugSettingsReviewsRoute =
+  BusinessSlugSettingsReviewsRouteImport.update({
+    id: '/settings/reviews',
+    path: '/settings/reviews',
+    getParentRoute: () => BusinessSlugRouteRoute,
+  } as any)
 const BusinessSlugSettingsSignInRoute =
   BusinessSlugSettingsSignInRouteImport.update({
     id: '/settings/sign-in',
@@ -385,6 +392,7 @@ export interface FileRoutesByFullPath {
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
+  '/$businessSlug/settings/reviews': typeof BusinessSlugSettingsReviewsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
   '/$businessSlug/settings/signature': typeof BusinessSlugSettingsSignatureRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -438,6 +446,7 @@ export interface FileRoutesByTo {
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
+  '/$businessSlug/settings/reviews': typeof BusinessSlugSettingsReviewsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
   '/$businessSlug/settings/signature': typeof BusinessSlugSettingsSignatureRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -493,6 +502,7 @@ export interface FileRoutesById {
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
+  '/$businessSlug/settings/reviews': typeof BusinessSlugSettingsReviewsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
   '/$businessSlug/settings/signature': typeof BusinessSlugSettingsSignatureRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -549,6 +559,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
     | '/$businessSlug/settings/payments'
+    | '/$businessSlug/settings/reviews'
     | '/$businessSlug/settings/sign-in'
     | '/$businessSlug/settings/signature'
     | '/api/auth/$'
@@ -602,6 +613,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
     | '/$businessSlug/settings/payments'
+    | '/$businessSlug/settings/reviews'
     | '/$businessSlug/settings/sign-in'
     | '/$businessSlug/settings/signature'
     | '/api/auth/$'
@@ -656,6 +668,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
     | '/$businessSlug/settings/payments'
+    | '/$businessSlug/settings/reviews'
     | '/$businessSlug/settings/sign-in'
     | '/$businessSlug/settings/signature'
     | '/api/auth/$'
@@ -949,6 +962,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BusinessSlugSettingsPaymentsRouteImport
       parentRoute: typeof BusinessSlugRouteRoute
     }
+    '/$businessSlug/settings/reviews': {
+      id: '/$businessSlug/settings/reviews'
+      path: '/settings/reviews'
+      fullPath: '/$businessSlug/settings/reviews'
+      preLoaderRoute: typeof BusinessSlugSettingsReviewsRouteImport
+      parentRoute: typeof BusinessSlugRouteRoute
+    }
     '/$businessSlug/settings/sign-in': {
       id: '/$businessSlug/settings/sign-in'
       path: '/settings/sign-in'
@@ -1096,6 +1116,7 @@ interface BusinessSlugRouteRouteChildren {
   BusinessSlugSettingsInstallRoute: typeof BusinessSlugSettingsInstallRoute
   BusinessSlugSettingsJobTypesRoute: typeof BusinessSlugSettingsJobTypesRoute
   BusinessSlugSettingsPaymentsRoute: typeof BusinessSlugSettingsPaymentsRoute
+  BusinessSlugSettingsReviewsRoute: typeof BusinessSlugSettingsReviewsRoute
   BusinessSlugSettingsSignInRoute: typeof BusinessSlugSettingsSignInRoute
   BusinessSlugSettingsSignatureRoute: typeof BusinessSlugSettingsSignatureRoute
   BusinessSlugAnalyticsIndexRoute: typeof BusinessSlugAnalyticsIndexRoute
@@ -1136,6 +1157,7 @@ const BusinessSlugRouteRouteChildren: BusinessSlugRouteRouteChildren = {
   BusinessSlugSettingsInstallRoute: BusinessSlugSettingsInstallRoute,
   BusinessSlugSettingsJobTypesRoute: BusinessSlugSettingsJobTypesRoute,
   BusinessSlugSettingsPaymentsRoute: BusinessSlugSettingsPaymentsRoute,
+  BusinessSlugSettingsReviewsRoute: BusinessSlugSettingsReviewsRoute,
   BusinessSlugSettingsSignInRoute: BusinessSlugSettingsSignInRoute,
   BusinessSlugSettingsSignatureRoute: BusinessSlugSettingsSignatureRoute,
   BusinessSlugAnalyticsIndexRoute: BusinessSlugAnalyticsIndexRoute,

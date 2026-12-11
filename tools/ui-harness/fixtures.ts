@@ -19,6 +19,10 @@ import { openWorkFixture, resolveSiteBook } from './siteWorkFixtures'
 import { resolveSheetCheckBook, sheetCheckMutation } from './sheetCheckFixtures'
 import { clientFacets } from '../../convex/lib/clientFacets'
 import { dayKeyOf } from '../../convex/lib/dates'
+import {
+  DEFAULT_REVIEW_MESSAGE,
+  fillReviewMessage,
+} from '../../convex/lib/reviews'
 import { XERO_FIXTURES, XERO_LIVE, XERO_MUTATIONS } from './xeroFixtures'
 import {
   paymentsForJob,
@@ -306,7 +310,13 @@ export const state = {
    * Rodents visit today, and a bait-station check finished there last
    * visit. */
   reportPicker: false,
+  /** Settings → Reviews with the owner's own words and a link that isn't
+   * Google's (`reviews:settings`). */
+  reviewsCustom: false,
 }
+
+/** A Business Profile's review link, as Settings → Reviews keeps it. */
+const REVIEW_LINK = 'https://g.page/r/CdEfGh12345/review'
 
 /** The visit and the last report New report's picker reads at the address. */
 export function reportPickerVisit() {
@@ -1263,6 +1273,50 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
           methods: ['cash', 'card', 'bankTransfer', 'other'],
           cardMachine: 'Square',
         },
+  // Settings → Reviews: the standard message and the Business Profile's
+  // link, or the owner's own words.
+  'reviews:settings': () =>
+    state.reviewsCustom
+      ? {
+          link: 'https://www.productreview.com.au/listings/coastal-pest',
+          message:
+            'Hi {first name}! Thanks for having us out. Tell us how we did: {link} — {technician}, {business}',
+          standard: false,
+          sample: {
+            business: 'Coastal Pest',
+            phone: '08 9000 0000',
+            technician: 'Terence',
+          },
+        }
+      : {
+          link: REVIEW_LINK,
+          message: DEFAULT_REVIEW_MESSAGE,
+          standard: true,
+          sample: {
+            business: 'Coastal Pest',
+            phone: '08 9000 0000',
+            technician: 'Terence',
+          },
+        },
+  // The client sheet's Review texts switch shows once the business offers
+  // them.
+  'reviews:offered': () => true,
+  // A done job's Google review: Lee Thomas not yet asked (jp3), and the
+  // paid job's client asked three days ago (jp1), which is amber.
+  'reviews:forJob': (args: { jobId: string }) => ({
+    kind: 'ready',
+    clientId: 'c_review',
+    to: { name: 'Lee Thomas', phone: '0412 345 678' },
+    body: fillReviewMessage(DEFAULT_REVIEW_MESSAGE, {
+      'first name': 'Lee',
+      business: 'Coastal Pest',
+      technician: 'Terence',
+      phone: '08 9000 0000',
+      link: REVIEW_LINK,
+    }),
+    askedAt: args.jobId === 'jp1' ? Date.now() - 3 * 24 * 60 * 60 * 1000 : null,
+    canAsk: true,
+  }),
   'payments:forJob': (args: { jobId: string }) =>
     paymentsForJob({
       jobId:

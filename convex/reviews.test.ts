@@ -1,0 +1,443 @@
+/// <reference types="vite/client" />
+import { describe, expect, test } from 'vitest'
+import { api } from './_generated/api'
+import {
+  createActor,
+  createBusiness,
+  joinBusiness,
+  testApp,
+} from '../test/harness'
+import { DEFAULT_REVIEW_MESSAGE } from './lib/reviews'
+import type { Id } from './_generated/dataModel'
+import type { TestActor } from '../test/harness'
+
+/**
+ * Asking a client for a Google review (convex/reviews.ts): the owner's
+ * settings, what the job sheet offers once a job is done, the line it
+ * leaves in the job's History, and a client who wants no more.
+ *
+ * Terence owns Coastal Pest. Kevin is a subcontractor who leads the job at
+ * Jane Nguyen's. Jo is another subcontractor, not on it.
+ */
+
+const DAY = 24 * 60 * 60 * 1000
+const LINK = 'https://g.page/r/CdEfGh12345/review'
+
+async function setup() {
+  const t = testApp()
+  const terence = await createActor(t, {
+    email: 'terence@pestm8.test',
+    name: 'Terence Walsh',
+  })
+  const { businessId, ownerMembershipId } = await createBusiness(t, terence)
+  const kevin = await createActor(t, {
+    email: 'kevin@pestm8.test',
+    name: 'Kevin Edgar',
+  })
+  const kevinId = await joinBusiness(
+    t,
+    terence,
+    kevin,
+    businessId,
+    'subcontractor',
+  )
+  const jo = await createActor(t, { email: 'jo@pestm8.test', name: 'Jo' })
+  await joinBusiness(t, terence, jo, businessId, 'subcontractor')
+  const { clientId, propertyId } = await t.run(async (ctx) => {
+    const now = Date.now()
+    await ctx.db.patch(businessId, { phone: '08 9000 0000' })
+    const janeId = await ctx.db.insert('clients', {
+      businessId,
+      kind: 'person',
+      name: 'Jane Nguyen',
+      phone: '0412 345 678',
+      createdAt: now,
+      updatedAt: now,
+    })
+    const siteId = await ctx.db.insert('properties', {
+      businessId,
+      clientId: janeId,
+      addressLine: '12 Wattle Street',
+      suburb: 'Bayswater',
+      state: 'WA',
+      postcode: '6053',
+      createdAt: now,
+    })
+    return { clientId: janeId, propertyId: siteId }
+  })
+  return {
+    t,
+    terence,
+    kevin,
+    jo,
+    businessId,
+    ownerId: ownerMembershipId,
+    kevinId,
+    clientId,
+    propertyId,
+  }
+}
+
+type Setup = Awaited<ReturnType<typeof setup>>
+
+/** Kevin's job at Jane's, done unless asked otherwise. */
+async function kevinsJob(
+  s: Setup,
+  opts: { done?: boolean; propertyId?: Id<'properties'> } = {},
+) {
+  const jobId = await s.terence.as.mutation(api.jobs.create, {
+    businessId: s.businessId,
+    propertyId: opts.propertyId ?? s.propertyId,
+    assignedMembershipId: s.kevinId,
+    jobType: 'General Pest Control',
+    price: 19500,
+    scheduledAt: Date.now() - DAY,
+    durationMinutes: 60,
+  })
+  if (opts.done !== false) {
+    await s.kevin.as.mutation(api.jobs.complete, {
+      businessId: s.businessId,
+      jobId,
+    })
+  }
+  return jobId
+}
+
+function turnOn(s: Setup, message = DEFAULT_REVIEW_MESSAGE) {
+  return s.terence.as.mutation(api.reviews.saveSettings, {
+    businessId: s.businessId,
+    link: LINK,
+    message,
+  })
+}
+
+function sheet(s: Setup, who: TestActor, jobId: Id<'jobs'>) {
+  return who.as.query(api.reviews.forJob, { businessId: s.businessId, jobId })
+}
+
+function ask(s: Setup, who: TestActor, jobId: Id<'jobs'>) {
+  return who.as.mutation(api.reviews.recordAsk, {
+    businessId: s.businessId,
+    jobId,
+  })
+}
+
+describe('Settings → Reviews', () => {
+  test('starts with no link and the standard message', async () => {
+    const s = await setup()
+    expect(
+      await s.terence.as.query(api.reviews.settings, {
+        businessId: s.businessId,
+      }),
+    ).toEqual({
+      link: '',
+      message: DEFAULT_REVIEW_MESSAGE,
+      standard: true,
+      sample: {
+        business: 'Coastal Pest',
+        phone: '08 9000 0000',
+        technician: 'Terence',
+      },
+    })
+  })
+
+  test('is the owner’s alone', async () => {
+    const s = await setup()
+    await expect(
+      s.kevin.as.query(api.reviews.settings, { businessId: s.businessId }),
+    ).rejects.toThrow('NO_ACCESS')
+    await expect(
+      s.kevin.as.mutation(api.reviews.saveSettings, {
+        businessId: s.businessId,
+        link: LINK,
+        message: DEFAULT_REVIEW_MESSAGE,
+      }),
+    ).rejects.toThrow('NO_ACCESS')
+  })
+
+  test('refuses what could never be texted', async () => {
+    const s = await setup()
+    const save = (link: string, message: string) =>
+      s.terence.as.mutation(api.reviews.saveSettings, {
+        businessId: s.businessId,
+        link,
+        message,
+      })
+    await expect(
+      save('g.page/r/x/review', DEFAULT_REVIEW_MESSAGE),
+    ).rejects.toThrow('INVALID_LINK')
+    await expect(save(LINK, 'Please review us')).rejects.toThrow(
+      'MESSAGE_NO_LINK',
+    )
+    await expect(save(LINK, 'Hi {name}: {link}')).rejects.toThrow(
+      'MESSAGE_UNKNOWN_FILL_IN',
+    )
+    await expect(save(LINK, '  ')).rejects.toThrow('MESSAGE_BLANK')
+  })
+
+  test('keeps the owner’s words, and the standard message as absent', async () => {
+    const s = await setup()
+    await turnOn(s, 'Thanks {first name}! {link}')
+    let business = await s.t.run((ctx) => ctx.db.get(s.businessId))
+    expect(business).toMatchObject({
+      reviewLink: LINK,
+      reviewMessage: 'Thanks {first name}! {link}',
+    })
+
+    await turnOn(s)
+    business = await s.t.run((ctx) => ctx.db.get(s.businessId))
+    expect(business?.reviewMessage).toBeUndefined()
+  })
+
+  test('a blank link turns review texts off', async () => {
+    const s = await setup()
+    await turnOn(s)
+    await s.terence.as.mutation(api.reviews.saveSettings, {
+      businessId: s.businessId,
+      link: ' ',
+      message: DEFAULT_REVIEW_MESSAGE,
+    })
+    const jobId = await kevinsJob(s)
+    expect(await sheet(s, s.terence, jobId)).toEqual({
+      kind: 'notSetUp',
+      canSetUp: true,
+    })
+  })
+})
+
+describe('the job sheet', () => {
+  test('before a link is set, offers set-up to the owner only', async () => {
+    const s = await setup()
+    const jobId = await kevinsJob(s)
+    expect(await sheet(s, s.terence, jobId)).toEqual({
+      kind: 'notSetUp',
+      canSetUp: true,
+    })
+    expect(await sheet(s, s.kevin, jobId)).toEqual({
+      kind: 'notSetUp',
+      canSetUp: false,
+    })
+  })
+
+  test('writes the text in the words of whoever holds the phone', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const jobId = await kevinsJob(s)
+
+    expect(await sheet(s, s.kevin, jobId)).toEqual({
+      kind: 'ready',
+      clientId: s.clientId,
+      to: { name: 'Jane Nguyen', phone: '0412 345 678' },
+      body: `Hi Jane, thanks for choosing Coastal Pest. If you have a minute, an honest Google review would really help us: ${LINK} — Kevin, Coastal Pest 08 9000 0000. Reply STOP to opt out.`,
+      askedAt: null,
+      canAsk: true,
+    })
+    const owners = await sheet(s, s.terence, jobId)
+    expect(owners?.kind === 'ready' && owners.body).toContain(
+      '— Terence, Coastal Pest',
+    )
+  })
+
+  test('greets a business reached on its own line as “there”', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const propertyId = await s.t.run(async (ctx) => {
+      const now = Date.now()
+      const clientId = await ctx.db.insert('clients', {
+        businessId: s.businessId,
+        kind: 'business',
+        name: 'Acme Strata',
+        phone: '0498 765 432',
+        createdAt: now,
+        updatedAt: now,
+      })
+      return ctx.db.insert('properties', {
+        businessId: s.businessId,
+        clientId,
+        addressLine: '1 Hay Street',
+        suburb: 'Perth',
+        state: 'WA',
+        postcode: '6000',
+        createdAt: now,
+      })
+    })
+    const jobId = await kevinsJob(s, { propertyId })
+    const read = await sheet(s, s.kevin, jobId)
+    expect(read?.kind === 'ready' && read.body).toMatch(/^Hi there, /)
+  })
+
+  test('says so when the number is a landline', async () => {
+    const s = await setup()
+    await turnOn(s)
+    await s.t.run((ctx) => ctx.db.patch(s.clientId, { phone: '08 9123 4567' }))
+    const jobId = await kevinsJob(s)
+    expect(await sheet(s, s.kevin, jobId)).toEqual({
+      kind: 'noMobile',
+      name: 'Jane Nguyen',
+      hasPhone: true,
+      askedAt: null,
+      canAsk: true,
+    })
+  })
+
+  test('is nothing to someone who cannot open the job', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const jobId = await kevinsJob(s)
+    expect(await sheet(s, s.jo, jobId)).toBeNull()
+    await expect(ask(s, s.jo, jobId)).rejects.toThrow()
+  })
+})
+
+describe('recording an ask', () => {
+  test('waits until the job is done', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const jobId = await kevinsJob(s, { done: false })
+    await expect(ask(s, s.kevin, jobId)).rejects.toThrow('JOB_NOT_DONE')
+  })
+
+  test('leaves a line in the job’s History and marks the client asked', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const jobId = await kevinsJob(s)
+
+    const { askedAt } = await ask(s, s.kevin, jobId)
+
+    const history = await s.terence.as.query(api.jobActivity.list, {
+      businessId: s.businessId,
+      jobId,
+    })
+    expect(history?.entries[0]).toMatchObject({
+      action: 'review.ask',
+      by: { name: 'Kevin Edgar' },
+      reviewTo: 'Jane Nguyen',
+      changes: [],
+    })
+    const client = await s.t.run((ctx) => ctx.db.get(s.clientId))
+    expect(client?.reviewAskedAt).toBe(askedAt)
+
+    // The next job at Jane's says she was asked.
+    const next = await kevinsJob(s)
+    expect(await sheet(s, s.terence, next)).toMatchObject({
+      kind: 'ready',
+      askedAt,
+    })
+
+    // Found under Settings → Activity's "Review texts".
+    const topics = await s.t.run((ctx) =>
+      ctx.db
+        .query('jobActivityTopics')
+        .withIndex('by_businessId_and_topic_and_at', (q) =>
+          q.eq('businessId', s.businessId).eq('topic', 'review'),
+        )
+        .collect(),
+    )
+    expect(topics).toHaveLength(1)
+  })
+
+  test('the same ask twice in a minute is one line', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const jobId = await kevinsJob(s)
+    const first = await ask(s, s.kevin, jobId)
+    const second = await ask(s, s.kevin, jobId)
+    expect(second.askedAt).toBe(first.askedAt)
+
+    // Later, it is a new ask.
+    await s.t.run(async (ctx) => {
+      const line = await ctx.db
+        .query('jobActivity')
+        .withIndex('by_jobId_and_at', (q) => q.eq('jobId', jobId))
+        .order('desc')
+        .first()
+      await ctx.db.patch('jobActivity', line!._id, {
+        at: first.askedAt - 2 * 60_000,
+      })
+    })
+    await ask(s, s.kevin, jobId)
+    const history = await s.kevin.as.query(api.jobActivity.list, {
+      businessId: s.businessId,
+      jobId,
+    })
+    expect(
+      history?.entries.filter((e) => e.action === 'review.ask'),
+    ).toHaveLength(2)
+  })
+
+  test('another of the client’s jobs asked a moment later gets its own line', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const first = await kevinsJob(s)
+    const second = await kevinsJob(s)
+    await ask(s, s.kevin, first)
+    await ask(s, s.kevin, second)
+    const history = await s.kevin.as.query(api.jobActivity.list, {
+      businessId: s.businessId,
+      jobId: second,
+    })
+    expect(history?.entries[0]).toMatchObject({ action: 'review.ask' })
+  })
+
+  test('is refused without a link', async () => {
+    const s = await setup()
+    const jobId = await kevinsJob(s)
+    await expect(ask(s, s.kevin, jobId)).rejects.toThrow('REVIEWS_NOT_SET_UP')
+  })
+})
+
+describe('whether review texts are offered', () => {
+  test('is yes once a link is saved, for anyone in the business', async () => {
+    const s = await setup()
+    const offered = () =>
+      s.kevin.as.query(api.reviews.offered, { businessId: s.businessId })
+    expect(await offered()).toBe(false)
+    await turnOn(s)
+    expect(await offered()).toBe(true)
+  })
+})
+
+describe('a client who wants no more', () => {
+  test('anyone who can see them stops the texts; only a manager restarts them', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const jobId = await kevinsJob(s)
+    const set = (who: TestActor, wanted: boolean) =>
+      who.as.mutation(api.reviews.setReviewTexts, {
+        businessId: s.businessId,
+        clientId: s.clientId,
+        wanted,
+      })
+
+    await set(s.kevin, false)
+    expect(await sheet(s, s.kevin, jobId)).toMatchObject({
+      kind: 'textsOff',
+      clientName: 'Jane Nguyen',
+      canAllow: false,
+    })
+    await expect(ask(s, s.kevin, jobId)).rejects.toThrow('REVIEW_TEXTS_OFF')
+
+    await expect(set(s.kevin, true)).rejects.toThrow('NO_ACCESS')
+    expect(await sheet(s, s.terence, jobId)).toMatchObject({
+      kind: 'textsOff',
+      canAllow: true,
+    })
+    await set(s.terence, true)
+    expect(await sheet(s, s.kevin, jobId)).toMatchObject({ kind: 'ready' })
+  })
+
+  test('stopping twice keeps the first day', async () => {
+    const s = await setup()
+    const set = () =>
+      s.kevin.as.mutation(api.reviews.setReviewTexts, {
+        businessId: s.businessId,
+        clientId: s.clientId,
+        wanted: false,
+      })
+    await set()
+    const first = await s.t.run((ctx) => ctx.db.get(s.clientId))
+    await set()
+    const second = await s.t.run((ctx) => ctx.db.get(s.clientId))
+    expect(second?.reviewTextsOffAt).toBe(first?.reviewTextsOffAt)
+  })
+})

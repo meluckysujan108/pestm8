@@ -1,0 +1,215 @@
+import { EXTENSION, checkPhone, nationalDigits } from './phone'
+
+/**
+ * Asking a client for a Google review (convex/reviews.ts): the business's
+ * link and words, the message they make for one client, and the text that
+ * opens on the technician's phone with it written.
+ *
+ * Shared with the app, which shows Settings → Reviews' preview from the same
+ * words the job sheet sends, and checks a link as it is typed the way the
+ * server will when it is saved.
+ *
+ * PestM8 sends nothing itself. The text opens in the phone's own Messages,
+ * from the technician's own number, and they press Send. A server-sent text
+ * would need a registered sender ID (ACMA's register, from 1 July 2026) and
+ * a paid gateway; a text from the person who was just at the door is also
+ * the one a client answers.
+ */
+
+/** The fill-ins a message may use, as the owner types them. */
+export const REVIEW_FILL_INS = [
+  'first name',
+  'business',
+  'technician',
+  'phone',
+  'link',
+] as const
+
+export type ReviewFillIn = (typeof REVIEW_FILL_INS)[number]
+
+/**
+ * The standard message. It names the business and how to reach it, and says
+ * how to stop more: a review request is likely a commercial message under
+ * the Spam Act 2003 even when a person sends it by hand. It asks for an
+ * honest review of everyone, never a good one, and offers nothing for it:
+ * Google bans both, and the ACCC fined Meriton A$3m for steering review
+ * invitations away from unhappy customers.
+ */
+export const DEFAULT_REVIEW_MESSAGE =
+  'Hi {first name}, thanks for choosing {business}. If you have a minute, an honest Google review would really help us: {link} — {technician}, {business} {phone}. Reply STOP to opt out.'
+
+/** Long enough for a real link and a few sentences, short enough to read
+ * on a lock screen. */
+export const MAX_REVIEW_MESSAGE_LENGTH = 600
+export const MAX_REVIEW_LINK_LENGTH = 300
+
+/** "{ First Name }" as well as "{first name}": the owner types these. */
+const FILL_IN = /\{\s*([^{}]*?)\s*\}/g
+
+/** Hosts a Google review link is served from: the Business Profile's own
+ * short link (g.page/r/…/review), a Maps share link, or the long form. */
+const GOOGLE_HOSTS = [
+  'g.page',
+  'g.co',
+  'goo.gl',
+  'maps.app.goo.gl',
+  'google.com',
+  'google.com.au',
+  'search.google.com',
+  'business.google.com',
+  'maps.google.com',
+  'maps.google.com.au',
+]
+
+export type ReviewLinkCheck =
+  | { level: 'ok' }
+  /** Refused: it can never open. `fix` is the same with https:// in front,
+   * where that is all it was missing. */
+  | { level: 'error'; reason: 'notLink' | 'tooLong'; fix?: string }
+  /** Saved if the owner wants it: it opens, but not on Google. */
+  | { level: 'warning'; reason: 'notGoogle' }
+
+/** Whether a link can be texted to a client, and whether it is Google's. */
+export function checkReviewLink(raw: string): ReviewLinkCheck {
+  const link = raw.trim()
+  if (link.length > MAX_REVIEW_LINK_LENGTH) {
+    return { level: 'error', reason: 'tooLong' }
+  }
+  const url = parseWebAddress(link)
+  if (url === null) {
+    const fixed = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(link)
+      ? parseWebAddress(`https://${link}`)
+      : null
+    return fixed
+      ? { level: 'error', reason: 'notLink', fix: fixed.href }
+      : { level: 'error', reason: 'notLink' }
+  }
+  const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  const google = GOOGLE_HOSTS.some(
+    (known) => host === known || host.endsWith(`.${known}`),
+  )
+  return google ? { level: 'ok' } : { level: 'warning', reason: 'notGoogle' }
+}
+
+/** An http(s) address with a real host, or null. */
+function parseWebAddress(text: string): URL | null {
+  if (!/^https?:\/\//i.test(text) || /\s/.test(text)) return null
+  try {
+    const url = new URL(text)
+    return url.hostname.includes('.') ? url : null
+  } catch {
+    return null
+  }
+}
+
+export type ReviewMessageCheck =
+  | { ok: true }
+  | { ok: false; reason: 'blank' | 'tooLong' | 'noLink' }
+  | { ok: false; reason: 'unknownFillIn'; fillIn: string }
+
+/** Whether a message can be sent: it has the link, and nothing in braces
+ * that isn't a fill-in, which would reach the client as typed. */
+export function checkReviewMessage(raw: string): ReviewMessageCheck {
+  const message = raw.trim()
+  if (message === '') return { ok: false, reason: 'blank' }
+  if (message.length > MAX_REVIEW_MESSAGE_LENGTH) {
+    return { ok: false, reason: 'tooLong' }
+  }
+  let hasLink = false
+  for (const match of message.matchAll(FILL_IN)) {
+    const name = fillInName(match[1])
+    if (name === null) {
+      return { ok: false, reason: 'unknownFillIn', fillIn: match[0] }
+    }
+    if (name === 'link') hasLink = true
+  }
+  return hasLink ? { ok: true } : { ok: false, reason: 'noLink' }
+}
+
+function fillInName(words: string): ReviewFillIn | null {
+  const name = words.toLowerCase().replace(/\s+/g, ' ')
+  return (REVIEW_FILL_INS as ReadonlyArray<string>).includes(name)
+    ? (name as ReviewFillIn)
+    : null
+}
+
+/** A message as kept: trimmed, its lines' ends tidied, and absent where it
+ * is the standard one, so a later change to the standard reaches it. */
+export function keptReviewMessage(raw: string): string | undefined {
+  const message = raw
+    .trim()
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .join('\n')
+  return message === DEFAULT_REVIEW_MESSAGE ? undefined : message
+}
+
+/**
+ * The message for one client: each fill-in replaced, and the spaces and
+ * punctuation an empty one leaves tidied away ("Pest M8 ." where the
+ * business has no phone).
+ */
+export function fillReviewMessage(
+  template: string,
+  values: Record<ReviewFillIn, string>,
+): string {
+  return template
+    .replace(FILL_IN, (whole, words: string) => {
+      const name = fillInName(words)
+      return name === null ? whole : values[name].trim()
+    })
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([.,!?;:])/g, '$1')
+    .split('\n')
+    .map((line) => line.trim())
+    .join('\n')
+    .trim()
+}
+
+/** Words that come before a name, never a name to greet someone by. */
+const TITLES = /^(mr|mrs|ms|miss|mx|dr|prof)\.?$/i
+
+/**
+ * What to call someone after "Hi": their first name ("Jan" for Jan Morris),
+ * or the whole name where the first word isn't one ("Mr Smith", "J.
+ * Nguyen"), or "there" for a business, which has no first name.
+ */
+export function greetingName(name: string, isPerson: boolean): string {
+  const whole = name.trim().replace(/\s+/g, ' ')
+  if (!isPerson || whole === '') return 'there'
+  const first = whole.split(' ')[0]
+  if (TITLES.test(first) || first.length < 2 || first.endsWith('.')) {
+    return whole
+  }
+  return first
+}
+
+/** Whether a number can take a text: a mobile, or one from abroad, which is
+ * trusted as typed. A landline or a 13 number can't. */
+export function canTakeText(phone: string | undefined): boolean {
+  if (phone === undefined || phone.trim() === '') return false
+  const kind = checkPhone(phone).kind
+  return kind === 'mobile' || kind === 'international'
+}
+
+/**
+ * The link that opens Messages with the text written and addressed:
+ * `sms:0412345678?&body=…`. The `?&` is what both iPhone and Android read
+ * as the start of the body. An Australian number is dialled as it would be
+ * from here ("+61 (0)412…" and "412 345 678" both become 0412345678, as
+ * `checkPhone` reads them); one from abroad as typed; an extension never.
+ */
+export function smsHref(phone: string, body: string): string {
+  return `sms:${textNumber(phone)}?&body=${encodeURIComponent(body)}`
+}
+
+function textNumber(phone: string): string {
+  const number = phone.replace(EXTENSION, '')
+  const national = nationalDigits(number)
+  if (national === null) return number.replace(/[^\d+]/g, '')
+  return /^4\d{8}$/.test(national) ? `0${national}` : national
+}
+
+/** How long after an ask the job sheet says it was recent: twice in half a
+ * year is as often as a client should be asked. */
+export const RECENT_ASK_MS = 182 * 24 * 60 * 60 * 1000

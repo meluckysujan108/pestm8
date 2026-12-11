@@ -535,6 +535,29 @@ describe('merging one client into another', () => {
     }
   }, 30_000)
 
+  test('a STOP to review texts on B goes to A, from its first day; the later ask is kept', async () => {
+    const s = await setup()
+    const a = await addClient(s, { name: 'Jane Nguyen', clientNumber: 21 })
+    const b = await addClient(s, { name: 'J Nguyen', clientNumber: 22 })
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch('clients', a, {
+        reviewTextsOffAt: 3_000,
+        reviewAskedAt: 1_000,
+      })
+      await ctx.db.patch('clients', b, {
+        reviewTextsOffAt: 2_000,
+        reviewAskedAt: 4_000,
+      })
+    })
+
+    await merge(s, s.terence, b, a)
+
+    expect(await clientRow(s, a)).toMatchObject({
+      reviewTextsOffAt: 2_000,
+      reviewAskedAt: 4_000,
+    })
+  }, 30_000)
+
   test('B’s contact person stays one when A has none; tags past the limit are left off rather than refused', async () => {
     const s = await setup()
     const many = Array.from({ length: MAX_TAGS - 2 }, (_, i) => `Tag ${i}`)

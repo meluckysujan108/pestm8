@@ -174,6 +174,15 @@ const JobPaymentSection = lazy(() =>
   loadPayment().then((m) => ({ default: m.JobPaymentSection })),
 )
 
+/** The Google review section, loaded on demand for the same reason: only a
+ * job that is done shows it. */
+const JobReviewSection = lazy(() =>
+  import('./JobReview').then((m) => ({ default: m.JobReviewSection })),
+)
+
+/** A job is asked about once done, as `reviews.recordAsk` requires. */
+const REVIEWABLE = new Set(['completed', 'invoiced', 'paid'])
+
 /**
  * Edit → Client details and Property details: the client sheet's own forms
  * (JobRecordEdit), loaded on demand for the same reason, and asked for as a
@@ -1222,6 +1231,17 @@ function JobDetailBody({
                 canDeposit={canDeposit}
               />
             </Suspense>
+            {/* Once the work is done: a text asking for a Google review. */}
+            {REVIEWABLE.has(job.status) && (
+              <Suspense fallback={null}>
+                <JobReviewSection
+                  businessId={businessId}
+                  businessSlug={businessSlug}
+                  jobId={job._id}
+                  timezone={timezone}
+                />
+              </Suspense>
+            )}
             {/* The job's own facts, one row each. Price, the work order and
                 "One-off" used to take a card apiece. */}
             <Section label="Details" flush>

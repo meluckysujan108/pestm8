@@ -24,6 +24,7 @@ export const ACTIVITY_TOPICS = [
   'details',
   'bin',
   'recurring',
+  'review',
 ] as const satisfies ReadonlyArray<ActivityTopic>
 
 /** What the action itself is about, before its changes say any more. */
@@ -49,6 +50,7 @@ const ACTION_TOPICS: Record<JobActivityAction, ReadonlyArray<ActivityTopic>> = {
   'membership.takeOff': ['people'],
   'bin.delete': ['bin'],
   'bin.restore': ['bin'],
+  'review.ask': ['review'],
 }
 
 /** What each kind of change is about. */

@@ -157,6 +157,7 @@ import { ClientSheet } from '#/components/clients/ClientSheet'
 import { RecycleBinList } from '#/components/settings/RecycleBin'
 import { JobTypesSection } from '#/components/settings/JobTypesSection'
 import { PaymentMethodsSection } from '#/components/settings/PaymentMethodsSection'
+import { ReviewSettingsSection } from '#/components/settings/ReviewSettingsSection'
 import { ReportSettingsForm } from '#/components/settings/ReportSettingsForm'
 import { BusinessSection } from '#/components/settings/BusinessSection'
 import { LicenceFields } from '#/components/settings/LicenceFields'
@@ -4810,6 +4811,36 @@ function PaymentSettingsOne() {
   return <PaymentSettings one />
 }
 
+/**
+ * Settings → Reviews: the Business Profile's link and the standard message,
+ * or (`custom`) the owner's own words and a link that isn't Google's.
+ */
+function ReviewSettings({ custom = false }: { custom?: boolean } = {}) {
+  state.reviewsCustom = custom
+  return (
+    <Phone>
+      <header className="chrome-blur sticky top-0 z-30 border-b border-hairline px-4 pb-3 pt-3">
+        <BackLink
+          to="/$businessSlug/settings"
+          params={{ businessSlug: 'demo' }}
+        >
+          Settings
+        </BackLink>
+        <h1 className="truncate text-page-title text-ink">Reviews</h1>
+      </header>
+      <AccessProvider businessId={bizId}>
+        <SettingsBody>
+          <ReviewSettingsSection businessId={bizId} />
+        </SettingsBody>
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+function ReviewSettingsCustom() {
+  return <ReviewSettings custom />
+}
+
 function RecycleBin() {
   return (
     <Phone>
@@ -5409,6 +5440,8 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'team-member-xero': TeamMemberXero,
   jobtypes: JobTypes,
   'settings-payments': PaymentSettings,
+  'settings-reviews': ReviewSettings,
+  'settings-reviews-custom': ReviewSettingsCustom,
   'settings-payments-one': PaymentSettingsOne,
   install: Install,
   'install-settings': InstallSettingsPage,

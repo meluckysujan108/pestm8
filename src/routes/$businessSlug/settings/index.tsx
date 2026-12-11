@@ -18,6 +18,7 @@ import {
   ScrollText,
   ShieldCheck,
   SquarePlus,
+  Star,
   SunMoon,
   Tags,
   Trash2,
@@ -414,6 +415,15 @@ function SettingsHub() {
                 icon={Wallet}
                 tint="amber"
                 title="Payments"
+              />
+            )}
+            {canManageBusiness && (
+              <SettingsLinkRow
+                to="/$businessSlug/settings/reviews"
+                params={{ businessSlug }}
+                icon={Star}
+                tint="green"
+                title="Reviews"
               />
             )}
             {showReportsRow && (

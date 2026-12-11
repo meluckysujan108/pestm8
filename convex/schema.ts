@@ -324,6 +324,9 @@ export const jobActivityAction = v.union(
   v.literal('membership.takeOff'),
   v.literal('bin.delete'),
   v.literal('bin.restore'),
+  /** Opened a text asking its client for a Google review (reviews.ts
+   * `recordAsk`). Whether it was sent, the phone alone knows. */
+  v.literal('review.ask'),
 )
 
 /**
@@ -331,7 +334,7 @@ export const jobActivityAction = v.union(
  * changed" filter asks (`activityTopics` in lib/jobActivityTopics.ts says
  * which a line is): booked; moved (its day, time or length); its status;
  * who's on it; its price or a payment; its details (service, site, work
- * order, photos); deleted or restored; its Recurring Job.
+ * order, photos); deleted or restored; its Recurring Job; a review text.
  */
 export const jobActivityTopic = v.union(
   v.literal('booked'),
@@ -342,6 +345,7 @@ export const jobActivityTopic = v.union(
   v.literal('details'),
   v.literal('bin'),
   v.literal('recurring'),
+  v.literal('review'),
 )
 
 /**
@@ -687,6 +691,15 @@ export default defineSchema({
     paymentMethodsOff: v.optional(v.array(offerablePaymentMethod)),
     /** What its EFTPOS machine is called ("Square"), shown under Card. */
     cardMachine: v.optional(v.string()),
+    /**
+     * Settings → Reviews (convex/reviews.ts): the link a client follows to
+     * leave the business a Google review, from its Business Profile's "Ask
+     * for reviews". Absent: the job sheet offers no review text.
+     */
+    reviewLink: v.optional(v.string()),
+    /** The review text's words, with its fill-ins ({first name}, {link}…;
+     * lib/reviews.ts). Absent: the standard message. */
+    reviewMessage: v.optional(v.string()),
     /**
      * How far the owner has got through set-up (src/routes/onboarding.tsx),
      * so a home-screen app that reloads half-way — iOS does, after a trip to
@@ -1050,6 +1063,13 @@ export default defineSchema({
      * bin — which says so, and won't restore it (its sites are elsewhere
      * now). Absent on every client never merged. */
     mergedIntoClientId: v.optional(v.id('clients')),
+    /** When someone recorded that this client wants no review texts
+     * (convex/reviews.ts `setReviewTexts`): the job sheet then offers none.
+     * A reply of STOP is honoured here. */
+    reviewTextsOffAt: v.optional(v.number()),
+    /** When a review text to them was last opened from one of their jobs
+     * (`reviews.recordAsk`), so the next technician sees they were asked. */
+    reviewAskedAt: v.optional(v.number()),
     ...binFields,
   })
     .index('by_business', ['businessId'])
@@ -1409,6 +1429,9 @@ export default defineSchema({
         toClientId: v.id('clients'),
       }),
     ),
+    /** review.ask: who the text was to, as the sheet named them then ("Jan
+     * Morris"): a site's contact has no record of their own to read. */
+    reviewTo: v.optional(v.string()),
     at: v.number(),
   })
     // A job's history, newest first.
