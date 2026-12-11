@@ -2,6 +2,7 @@ import { ConvexError, v } from 'convex/values'
 import { internal } from './_generated/api'
 import {
   httpAction,
+  internalAction,
   internalMutation,
   mutation,
   query,
@@ -16,9 +17,22 @@ import { contactPersonOf } from './lib/contactPerson'
 import { mayEditThisJob, requireEditableJob } from './lib/jobAccess'
 import { recordJobActivity } from './lib/jobActivity'
 import { jobInScope } from './lib/jobPeople'
-import { reviewWarnWithin } from './schema'
+import { reviewPage as reviewPageFields, reviewWarnWithin } from './schema'
+import { APP_MARK_PATH, emailWhen, reviewAlertEmail } from './lib/accountEmail'
+import { dateTimeFormat } from './lib/dates'
+import { accountEmailFrom } from './lib/emailConfig'
+import { businessCopyAddress } from './lib/recipients'
 import {
-  DEFAULT_REVIEW_MESSAGE,
+  REVIEW_PAGE_WORD_KEYS,
+  checkReviewPage,
+  emailsAbout,
+  isSorry,
+  keptReviewPage,
+  parseFeedback,
+  renderReviewPage,
+  resolveReviewPage,
+} from './lib/reviewPage'
+import {
   DEFAULT_REVIEW_WARN_WITHIN,
   REVIEW_LINK_CODE,
   REVIEW_LINK_PEEK_HEADER,
@@ -31,6 +45,7 @@ import {
   keptReviewMessage,
   newReviewLinkCode,
   reviewLinkUrl,
+  standardReviewMessage,
   standsInFor,
 } from './lib/reviews'
 import { contactToCall } from './lib/siteContact'
@@ -54,6 +69,11 @@ import type { MutationCtx, QueryCtx } from './_generated/server'
  *   (`openLink`, `openLinkRoute`), counted for the business to read beside
  *   its Google reviews (`recentAsks`). Which client left a review is never
  *   guessed.
+ * - The "How did we go?" page the link opens, where the business has it on
+ *   (lib/reviewPage.ts; Settings → Reviews → Feedback page,
+ *   `saveReviewPage`): the client's stars and words (`rate`,
+ *   `feedbackRoute`), shown on the job sheet (`forJob`, `markSorted`) and
+ *   in Settings (`recentAsks`), and emailed to the business (`sendAlert`).
  */
 
 /** A job is done, and may be asked about, once it is one of these. */
@@ -70,6 +90,13 @@ const SAME_OPEN_MS = 60 * 1000
 /** Settings → Reviews lists this many of the latest asks. */
 const RECENT_ASKS = 20
 
+/** How long after a rating its email waits for the client's words, unless
+ * they press Send first. */
+const ALERT_WAIT_MS = 3 * 60 * 1000
+
+/** What the "How did we go?" page's answer can carry, at most. */
+const MAX_FEEDBACK_BODY = 8 * 1024
+
 /** The app's own address, which a review text's short link is on; blank
  * where the deployment has none, and texts then carry the Google link. */
 function siteUrl(): string {
@@ -82,6 +109,55 @@ async function linkOf(ctx: QueryCtx, jobId: Id<'jobs'>) {
     .query('reviewLinks')
     .withIndex('by_jobId', (q) => q.eq('jobId', jobId))
     .first()
+}
+
+/** Whether a text's link opens the "How did we go?" page: the business has
+ * it on, and its link is one the app stands in for. */
+function asksFirst(business: Doc<'businesses'>): boolean {
+  return (
+    resolveReviewPage(business.reviewPage).on &&
+    siteUrl() !== '' &&
+    standsInFor(business.reviewLink)
+  )
+}
+
+/** The text's words: the business's own, or the standard for where its
+ * link goes. */
+function reviewMessageOf(business: Doc<'businesses'>): string {
+  return business.reviewMessage ?? standardReviewMessage(asksFirst(business))
+}
+
+/** The business's logo for a light page and a dark one, as addresses. */
+async function logoUrls(ctx: QueryCtx, business: Doc<'businesses'>) {
+  const light = business.logoStorageId
+    ? await ctx.storage.getUrl(business.logoStorageId)
+    : null
+  const dark = business.logoOnDark
+    ? await ctx.storage.getUrl(business.logoOnDark.storageId)
+    : null
+  return { light, dark: light === null ? null : dark }
+}
+
+/** "Tue 9 Dec" in the business's time zone. */
+function shortDay(ts: number, timezone: string): string {
+  const options: Intl.DateTimeFormatOptions = {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  }
+  let format: Intl.DateTimeFormat
+  try {
+    format = dateTimeFormat('en-AU', { ...options, timeZone: timezone })
+  } catch {
+    format = dateTimeFormat('en-AU', {
+      ...options,
+      timeZone: 'Australia/Perth',
+    })
+  }
+  const parts = format.formatToParts(new Date(ts))
+  const get = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? ''
+  return `${get('weekday')} ${get('day')} ${get('month')}`
 }
 
 /** The name the business texts under: what its documents say issued them. */
@@ -150,19 +226,28 @@ export const settings = query({
     requireCapability(env, 'business.manage')
     const business = await ctx.db.get(businessId)
     if (!business) return null
+    const technician = await technicianName(ctx, env.actor.real._id)
     return {
       link: business.reviewLink ?? '',
-      message: business.reviewMessage ?? DEFAULT_REVIEW_MESSAGE,
+      message: reviewMessageOf(business),
       standard: business.reviewMessage === undefined,
       warnWithin: business.reviewWarnWithin ?? DEFAULT_REVIEW_WARN_WITHIN,
       // Where a short link is, for a Google link; null: texts carry the
       // link as it is.
       shortLinkSite: siteUrl() || null,
+      // The "How did we go?" page, as the business has it.
+      page: resolveReviewPage(business.reviewPage),
+      // Where its emails about ratings go, and whether this deployment can
+      // send them at all.
+      alertsTo: businessCopyAddress(business),
+      canEmail: accountEmailFrom() !== null,
+      logo: await logoUrls(ctx, business),
       // The preview's fill-ins, as a text sent by this person would have them.
       sample: {
         business: businessName(business),
         phone: business.phone?.trim() ?? '',
-        technician: await technicianName(ctx, env.actor.real._id),
+        technician,
+        jobLine: `General pest treatment · ${shortDay(Date.now(), business.timezone)} · ${technician || 'Kevin'}`,
       },
     }
   },
@@ -181,8 +266,14 @@ export const saveSettings = mutation({
     link: v.string(),
     message: v.string(),
     warnWithin: v.optional(reviewWarnWithin),
+    /** Ask how we went first (the "How did we go?" page), or go straight
+     * on to Google. Left as it is when not given. */
+    asksFirst: v.optional(v.boolean()),
   },
-  handler: async (ctx, { businessId, link, message, warnWithin }) => {
+  handler: async (
+    ctx,
+    { businessId, link, message, warnWithin, asksFirst: asks },
+  ) => {
     const env = await requireWriteActor(ctx, businessId)
     requireCapability(env, 'business.manage')
     const business = await ctx.db.get(businessId)
@@ -217,16 +308,23 @@ export const saveSettings = mutation({
           ? undefined
           : warnWithin
 
+    const page = resolveReviewPage(business.reviewPage)
+    const pageChanged = asks !== undefined && asks !== page.on
+
     const fields = [
       ...(nextLink !== business.reviewLink ? ['reviewLink'] : []),
       ...(nextMessage !== business.reviewMessage ? ['reviewMessage'] : []),
       ...(nextWarn !== business.reviewWarnWithin ? ['reviewWarnWithin'] : []),
+      ...(pageChanged ? ['reviewPage'] : []),
     ]
     if (fields.length === 0) return
     await ctx.db.patch('businesses', businessId, {
       reviewLink: nextLink,
       reviewMessage: nextMessage,
       reviewWarnWithin: nextWarn,
+      ...(pageChanged
+        ? { reviewPage: { ...business.reviewPage, on: asks } }
+        : {}),
     })
     await recordOnBehalf(ctx, writeAttribution(env.actor), {
       businessId,
@@ -234,6 +332,57 @@ export const saveSettings = mutation({
       entityType: 'businesses',
       entityId: businessId,
       meta: { fields },
+    })
+  },
+})
+
+/**
+ * Settings → Reviews → Feedback page: everything about the "How did we go?"
+ * page but whether it is on, which Settings → Reviews' own Save keeps.
+ * Words left blank, or as the standard, are kept as the standard. Refused,
+ * with the reason, for words too long or with a fill-in that isn't one, a
+ * colour that isn't one, or a word the page doesn't have.
+ */
+export const saveReviewPage = mutation({
+  args: { businessId: v.id('businesses'), page: reviewPageFields },
+  handler: async (ctx, { businessId, page }) => {
+    const env = await requireWriteActor(ctx, businessId)
+    requireCapability(env, 'business.manage')
+    const business = await ctx.db.get(businessId)
+    if (!business) throw new ConvexError('NOT_FOUND')
+    for (const key of Object.keys(page.words ?? {})) {
+      if (!(REVIEW_PAGE_WORD_KEYS as Array<string>).includes(key)) {
+        throw new ConvexError('PAGE_UNKNOWN_WORDS')
+      }
+    }
+    const current = resolveReviewPage(business.reviewPage)
+    const next = resolveReviewPage({ ...page, on: current.on })
+    // Colours are checked as given: resolving would quietly swap a bad one
+    // for the standard.
+    const check = checkReviewPage({
+      ...next,
+      buttonColour: page.buttonColour ?? next.buttonColour,
+      starColour: page.starColour ?? next.starColour,
+      words: page.words ?? {},
+    })
+    if (!check.ok) {
+      throw new ConvexError(
+        check.reason === 'colour'
+          ? 'PAGE_COLOUR'
+          : check.reason === 'tooLong'
+            ? `PAGE_TOO_LONG:${check.key}`
+            : `PAGE_UNKNOWN_FILL_IN:${check.key}`,
+      )
+    }
+    const kept = keptReviewPage({ ...next, words: page.words ?? {} })
+    if (JSON.stringify(kept) === JSON.stringify(business.reviewPage)) return
+    await ctx.db.patch('businesses', businessId, { reviewPage: kept })
+    await recordOnBehalf(ctx, writeAttribution(env.actor), {
+      businessId,
+      action: 'business.update',
+      entityType: 'businesses',
+      entityId: businessId,
+      meta: { fields: ['reviewPage'] },
     })
   },
 })
@@ -295,6 +444,10 @@ export const forJob = query({
     const askedAt = client.reviewAskedAt ?? null
     const warnWithin = business.reviewWarnWithin ?? DEFAULT_REVIEW_WARN_WITHIN
     const canAsk = await mayEditThisJob(ctx, env, job)
+    const site = siteUrl()
+    const short = site !== '' && standsInFor(link)
+    const row = short ? await linkOf(ctx, job._id) : null
+    const feedback = feedbackOf(row, business, canAsk)
     if (client.reviewTextsOffAt !== undefined) {
       return {
         kind: 'textsOff' as const,
@@ -303,6 +456,7 @@ export const forJob = query({
         offAt: client.reviewTextsOffAt,
         askedAt,
         canAllow: env.caps['clients.manage'],
+        feedback,
       }
     }
 
@@ -316,16 +470,18 @@ export const forJob = query({
         askedAt,
         warnWithin,
         canAsk,
+        feedback,
       }
     }
     // The short link once the job has one; the Google link until then, or
     // where there is no app address or the link isn't Google's.
-    const site = siteUrl()
-    const short = site !== '' && standsInFor(link)
-    const row = short ? await linkOf(ctx, job._id) : null
     const code = row?.code ?? null
     const body = fillReviewMessage(
-      business.reviewMessage ?? DEFAULT_REVIEW_MESSAGE,
+      // Until the link is made the text carries Google's, so it asks for a
+      // review rather than how it went.
+      code === null && business.reviewMessage === undefined
+        ? standardReviewMessage(false)
+        : reviewMessageOf(business),
       {
         'first name': greetingName(to.name, to.isPerson),
         business: businessName(business),
@@ -349,7 +505,52 @@ export const forJob = query({
         row?.askedAt === undefined
           ? null
           : { count: row.opens, lastAt: row.lastOpenedAt ?? null },
+      feedback,
     }
+  },
+})
+
+/** What the client said on the "How did we go?" page, for the job sheet;
+ * null until they gave a rating. `sorry`: the business shows that rating
+ * its sorry page, so it may want following up. */
+function feedbackOf(
+  row: Doc<'reviewLinks'> | null,
+  business: Doc<'businesses'>,
+  canSort: boolean,
+) {
+  if (row?.rating === undefined || row.ratedAt === undefined) return null
+  return {
+    rating: row.rating,
+    ratedAt: row.ratedAt,
+    words: row.words === undefined || row.words === '' ? null : row.words,
+    wantsCall: row.wantsCall === true,
+    wantsVisit: row.wantsVisit === true,
+    sorry: isSorry(resolveReviewPage(business.reviewPage), row.rating),
+    googleAt: row.googleAt ?? null,
+    sortedAt: row.sortedAt ?? null,
+    canSort,
+  }
+}
+
+/**
+ * Marks a rating followed up ("Mark sorted" on the job sheet), or not.
+ * Whoever may change the job.
+ */
+export const markSorted = mutation({
+  args: {
+    businessId: v.id('businesses'),
+    jobId: v.id('jobs'),
+    sorted: v.boolean(),
+  },
+  handler: async (ctx, { businessId, jobId, sorted }) => {
+    const { env, job } = await requireEditableJob(ctx, businessId, jobId)
+    const row = await linkOf(ctx, job._id)
+    if (row?.rating === undefined) throw new ConvexError('NOT_RATED')
+    if (sorted === (row.sortedAt !== undefined)) return
+    await ctx.db.patch('reviewLinks', row._id, {
+      sortedAt: sorted ? Date.now() : undefined,
+      sortedBy: sorted ? env.actor.real._id : undefined,
+    })
   },
 })
 
@@ -465,26 +666,34 @@ export const prepareLink = mutation({
 })
 
 /**
- * A tap on a short link: where it goes, the business's Google link as it
- * is now, and counted unless it is a link preview, someone signed in to
- * PestM8 (`peek`), or the same tap again within a minute. Null where the
- * code is no link's, or the business has since turned review texts off.
+ * A tap on a short link: counted unless it is a link preview, someone
+ * signed in to PestM8 (`peek`), or the same tap again within a minute; and
+ * what it answers with. Where the business asks how we went first, the
+ * "How did we go?" page (lib/reviewPage.ts) for this client and job;
+ * otherwise its Google link as it is now, to go straight on to. Null where
+ * the code is no link's, or the business has since turned review texts off.
  */
 export const openLink = internalMutation({
   args: {
     code: v.string(),
     userAgent: v.optional(v.string()),
     peek: v.boolean(),
+    /** For the page's script, under its Content-Security-Policy. */
+    nonce: v.string(),
   },
-  handler: async (ctx, { code, userAgent, peek }): Promise<string | null> => {
+  handler: async (
+    ctx,
+    { code, userAgent, peek, nonce },
+  ): Promise<{ to: string } | { page: string } | null> => {
     if (!REVIEW_LINK_CODE.test(code)) return null
     const row = await ctx.db
       .query('reviewLinks')
       .withIndex('by_code', (q) => q.eq('code', code))
       .unique()
     if (!row) return null
-    const to = (await ctx.db.get(row.businessId))?.reviewLink
-    if (!standsInFor(to)) return null
+    const business = await ctx.db.get(row.businessId)
+    const to = business?.reviewLink
+    if (!business || !standsInFor(to)) return null
     const now = Date.now()
     const again =
       row.lastOpenedAt !== undefined && now - row.lastOpenedAt < SAME_OPEN_MS
@@ -495,30 +704,160 @@ export const openLink = internalMutation({
         lastOpenedAt: now,
       })
     }
-    return to
+    const page = resolveReviewPage(business.reviewPage)
+    if (!page.on) return { to }
+
+    const job = unbinned(await ctx.db.get(row.jobId))
+    const place = job ? await placeOf(ctx, job) : null
+    const recipient = place
+      ? await recipientOf(ctx, place.client, place.property)
+      : null
+    const technician = job
+      ? await technicianName(ctx, job.assignedMembershipId)
+      : ''
+    const jobLine = job
+      ? [
+          job.jobType.trim(),
+          shortDay(job.scheduledAt, business.timezone),
+          technician,
+        ]
+          .filter((part) => part !== '')
+          .join(' · ')
+      : null
+    const firstName =
+      recipient === null
+        ? ''
+        : recipient.isPerson
+          ? greetingName(recipient.name, true)
+          : ''
+    return {
+      page: renderReviewPage(page, {
+        businessName: businessName(business),
+        logo: await logoUrls(ctx, business),
+        firstName,
+        technician,
+        jobLine,
+        googleLink: to,
+        live: true,
+        peek,
+        nonce,
+      }),
+    }
   },
 })
 
-/** What a code that is no link's answers with: a page, as it is a person
- * in a browser who sees it. */
-const NO_LINK_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Link not found</title><body style="font: 17px/1.5 -apple-system, system-ui, sans-serif; margin: 3rem 1.5rem; color: #1c1c1e"><p>This review link no longer works.</p></body></html>`
+/**
+ * What the "How did we go?" page sends (`feedbackRoute`): the client's
+ * stars as soon as they tap one, then their words, whether they want a
+ * call or a return visit, a tap on Review us on Google, and Send. Each
+ * answer replaces the last; the first tap on Google and the finish are
+ * kept. Nothing is saved for someone signed in to PestM8 or a link
+ * preview. A rating the business wants emailed queues its email once,
+ * waiting a few minutes for the client's words unless they press Send.
+ */
+export const rate = internalMutation({
+  args: {
+    code: v.string(),
+    rating: v.number(),
+    words: v.optional(v.string()),
+    call: v.optional(v.boolean()),
+    back: v.optional(v.boolean()),
+    google: v.optional(v.boolean()),
+    done: v.optional(v.boolean()),
+    peek: v.boolean(),
+    userAgent: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<boolean> => {
+    if (!REVIEW_LINK_CODE.test(args.code)) return false
+    const row = await ctx.db
+      .query('reviewLinks')
+      .withIndex('by_code', (q) => q.eq('code', args.code))
+      .unique()
+    if (!row) return false
+    const business = await ctx.db.get(row.businessId)
+    if (!business || !standsInFor(business.reviewLink)) return false
+    const feedback = parseFeedback({
+      rating: args.rating,
+      words: args.words,
+      call: args.call,
+      back: args.back,
+      google: args.google,
+      done: args.done,
+    })
+    if (feedback === null) return false
+    if (args.peek || isLinkPreview(args.userAgent)) return true
+
+    const now = Date.now()
+    const page = resolveReviewPage(business.reviewPage)
+    await ctx.db.patch('reviewLinks', row._id, {
+      rating: feedback.rating,
+      ratedAt: now,
+      ...(feedback.words !== undefined ? { words: feedback.words } : {}),
+      ...(feedback.call !== undefined ? { wantsCall: feedback.call } : {}),
+      ...(feedback.back !== undefined ? { wantsVisit: feedback.back } : {}),
+      ...(feedback.google === true && row.googleAt === undefined
+        ? { googleAt: now }
+        : {}),
+      ...(feedback.done === true && row.finishedAt === undefined
+        ? { finishedAt: now }
+        : {}),
+      // Changed to a rating that wants following up: not sorted any more.
+      ...(row.rating !== feedback.rating && isSorry(page, feedback.rating)
+        ? { sortedAt: undefined, sortedBy: undefined }
+        : {}),
+    })
+
+    if (!emailsAbout(page, feedback.rating) || row.alertSentAt !== undefined) {
+      return true
+    }
+    const finished = feedback.done === true || feedback.google === true
+    if (row.alertQueuedAt === undefined) {
+      await ctx.db.patch('reviewLinks', row._id, { alertQueuedAt: now })
+      await ctx.scheduler.runAfter(
+        finished ? 0 : ALERT_WAIT_MS,
+        internal.reviews.sendAlert,
+        { linkId: row._id },
+      )
+    } else if (finished) {
+      // Queued to wait for their words, which are here now.
+      await ctx.scheduler.runAfter(0, internal.reviews.sendAlert, {
+        linkId: row._id,
+      })
+    }
+    return true
+  },
+})
+
+/** A page for a person in a browser, where a code is no link's. */
+const NO_LINK_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Link not found</title><body style="font: 17px/1.5 -apple-system, system-ui, sans-serif; margin: 3rem 1.5rem; color: #1c1c1e"><p>This review link no longer works.</p></body></html>`
+
+/** A fresh value for the page's script's nonce. */
+function newNonce(): string {
+  let text = ''
+  for (const byte of crypto.getRandomValues(new Uint8Array(18))) {
+    text += String.fromCharCode(byte)
+  }
+  return btoa(text)
+}
 
 /**
  * `GET /r/<code>` (http.ts), which the app's own `/r/<code>` passes on to
- * (src/routes/r.$code.ts): straight on to the Google link, counted. A HEAD
- * request only looks, and isn't counted. Nothing about who tapped is kept
- * but when.
+ * (src/routes/r.$code.ts): the "How did we go?" page, or straight on to
+ * the Google link, counted. A HEAD request only looks, and isn't counted.
+ * Nothing about who tapped is kept but when.
  */
 export const openLinkRoute = httpAction(async (ctx, request) => {
   const code = new URL(request.url).pathname.replace(/^\/r\//, '')
-  const to = await ctx.runMutation(internal.reviews.openLink, {
+  const nonce = newNonce()
+  const answer = await ctx.runMutation(internal.reviews.openLink, {
     code,
     userAgent: request.headers.get('user-agent') ?? undefined,
     peek:
       request.method === 'HEAD' ||
       request.headers.get(REVIEW_LINK_PEEK_HEADER) === '1',
+    nonce,
   })
-  if (to === null) {
+  if (answer === null) {
     return new Response(NO_LINK_PAGE, {
       status: 404,
       headers: {
@@ -527,15 +866,186 @@ export const openLinkRoute = httpAction(async (ctx, request) => {
       },
     })
   }
+  if ('page' in answer) {
+    return new Response(answer.page, {
+      status: 200,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'x-robots-tag': 'noindex, nofollow',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': [
+          "default-src 'none'",
+          'img-src https: data:',
+          "style-src 'unsafe-inline'",
+          `script-src 'nonce-${nonce}'`,
+          "connect-src 'self'",
+          "base-uri 'none'",
+          "form-action 'none'",
+          "frame-ancestors 'none'",
+        ].join('; '),
+      },
+    })
+  }
   return new Response(null, {
     status: 302,
     headers: {
-      location: to,
+      location: answer.to,
       'cache-control': 'no-store',
       // The code goes no further than here.
       'referrer-policy': 'no-referrer',
     },
   })
+})
+
+/**
+ * `POST /r/<code>` (http.ts), from the "How did we go?" page through the
+ * app's `/r/<code>`: the client's rating, as JSON (`rate`). Answers 204,
+ * or 400 for anything that isn't one.
+ */
+export const feedbackRoute = httpAction(async (ctx, request) => {
+  const code = new URL(request.url).pathname.replace(/^\/r\//, '')
+  const text = await request.text()
+  let body: unknown = null
+  if (text.length <= MAX_FEEDBACK_BODY) {
+    try {
+      body = JSON.parse(text)
+    } catch {
+      body = null
+    }
+  }
+  const feedback = parseFeedback(body)
+  const saved =
+    feedback !== null &&
+    (await ctx.runMutation(internal.reviews.rate, {
+      code,
+      ...feedback,
+      peek: request.headers.get(REVIEW_LINK_PEEK_HEADER) === '1',
+      userAgent: request.headers.get('user-agent') ?? undefined,
+    }))
+  return new Response(null, {
+    status: saved ? 204 : 400,
+    headers: { 'cache-control': 'no-store' },
+  })
+})
+
+// ───────────────────────────────────────────── the email about a rating
+
+/**
+ * Claims a rating's email for sending: the facts it says, once. Null where
+ * it was sent already, or the rating no longer wants one.
+ */
+export const claimAlert = internalMutation({
+  args: { linkId: v.id('reviewLinks') },
+  handler: async (ctx, { linkId }) => {
+    const row = await ctx.db.get(linkId)
+    if (!row || row.alertSentAt !== undefined || row.rating === undefined) {
+      return null
+    }
+    const business = await ctx.db.get(row.businessId)
+    const job = unbinned(await ctx.db.get(row.jobId))
+    if (!business || !job) return null
+    const page = resolveReviewPage(business.reviewPage)
+    if (!emailsAbout(page, row.rating)) return null
+    const now = Date.now()
+    const to = businessCopyAddress(business)
+    if (to === null) {
+      await ctx.db.patch('reviewLinks', linkId, {
+        alertSentAt: now,
+        alertError: 'The business has no email address',
+      })
+      return null
+    }
+    // Claimed: a second send queued for the same rating finds it taken.
+    await ctx.db.patch('reviewLinks', linkId, { alertSentAt: now })
+    const place = await placeOf(ctx, job)
+    const recipient = place
+      ? await recipientOf(ctx, place.client, place.property)
+      : null
+    const site = siteUrl()
+    return {
+      to,
+      facts: {
+        businessName: businessName(business),
+        clientName: recipient?.name ?? row.askedTo ?? 'A client',
+        phone: recipient?.phone ?? '',
+        rating: row.rating,
+        sorry: isSorry(page, row.rating),
+        words: row.words ?? '',
+        wantsCall: row.wantsCall === true,
+        wantsVisit: row.wantsVisit === true,
+        jobLine: [
+          job.jobNumber === undefined ? '' : `Job #${job.jobNumber}`,
+          job.jobType.trim(),
+          emailWhen(job.scheduledAt, business.timezone),
+        ]
+          .filter((part) => part !== '')
+          .join(' · '),
+        when: emailWhen(row.ratedAt ?? now, business.timezone),
+        url: `${site}/${business.slug}/schedule?jobId=${job._id}`,
+      },
+      markUrl: site === '' ? undefined : `${site}${APP_MARK_PATH}`,
+    }
+  },
+})
+
+export const settleAlert = internalMutation({
+  args: { linkId: v.id('reviewLinks'), error: v.optional(v.string()) },
+  handler: async (ctx, { linkId, error }) => {
+    const row = await ctx.db.get(linkId)
+    if (!row) return
+    await ctx.db.patch('reviewLinks', linkId, {
+      alertError: error === undefined ? undefined : error.slice(0, 500),
+    })
+  },
+})
+
+/** Emails the business about a rating, from `noreply@`, once. */
+export const sendAlert = internalAction({
+  args: { linkId: v.id('reviewLinks') },
+  handler: async (ctx, { linkId }) => {
+    const from = accountEmailFrom()
+    const apiKey = process.env.RESEND_API_KEY
+    if (!from || !apiKey) {
+      console.warn('Review rating email skipped: account email is not set up')
+      return
+    }
+    const alert = await ctx.runMutation(internal.reviews.claimAlert, {
+      linkId,
+    })
+    if (alert === null) return
+    const email = reviewAlertEmail(alert.facts, alert.markUrl)
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          // One email per rating, however many times this is retried.
+          'Idempotency-Key': `review-alert-${linkId}`,
+        },
+        body: JSON.stringify({
+          from: `PestM8 <${from}>`,
+          to: [alert.to],
+          subject: email.subject,
+          html: email.html,
+          text: email.text,
+        }),
+      })
+      if (!response.ok) {
+        await ctx.runMutation(internal.reviews.settleAlert, {
+          linkId,
+          error: (await response.text()).slice(0, 500),
+        })
+      }
+    } catch (error) {
+      await ctx.runMutation(internal.reviews.settleAlert, {
+        linkId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  },
 })
 
 /**
@@ -548,6 +1058,8 @@ export const recentAsks = query({
   handler: async (ctx, { businessId }) => {
     const env = await requireActor(ctx, businessId)
     requireCapability(env, 'business.manage')
+    const business = await ctx.db.get(businessId)
+    const page = resolveReviewPage(business?.reviewPage)
     const rows = await ctx.db
       .query('reviewLinks')
       .withIndex('by_businessId_and_askedAt', (q) =>
@@ -565,9 +1077,13 @@ export const recentAsks = query({
         askedAt: row.askedAt,
         opens: row.opens,
         lastOpenedAt: row.lastOpenedAt ?? null,
+        rating: row.rating ?? null,
+        sorry: row.rating !== undefined && isSorry(page, row.rating),
+        sorted: row.sortedAt !== undefined,
+        googleAt: row.googleAt ?? null,
       })
     }
-    return asks
+    return { asks, asksFirst: page.on }
   },
 })
 

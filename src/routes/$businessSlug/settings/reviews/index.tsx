@@ -11,7 +11,7 @@ import type { Access } from '#/lib/access'
 /** How long the loader holds the navigation for its query, at most. */
 const LOADER_WAIT_MS = 2000
 
-export const Route = createFileRoute('/$businessSlug/settings/reviews')({
+export const Route = createFileRoute('/$businessSlug/settings/reviews/')({
   // `reviews.settings` is business.manage only, and `access.me` is already in
   // the cache (the layout's beforeLoad warms it), so nobody warms a query the
   // server would refuse. Never waited on past LOADER_WAIT_MS: with no signal
@@ -34,9 +34,10 @@ export const Route = createFileRoute('/$businessSlug/settings/reviews')({
 })
 
 /**
- * Settings → Reviews: the Google review link and the words of the text the
- * job sheet opens to ask a client for a review (convex/reviews.ts), and the
- * latest asks with how often each link was tapped.
+ * Settings → Reviews: the Google review link, whether it opens the "How did
+ * we go?" page first (customised on its own page, ./page.tsx), the words of
+ * the text the job sheet opens to ask a client for a review
+ * (convex/reviews.ts), and the latest asks with their ratings and taps.
  */
 function ReviewSettingsPage() {
   const { business } = Route.useRouteContext()
@@ -62,7 +63,10 @@ function ReviewSettingsPage() {
       <SettingsBody>
         {canManageBusiness ? (
           <>
-            <ReviewSettingsSection businessId={business._id} />
+            <ReviewSettingsSection
+              businessId={business._id}
+              businessSlug={business.slug}
+            />
             <ReviewAsksSection
               businessId={business._id}
               timezone={business.timezone}

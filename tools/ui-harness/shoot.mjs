@@ -831,6 +831,23 @@ const PLAN = {
       await p.waitForTimeout(200)
     },
   },
+  // The feedback page's settings: the preview, then (gated) the warning
+  // under who sees the Google button, and the preview on the sorry page.
+  'settings-review-page': {
+    full: true,
+    before: async (p) => p.waitForTimeout(800),
+  },
+  'settings-review-page-gated': {
+    full: true,
+    before: async (p) => {
+      await p.waitForTimeout(800)
+      await p
+        .frameLocator('iframe[title="Preview of the feedback page"]')
+        .getByRole('button', { name: '2 stars' })
+        .click()
+      await p.waitForTimeout(300)
+    },
+  },
   'settings-payments-one': {
     full: true,
     before: async (p) => p.waitForTimeout(500),

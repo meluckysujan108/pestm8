@@ -1,12 +1,13 @@
 /// <reference types="vite/client" />
 import { describe, expect, test } from 'vitest'
-import { api } from './_generated/api'
+import { api, internal } from './_generated/api'
 import {
   createActor,
   createBusiness,
   joinBusiness,
   testApp,
 } from '../test/harness'
+import { DEFAULT_REVIEW_PAGE } from './lib/reviewPage'
 import { DEFAULT_REVIEW_MESSAGE, REVIEW_LINK_PEEK_HEADER } from './lib/reviews'
 import type { Id } from './_generated/dataModel'
 import type { TestActor } from '../test/harness'
@@ -103,11 +104,18 @@ async function kevinsJob(
   return jobId
 }
 
-function turnOn(s: Setup, message = DEFAULT_REVIEW_MESSAGE) {
+/** Review texts on, going straight on to Google unless asked to ask how
+ * we went first (the "How did we go?" page, tested below). */
+function turnOn(
+  s: Setup,
+  message = DEFAULT_REVIEW_MESSAGE,
+  { asksFirst = false }: { asksFirst?: boolean } = {},
+) {
   return s.terence.as.mutation(api.reviews.saveSettings, {
     businessId: s.businessId,
     link: LINK,
     message,
+    asksFirst,
   })
 }
 
@@ -135,10 +143,17 @@ describe('Settings → Reviews', () => {
       standard: true,
       warnWithin: 'sixMonths',
       shortLinkSite: 'http://localhost:3000',
+      page: DEFAULT_REVIEW_PAGE,
+      alertsTo: null,
+      canEmail: false,
+      logo: { light: null, dark: null },
       sample: {
         business: 'Coastal Pest',
         phone: '08 9000 0000',
         technician: 'Terence',
+        jobLine: expect.stringMatching(
+          /^General pest treatment · \w{3} \d{1,2} \w{3} · Terence$/,
+        ),
       },
     })
   })
@@ -276,6 +291,7 @@ describe('the job sheet', () => {
       code: null,
       needsLink: true,
       opens: null,
+      feedback: null,
     })
     const owners = await sheet(s, s.terence, jobId)
     expect(owners?.kind === 'ready' && owners.body).toContain(
@@ -323,6 +339,7 @@ describe('the job sheet', () => {
       askedAt: null,
       warnWithin: 'sixMonths',
       canAsk: true,
+      feedback: null,
     })
   })
 
@@ -671,7 +688,7 @@ describe('the short link', () => {
     const second = await asked(s)
     await tap(s, first.code)
 
-    const asks = await s.terence.as.query(api.reviews.recentAsks, {
+    const { asks } = await s.terence.as.query(api.reviews.recentAsks, {
       businessId: s.businessId,
     })
     expect(asks.map((a) => [a.jobId, a.to, a.opens])).toEqual([
@@ -681,5 +698,294 @@ describe('the short link', () => {
     await expect(
       s.kevin.as.query(api.reviews.recentAsks, { businessId: s.businessId }),
     ).rejects.toThrow()
+  })
+
+  describe('the “How did we go?” page', () => {
+    function post(s: Setup, code: string, body: unknown, peek = false) {
+      return s.t.fetch(`/r/${code}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'user-agent': IPHONE,
+          ...(peek ? { [REVIEW_LINK_PEEK_HEADER]: '1' } : {}),
+        },
+        body: JSON.stringify(body),
+      })
+    }
+
+    function row(s: Setup, code: string) {
+      return s.t.run((ctx) =>
+        ctx.db
+          .query('reviewLinks')
+          .withIndex('by_code', (q) => q.eq('code', code))
+          .unique(),
+      )
+    }
+
+    test('opens in place of Google, for this client and job, and the text asks how it went', async () => {
+      const s = await setup()
+      await turnOn(s, undefined, { asksFirst: true })
+      const settings = await s.terence.as.query(api.reviews.settings, {
+        businessId: s.businessId,
+      })
+      expect(settings?.message).toContain('How did we go today?')
+
+      const { jobId, code } = await asked(s)
+      const kevins = await sheet(s, s.kevin, jobId)
+      expect(kevins?.kind === 'ready' && kevins.body).toContain(
+        `How did we go today? It takes ten seconds: http://localhost:3000/r/${code}`,
+      )
+
+      const answer = await tap(s, code)
+      expect(answer.status).toBe(200)
+      expect(answer.headers.get('content-type')).toContain('text/html')
+      expect(answer.headers.get('cache-control')).toBe('no-store')
+      const csp = answer.headers.get('content-security-policy') ?? ''
+      const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1]
+      expect(nonce).toBeTruthy()
+      const html = await answer.text()
+      expect(html).toContain(`<script nonce="${nonce}">`)
+      expect(html).toContain('How did we go, Jane?')
+      expect(html).toMatch(/General Pest Control · \w{3} \d{1,2} \w{3} · Kevin/)
+      expect(html).toContain(`href="${LINK}"`)
+      // The tap is counted as before.
+      expect(await sheet(s, s.kevin, jobId)).toMatchObject({
+        opens: { count: 1 },
+      })
+    })
+
+    test('keeps the client’s stars and words, and the job sheet shows them', async () => {
+      const s = await setup()
+      await turnOn(s, undefined, { asksFirst: true })
+      const { jobId, code } = await asked(s)
+
+      expect((await post(s, code, { rating: 2 })).status).toBe(204)
+      expect(await sheet(s, s.kevin, jobId)).toMatchObject({
+        feedback: { rating: 2, words: null, sorry: true, googleAt: null },
+      })
+      await post(s, code, {
+        rating: 2,
+        words: '  Still seeing ants in the kitchen. ',
+        call: true,
+        back: true,
+        done: true,
+      })
+      await post(s, code, { rating: 2, words: 'Ants', google: true })
+      await post(s, code, { rating: 2, google: true })
+      const read = await sheet(s, s.kevin, jobId)
+      expect(read).toMatchObject({
+        feedback: {
+          rating: 2,
+          words: 'Ants',
+          wantsCall: true,
+          wantsVisit: true,
+          sorry: true,
+          sortedAt: null,
+          canSort: true,
+        },
+      })
+      const kept = await row(s, code)
+      // The first tap on Google is kept, not the second.
+      expect(kept?.googleAt).toBeDefined()
+      expect(kept?.finishedAt).toBeDefined()
+
+      // Kevin follows it up.
+      await s.kevin.as.mutation(api.reviews.markSorted, {
+        businessId: s.businessId,
+        jobId,
+        sorted: true,
+      })
+      expect(await sheet(s, s.kevin, jobId)).toMatchObject({
+        feedback: { sortedAt: expect.any(Number) },
+      })
+      // Jo isn't on the job.
+      await expect(
+        s.jo.as.mutation(api.reviews.markSorted, {
+          businessId: s.businessId,
+          jobId,
+          sorted: false,
+        }),
+      ).rejects.toThrow()
+
+      const { asks } = await s.terence.as.query(api.reviews.recentAsks, {
+        businessId: s.businessId,
+      })
+      expect(asks[0]).toMatchObject({ rating: 2, sorry: true, sorted: true })
+    })
+
+    test('saves nothing for someone signed in to PestM8 or a link preview, and refuses what isn’t a rating', async () => {
+      const s = await setup()
+      await turnOn(s, undefined, { asksFirst: true })
+      const { code } = await asked(s)
+
+      expect((await post(s, code, { rating: 5 }, true)).status).toBe(204)
+      await s.t.fetch(`/r/${code}`, {
+        method: 'POST',
+        headers: { 'user-agent': IMESSAGE_PREVIEW },
+        body: JSON.stringify({ rating: 5 }),
+      })
+      expect((await row(s, code))?.rating).toBeUndefined()
+
+      for (const bad of [
+        { rating: 0 },
+        { rating: 6 },
+        { rating: 4.5 },
+        { rating: '5' },
+        { rating: 5, words: 7 },
+        { rating: 5, google: 'yes' },
+        [5],
+        null,
+      ]) {
+        expect((await post(s, code, bad)).status).toBe(400)
+      }
+      expect((await post(s, 'Zz9Zz9Zz', { rating: 5 })).status).toBe(400)
+      const long = await post(s, code, { rating: 5, words: 'a'.repeat(9000) })
+      expect(long.status).toBe(400)
+      expect((await row(s, code))?.rating).toBeUndefined()
+    })
+
+    test('queues one email about a rating the business wants told of', async () => {
+      const s = await setup()
+      await turnOn(s, undefined, { asksFirst: true })
+      await s.t.run((ctx) =>
+        ctx.db.patch(s.businessId, { email: 'office@coastalpest.test' }),
+      )
+      const happy = await asked(s)
+      await post(s, happy.code, { rating: 5, done: true })
+      expect((await row(s, happy.code))?.alertQueuedAt).toBeUndefined()
+
+      const unhappy = await asked(s)
+      await post(s, unhappy.code, { rating: 1 })
+      const queued = await row(s, unhappy.code)
+      expect(queued?.alertQueuedAt).toBeDefined()
+      await post(s, unhappy.code, {
+        rating: 1,
+        words: 'Ants are back',
+        call: true,
+        done: true,
+      })
+      if (!queued) throw new Error('no row')
+
+      const claim = await s.t.mutation(internal.reviews.claimAlert, {
+        linkId: queued._id,
+      })
+      expect(claim).toMatchObject({
+        to: 'office@coastalpest.test',
+        facts: {
+          businessName: 'Coastal Pest',
+          clientName: 'Jane Nguyen',
+          phone: '0412 345 678',
+          rating: 1,
+          sorry: true,
+          words: 'Ants are back',
+          wantsCall: true,
+          wantsVisit: false,
+        },
+      })
+      expect(claim?.facts.jobLine).toMatch(
+        /^Job #\d+ · General Pest Control · /,
+      )
+      expect(claim?.facts.url).toBe(
+        `http://localhost:3000/${(await s.t.run((ctx) => ctx.db.get(s.businessId)))?.slug}/schedule?jobId=${unhappy.jobId}`,
+      )
+      // Once only.
+      expect(
+        await s.t.mutation(internal.reviews.claimAlert, {
+          linkId: queued._id,
+        }),
+      ).toBeNull()
+    })
+
+    test('the owner changes its words, colours and which ratings see Google', async () => {
+      const s = await setup()
+      await turnOn(s, undefined, { asksFirst: true })
+      const page = {
+        thanksFor: [5],
+        googleFor: [4, 5],
+        buttonColour: '#0f6b3a',
+        starColour: '#FFB400',
+        background: 'dark' as const,
+        emailAbout: 'all' as const,
+        words: {
+          startHeading: 'G’day {first name}, how was {technician}?',
+          google: 'Leave us a review',
+          // As the standard: kept as the standard.
+          startPrompt: 'Tap a star',
+          sorryText: '   ',
+        },
+      }
+      await s.terence.as.mutation(api.reviews.saveReviewPage, {
+        businessId: s.businessId,
+        page,
+      })
+      const kept = await s.t.run((ctx) => ctx.db.get(s.businessId))
+      expect(kept?.reviewPage).toMatchObject({
+        on: true,
+        thanksFor: [5],
+        googleFor: [4, 5],
+        buttonColour: '#0F6B3A',
+        background: 'dark',
+        emailAbout: 'all',
+        words: {
+          startHeading: 'G’day {first name}, how was {technician}?',
+          google: 'Leave us a review',
+        },
+      })
+
+      const { code } = await asked(s)
+      const html = await (await tap(s, code)).text()
+      expect(html).toContain('G’day Jane, how was Kevin?')
+      expect(html).toContain('Leave us a review')
+      expect(html).toContain('"googleFor":[4,5]')
+      expect(html).toContain('"thanksFor":[5]')
+      expect(html).toContain('class="bg-dark"')
+
+      for (const [bad, error] of [
+        [{ words: { google: '{price}' } }, 'PAGE_UNKNOWN_FILL_IN:google'],
+        [{ words: { google: 'x'.repeat(41) } }, 'PAGE_TOO_LONG:google'],
+        [{ words: { nope: 'x' } }, 'PAGE_UNKNOWN_WORDS'],
+        [{ buttonColour: 'green' }, 'PAGE_COLOUR'],
+      ] as const) {
+        await expect(
+          s.terence.as.mutation(api.reviews.saveReviewPage, {
+            businessId: s.businessId,
+            page: bad,
+          }),
+        ).rejects.toThrow(error)
+      }
+      await expect(
+        s.kevin.as.mutation(api.reviews.saveReviewPage, {
+          businessId: s.businessId,
+          page,
+        }),
+      ).rejects.toThrow()
+    })
+
+    test('escapes what the business and the client wrote', async () => {
+      const s = await setup()
+      await turnOn(s, undefined, { asksFirst: true })
+      await s.t.run((ctx) =>
+        ctx.db.patch(s.businessId, { name: 'Coastal <b>Pest</b>' }),
+      )
+      await s.terence.as.mutation(api.reviews.saveReviewPage, {
+        businessId: s.businessId,
+        page: { words: { startPrompt: '<script>alert(1)</script>' } },
+      })
+      const { code } = await asked(s)
+      const html = await (await tap(s, code)).text()
+      expect(html).not.toContain('<script>alert(1)</script>')
+      expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+      expect(html).not.toContain('<b>Pest</b>')
+    })
+
+    test('turned off, the link goes straight on to Google again', async () => {
+      const s = await setup()
+      await turnOn(s, undefined, { asksFirst: true })
+      const { code } = await asked(s)
+      await turnOn(s)
+      const answer = await tap(s, code)
+      expect(answer.status).toBe(302)
+      expect(answer.headers.get('location')).toBe(LINK)
+    })
   })
 })

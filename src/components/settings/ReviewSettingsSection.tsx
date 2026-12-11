@@ -4,7 +4,6 @@ import { Check } from 'lucide-react'
 import { useConvexMutation } from '@convex-dev/react-query'
 import { api } from '../../../convex/_generated/api'
 import {
-  DEFAULT_REVIEW_MESSAGE,
   MAX_REVIEW_LINK_LENGTH,
   MAX_REVIEW_MESSAGE_LENGTH,
   SAMPLE_REVIEW_LINK_CODE,
@@ -12,6 +11,7 @@ import {
   checkReviewMessage,
   fillReviewMessage,
   reviewLinkUrl,
+  standardReviewMessage,
 } from '../../../convex/lib/reviews'
 import { FieldMessage } from '#/components/forms/FieldMessage'
 import { FormAlert } from '#/components/forms/FormAlert'
@@ -20,7 +20,14 @@ import { LoadFailed } from '#/components/primitives/EmptyState'
 import { ListPending } from '#/components/shell/Pending'
 import { rq } from '#/lib/routeQueries'
 import { useHydrated } from '#/lib/useHydrated'
-import { FieldRow, ROW_CLASS, RowBody, SaveBar, SettingsGroup } from './ui'
+import {
+  FieldRow,
+  ROW_CLASS,
+  RowBody,
+  SaveBar,
+  SettingsGroup,
+  SettingsLinkRow,
+} from './ui'
 import { useSavedFlash } from './useJustSaved'
 import type {
   ReviewLinkCheck,
@@ -67,8 +74,23 @@ type Saved = {
   standard: boolean
   warnWithin: ReviewWarnWithin
   shortLinkSite: string | null
+  page: { on: boolean }
   sample: { business: string; phone: string; technician: string }
 }
+
+/** Where the link goes: rows, as the warning's choice is. */
+const GOES_OPTIONS: Array<{ value: boolean; label: string; words: string }> = [
+  {
+    value: true,
+    label: 'Ask how we went first',
+    words: 'Stars first, then the page you set up.',
+  },
+  {
+    value: false,
+    label: 'Go straight to Google',
+    words: 'The link opens your Google review page.',
+  },
+]
 
 /**
  * Settings → Reviews: the business's Google review link and the words of the
@@ -77,8 +99,10 @@ type Saved = {
  */
 export function ReviewSettingsSection({
   businessId,
+  businessSlug,
 }: {
   businessId: Id<'businesses'>
+  businessSlug: string
 }) {
   const query = useQuery(rq.reviewSettings(businessId))
   const data = query.data
@@ -94,14 +118,22 @@ export function ReviewSettingsSection({
     )
   }
   if (data === null) return null
-  return <ReviewSettingsForm businessId={businessId} saved={data} />
+  return (
+    <ReviewSettingsForm
+      businessId={businessId}
+      businessSlug={businessSlug}
+      saved={data}
+    />
+  )
 }
 
 function ReviewSettingsForm({
   businessId,
+  businessSlug,
   saved,
 }: {
   businessId: Id<'businesses'>
+  businessSlug: string
   saved: Saved
 }) {
   const id = useId()
@@ -110,20 +142,29 @@ function ReviewSettingsForm({
   const [linkDraft, setLinkDraft] = useState<string | null>(null)
   const [messageDraft, setMessageDraft] = useState<string | null>(null)
   const [warnDraft, setWarnDraft] = useState<ReviewWarnWithin | null>(null)
+  const [asksDraft, setAsksDraft] = useState<boolean | null>(null)
   // Errors show once a field is left, or a Save is refused: not mid-word.
   const [linkLeft, setLinkLeft] = useState(false)
   const [messageLeft, setMessageLeft] = useState(false)
   const flash = useSavedFlash()
 
   const link = linkDraft ?? saved.link
-  const message = messageDraft ?? saved.message
   const warnWithin = warnDraft ?? saved.warnWithin
+  const asksFirst = asksDraft ?? saved.page.on
   const linkCheck = link.trim() === '' ? null : checkReviewLink(link)
+  // A Google link goes as the short link, which can open the page first;
+  // any other goes as typed, straight there.
+  const shortLink = saved.shortLinkSite !== null && linkCheck?.level === 'ok'
+  const standardMessage = standardReviewMessage(asksFirst && shortLink)
+  // The standard follows where the link goes, until the owner writes their own.
+  const savedMessage = saved.standard ? standardMessage : saved.message
+  const message = messageDraft ?? savedMessage
   const messageCheck = checkReviewMessage(message)
   const dirty =
     link.trim() !== saved.link ||
-    message.trim() !== saved.message.trim() ||
-    warnWithin !== saved.warnWithin
+    message.trim() !== savedMessage.trim() ||
+    warnWithin !== saved.warnWithin ||
+    asksFirst !== saved.page.on
   const refused = linkCheck?.level === 'error' || !messageCheck.ok
 
   const convexSave = useConvexMutation(api.reviews.saveSettings)
@@ -132,12 +173,14 @@ function ReviewSettingsForm({
       link: string
       message: string
       warnWithin: ReviewWarnWithin
+      asksFirst: boolean
     }) => convexSave({ businessId, ...sent }),
     onSuccess: (_, sent) => {
       // Typed again while it saved: that stays, as it isn't saved yet.
       setLinkDraft((now) => (now === sent.link ? null : now))
       setMessageDraft((now) => (now === sent.message ? null : now))
       setWarnDraft((now) => (now === sent.warnWithin ? null : now))
+      setAsksDraft((now) => (now === sent.asksFirst ? null : now))
       flash.mark()
     },
   })
@@ -154,7 +197,7 @@ function ReviewSettingsForm({
   const preview = fillReviewMessage(
     messageCheck.ok || messageCheck.reason !== 'blank'
       ? message
-      : DEFAULT_REVIEW_MESSAGE,
+      : standardMessage,
     {
       'first name': SAMPLE_FIRST_NAME,
       business: saved.sample.business,
@@ -165,7 +208,7 @@ function ReviewSettingsForm({
       link:
         link.trim() === ''
           ? SAMPLE_LINK
-          : saved.shortLinkSite !== null && linkCheck?.level === 'ok'
+          : shortLink && saved.shortLinkSite !== null
             ? reviewLinkUrl(saved.shortLinkSite, SAMPLE_REVIEW_LINK_CODE)
             : link.trim(),
     },
@@ -182,7 +225,12 @@ function ReviewSettingsForm({
           setMessageLeft(true)
           return
         }
-        save.mutate({ link: link.trim(), message: message.trim(), warnWithin })
+        save.mutate({
+          link: link.trim(),
+          message: message.trim(),
+          warnWithin,
+          asksFirst,
+        })
       }}
     >
       <SettingsGroup
@@ -239,6 +287,55 @@ function ReviewSettingsForm({
       </SettingsGroup>
 
       <SettingsGroup
+        title="When the link is tapped"
+        footer={
+          asksFirst && !shortLink && link.trim() !== ''
+            ? 'The page needs a Google link. This link goes as typed, straight there.'
+            : undefined
+        }
+      >
+        <div role="radiogroup" aria-label="When the link is tapped">
+          {GOES_OPTIONS.map(({ value, label, words }) => {
+            const selected = value === asksFirst
+            return (
+              <button
+                key={label}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={!hydrated}
+                onClick={() => {
+                  save.reset()
+                  setAsksDraft(value)
+                }}
+                className={`${ROW_CLASS} border-hairline disabled:opacity-50 [&:not(:first-child)]:border-t`}
+              >
+                <RowBody title={label} subtitle={words} />
+                {selected && (
+                  <Check
+                    aria-hidden
+                    size={18}
+                    strokeWidth={2}
+                    className="shrink-0 text-blue"
+                  />
+                )}
+              </button>
+            )
+          })}
+        </div>
+      </SettingsGroup>
+      {saved.page.on && asksFirst && (
+        <SettingsGroup>
+          <SettingsLinkRow
+            to="/$businessSlug/settings/reviews/page"
+            params={{ businessSlug }}
+            title="Feedback page"
+            subtitle="Words, colours, who sees Google"
+          />
+        </SettingsGroup>
+      )}
+
+      <SettingsGroup
         title="Message"
         footer={
           <>
@@ -284,14 +381,14 @@ function ReviewSettingsForm({
             </FieldMessage>
           )}
         </FieldRow>
-        {message.trim() !== DEFAULT_REVIEW_MESSAGE && (
+        {message.trim() !== standardMessage && (
           <div className="px-3.5 py-1">
             <button
               type="button"
               disabled={!hydrated}
               onClick={() => {
                 save.reset()
-                setMessageDraft(DEFAULT_REVIEW_MESSAGE)
+                setMessageDraft(standardMessage)
                 setMessageLeft(false)
               }}
               className="tap-target relative py-2 text-body font-semibold text-blue disabled:opacity-50"

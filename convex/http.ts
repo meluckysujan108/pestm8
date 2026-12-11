@@ -3,7 +3,7 @@ import { httpAction } from './_generated/server'
 import { internal } from './_generated/api'
 import { authComponent, createAuth } from './auth'
 import { verifySvix } from './lib/svix'
-import { openLinkRoute } from './reviews'
+import { feedbackRoute, openLinkRoute } from './reviews'
 import { xeroCallback } from './xeroCallback'
 
 const http = httpRouter()
@@ -16,6 +16,7 @@ authComponent.registerRoutes(http, createAuth)
  * `/r/<code>`, which passes the tap on to here.
  */
 http.route({ pathPrefix: '/r/', method: 'GET', handler: openLinkRoute })
+http.route({ pathPrefix: '/r/', method: 'POST', handler: feedbackRoute })
 
 /**
  * What Resend tells us after the fact.

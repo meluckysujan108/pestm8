@@ -9,7 +9,10 @@ import { REVIEW_WARN_MS, smsHref } from '../../../convex/lib/reviews'
 import { FormAlert } from '#/components/forms/FormAlert'
 import { LoadFailed } from '#/components/primitives/EmptyState'
 import { HoldButton } from '#/components/primitives/HoldButton'
-import { LINK_BUTTON_COMPACT } from '#/components/primitives/buttons'
+import {
+  LINK_BUTTON_COMPACT,
+  SECONDARY_BUTTON_COMPACT,
+} from '#/components/primitives/buttons'
 import { formatRecentDay } from '#/lib/format'
 import { useBusinessDay } from '#/lib/useBusinessDay'
 import { useHydrated } from '#/lib/useHydrated'
@@ -48,6 +51,10 @@ const WARN_WORDS: Record<ReviewWarnWithin, string> = {
  * (`reviews.prepareLink`), and the section says how often the client has
  * tapped it. Until the link is back, or with no signal, the text carries the
  * Google link itself, uncounted.
+ *
+ * Where the link opens the "How did we go?" page, what the client said
+ * there follows: their stars, their words, whether they want a call or a
+ * return visit, and Mark sorted once someone has followed it up.
  */
 export function JobReviewSection({
   businessId,
@@ -67,6 +74,12 @@ export function JobReviewSection({
   const record = useMutation({
     mutationFn: (code: string | null) =>
       convexRecord({ businessId, jobId, code: code ?? undefined }),
+  })
+
+  const convexSorted = useConvexMutation(api.reviews.markSorted)
+  const sorted = useMutation({
+    mutationFn: (value: boolean) =>
+      convexSorted({ businessId, jobId, sorted: value }),
   })
 
   const data = query.data
@@ -125,6 +138,24 @@ export function JobReviewSection({
     )
   }
 
+  // What the client said on the "How did we go?" page.
+  const feedbackLines = (feedback: Feedback | null) =>
+    feedback === null ? null : (
+      <FeedbackLines
+        feedback={feedback}
+        day={formatRecentDay(dayKeyOf(feedback.ratedAt, timezone), today)}
+        sortedDay={
+          feedback.sortedAt === null
+            ? null
+            : formatRecentDay(dayKeyOf(feedback.sortedAt, timezone), today)
+        }
+        pending={sorted.isPending}
+        failed={sorted.isError}
+        hydrated={hydrated}
+        onSorted={(value) => sorted.mutate(value)}
+      />
+    )
+
   switch (data.kind) {
     case 'notSetUp':
       if (!data.canSetUp) return null
@@ -154,6 +185,7 @@ export function JobReviewSection({
               ? 'To text them again, turn review texts back on in their client sheet’s Details.'
               : 'Only someone who manages clients can turn them back on.'}
           </p>
+          {feedbackLines(data.feedback)}
         </ReviewCard>
       )
 
@@ -169,6 +201,7 @@ export function JobReviewSection({
             Add a mobile number to text them a review link.
           </p>
           {askedLine(data.askedAt, data.warnWithin)}
+          {feedbackLines(data.feedback)}
         </ReviewCard>
       )
 
@@ -185,6 +218,7 @@ export function JobReviewSection({
           </p>
           {askedLine(data.askedAt, data.warnWithin)}
           {data.opens !== null && opensLine(data.opens)}
+          {feedbackLines(data.feedback)}
           {data.canAsk ? (
             <HoldButton
               ariaLabel={`${label}: text ${data.to.name}`}
@@ -215,6 +249,113 @@ export function JobReviewSection({
       )
     }
   }
+}
+
+type Feedback = {
+  rating: number
+  ratedAt: number
+  words: string | null
+  wantsCall: boolean
+  wantsVisit: boolean
+  sorry: boolean
+  googleAt: number | null
+  sortedAt: number | null
+  canSort: boolean
+}
+
+/**
+ * A rating from the "How did we go?" page: its stars, amber while one that
+ * gets the sorry page waits to be followed up; the client's words; whether
+ * they want a call or say the pests are back; whether they went on to
+ * Google; and Mark sorted, for whoever may change the job.
+ */
+function FeedbackLines({
+  feedback,
+  day,
+  sortedDay,
+  pending,
+  failed,
+  hydrated,
+  onSorted,
+}: {
+  feedback: Feedback
+  day: string
+  sortedDay: string | null
+  pending: boolean
+  failed: boolean
+  hydrated: boolean
+  onSorted: (sorted: boolean) => void
+}) {
+  const waiting = feedback.sorry && feedback.sortedAt === null
+  const wants = [
+    feedback.wantsCall ? 'Wants a call' : null,
+    feedback.wantsVisit ? 'Says the pests are back' : null,
+  ].filter((line): line is string => line !== null)
+  return (
+    <div className="mt-3 border-t border-hairline pt-3">
+      <p
+        className={`flex items-center gap-1.5 text-body font-semibold ${waiting ? 'text-amber-ink' : 'text-ink'}`}
+      >
+        <span
+          aria-hidden
+          className="flex shrink-0 items-center gap-0.5 text-amber"
+        >
+          {[1, 2, 3, 4, 5].map((n) => (
+            <Star
+              key={n}
+              size={14}
+              strokeWidth={2}
+              fill={n <= feedback.rating ? 'currentColor' : 'none'}
+            />
+          ))}
+        </span>
+        Rated {feedback.rating} of 5 · {day}
+      </p>
+      {feedback.words !== null && (
+        <p className="mt-1 text-body break-words text-ink-2">
+          “{feedback.words}”
+        </p>
+      )}
+      {wants.length > 0 && (
+        <p className="mt-1 text-caption text-amber-ink">{wants.join(' · ')}</p>
+      )}
+      {feedback.googleAt !== null && (
+        <p className="mt-1 text-caption text-muted">Went on to Google</p>
+      )}
+      {feedback.sortedAt !== null && sortedDay !== null ? (
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 text-caption text-muted">
+          Marked sorted {sortedDay}
+          {feedback.canSort && (
+            <button
+              type="button"
+              disabled={!hydrated || pending}
+              onClick={() => onSorted(false)}
+              className="tap-target relative font-semibold text-blue disabled:opacity-50"
+            >
+              Undo
+            </button>
+          )}
+        </p>
+      ) : (
+        feedback.sorry &&
+        feedback.canSort && (
+          <button
+            type="button"
+            disabled={!hydrated || pending}
+            onClick={() => onSorted(true)}
+            className={`${SECONDARY_BUTTON_COMPACT} mt-3 w-full`}
+          >
+            {pending ? 'Marking…' : 'Mark sorted'}
+          </button>
+        )
+      )}
+      {failed && (
+        <p role="alert" className="mt-1 text-caption text-amber-ink">
+          Could not save that. Check your signal and try again.
+        </p>
+      )}
+    </div>
+  )
 }
 
 function HoldWords({ children }: { children: string }) {

@@ -159,6 +159,7 @@ import { JobTypesSection } from '#/components/settings/JobTypesSection'
 import { TemplateServices } from '#/components/reports/TemplateServices'
 import { PaymentMethodsSection } from '#/components/settings/PaymentMethodsSection'
 import { ReviewAsksSection } from '#/components/settings/ReviewAsksSection'
+import { ReviewPageSection } from '#/components/settings/ReviewPageSection'
 import { ReviewSettingsSection } from '#/components/settings/ReviewSettingsSection'
 import { ReportSettingsForm } from '#/components/settings/ReportSettingsForm'
 import { BusinessSection } from '#/components/settings/BusinessSection'
@@ -4843,6 +4844,7 @@ function PaymentSettingsOne() {
  */
 function ReviewSettings({ custom = false }: { custom?: boolean } = {}) {
   state.reviewsCustom = custom
+  state.reviewsGated = false
   return (
     <Phone>
       <header className="chrome-blur sticky top-0 z-30 border-b border-hairline px-4 pb-3 pt-3">
@@ -4856,7 +4858,7 @@ function ReviewSettings({ custom = false }: { custom?: boolean } = {}) {
       </header>
       <AccessProvider businessId={bizId}>
         <SettingsBody>
-          <ReviewSettingsSection businessId={bizId} />
+          <ReviewSettingsSection businessId={bizId} businessSlug="demo" />
           <ReviewAsksSection businessId={bizId} timezone="Australia/Perth" />
         </SettingsBody>
       </AccessProvider>
@@ -4866,6 +4868,38 @@ function ReviewSettings({ custom = false }: { custom?: boolean } = {}) {
 
 function ReviewSettingsCustom() {
   return <ReviewSettings custom />
+}
+
+/**
+ * Settings → Reviews → Feedback page: the standard page, or (`gated`) one
+ * that hides Google from 1–3 stars, with its warning, a green button and
+ * its own heading.
+ */
+function ReviewPageSettings({ gated = false }: { gated?: boolean } = {}) {
+  state.reviewsCustom = false
+  state.reviewsGated = gated
+  return (
+    <Phone>
+      <header className="chrome-blur sticky top-0 z-30 border-b border-hairline px-4 pb-3 pt-3">
+        <BackLink
+          to="/$businessSlug/settings/reviews"
+          params={{ businessSlug: 'demo' }}
+        >
+          Reviews
+        </BackLink>
+        <h1 className="truncate text-page-title text-ink">Feedback page</h1>
+      </header>
+      <AccessProvider businessId={bizId}>
+        <SettingsBody>
+          <ReviewPageSection businessId={bizId} />
+        </SettingsBody>
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+function ReviewPageSettingsGated() {
+  return <ReviewPageSettings gated />
 }
 
 function RecycleBin() {
@@ -5470,6 +5504,8 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'settings-payments': PaymentSettings,
   'settings-reviews': ReviewSettings,
   'settings-reviews-custom': ReviewSettingsCustom,
+  'settings-review-page': ReviewPageSettings,
+  'settings-review-page-gated': ReviewPageSettingsGated,
   'settings-payments-one': PaymentSettingsOne,
   install: Install,
   'install-settings': InstallSettingsPage,

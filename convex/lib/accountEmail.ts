@@ -294,3 +294,59 @@ export function memberXeroConnectedEmail({
     ].join('\n'),
   }
 }
+
+export type ReviewAlertFacts = {
+  businessName: string
+  /** Who was asked, as the job sheet names them. */
+  clientName: string
+  /** Their number, to call back; '' where none. */
+  phone: string
+  rating: number
+  /** Whether the business shows this rating its sorry page. */
+  sorry: boolean
+  words: string
+  wantsCall: boolean
+  wantsVisit: boolean
+  /** "Job #142 · General pest treatment · Tue 9 Dec, 10:30am", or less. */
+  jobLine: string
+  /** When they rated, in the business's time zone. */
+  when: string
+  /** The job in the app. */
+  url: string
+}
+
+/**
+ * To the business, when a client rates a job on the "How did we go?" page
+ * (convex/reviews.ts `sendAlert`): the stars, their words, whether they
+ * want a call or a return visit, and the job. From `noreply@`, to the
+ * business's own copy address; a low rating's email says so up top, so it
+ * is read first.
+ */
+export function reviewAlertEmail(
+  facts: ReviewAlertFacts,
+  markUrl?: string,
+): AccountEmail {
+  const stars = `${facts.rating} of 5`
+  const subject = `${facts.clientName} rated you ${stars}`
+  const wants = [
+    facts.wantsCall ? 'They’d like a call.' : null,
+    facts.wantsVisit ? 'They say the pests are back.' : null,
+  ].filter((line): line is string => line !== null)
+  const lines = [
+    `${facts.clientName} rated ${facts.businessName} ${stars} on ${facts.when}.`,
+    facts.jobLine,
+    ...(facts.words === '' ? [] : [`“${facts.words}”`]),
+    ...wants,
+    ...(facts.phone === '' ? [] : [`Their number: ${facts.phone}`]),
+  ]
+  return {
+    subject: facts.sorry ? `${subject} — worth a call` : subject,
+    html: layout({
+      heading: subject,
+      paragraphs: lines.map(escapeHtml),
+      button: { label: 'Open the job', url: facts.url },
+      markUrl,
+    }),
+    text: [...lines, facts.url, FOOTER].join('\n\n'),
+  }
+}

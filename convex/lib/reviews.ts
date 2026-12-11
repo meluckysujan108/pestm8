@@ -38,6 +38,19 @@ export type ReviewFillIn = (typeof REVIEW_FILL_INS)[number]
 export const DEFAULT_REVIEW_MESSAGE =
   'Hi {first name}, thanks for choosing {business}. If you have a minute, an honest Google review would really help us: {link} — {technician}, {business} {phone}. Reply STOP to opt out.'
 
+/**
+ * The standard message when the link opens the "How did we go?" page
+ * (lib/reviewPage.ts) rather than Google: it asks how the job went, of
+ * everyone, as the standard above asks for a review.
+ */
+export const FEEDBACK_REVIEW_MESSAGE =
+  'Hi {first name}, thanks for choosing {business}. How did we go today? It takes ten seconds: {link} — {technician}, {business} {phone}. Reply STOP to opt out.'
+
+/** The standard message for where the link goes. */
+export function standardReviewMessage(asksFirst: boolean): string {
+  return asksFirst ? FEEDBACK_REVIEW_MESSAGE : DEFAULT_REVIEW_MESSAGE
+}
+
 /** Long enough for a real link and a few sentences, short enough to read
  * on a lock screen. */
 export const MAX_REVIEW_MESSAGE_LENGTH = 600
@@ -134,14 +147,18 @@ function fillInName(words: string): ReviewFillIn | null {
 }
 
 /** A message as kept: trimmed, its lines' ends tidied, and absent where it
- * is the standard one, so a later change to the standard reaches it. */
+ * is a standard one, so a later change to the standard reaches it, and the
+ * standard follows where the link goes (`standardReviewMessage`). */
 export function keptReviewMessage(raw: string): string | undefined {
   const message = raw
     .trim()
     .split('\n')
     .map((line) => line.trimEnd())
     .join('\n')
-  return message === DEFAULT_REVIEW_MESSAGE ? undefined : message
+  return message === DEFAULT_REVIEW_MESSAGE ||
+    message === FEEDBACK_REVIEW_MESSAGE
+    ? undefined
+    : message
 }
 
 /**

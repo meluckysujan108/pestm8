@@ -45,6 +45,35 @@ export const reviewWarnWithin = v.union(
 )
 
 /**
+ * The "How did we go?" page a review text's short link opens, as the
+ * business changed it in Settings → Reviews → Feedback page
+ * (lib/reviewPage.ts). Every field is optional: absent is the standard, so
+ * a later change to a standard reaches every business that kept it.
+ */
+export const reviewPage = v.object({
+  on: v.optional(v.boolean()),
+  thanksFor: v.optional(v.array(v.number())),
+  googleFor: v.optional(v.array(v.number())),
+  buttonColour: v.optional(v.string()),
+  starColour: v.optional(v.string()),
+  background: v.optional(
+    v.union(v.literal('light'), v.literal('dark'), v.literal('phone')),
+  ),
+  showLogo: v.optional(v.boolean()),
+  showJob: v.optional(v.boolean()),
+  thanksBox: v.optional(v.boolean()),
+  sorryBox: v.optional(v.boolean()),
+  callMe: v.optional(v.boolean()),
+  comeBack: v.optional(v.boolean()),
+  emailAbout: v.optional(
+    v.union(v.literal('sorry'), v.literal('all'), v.literal('none')),
+  ),
+  /** Only the words the business changed, by their key
+   * (`REVIEW_PAGE_WORDS`). */
+  words: v.optional(v.record(v.string(), v.string())),
+})
+
+/**
  * `contractor` is new: a member who has a team of subcontractors, sees their
  * own jobs, dispatches to their team, and can be given read-write access to
  * their team's accounts. Widening a union is additive — every row already
@@ -715,6 +744,9 @@ export default defineSchema({
     /** How long after an ask the job sheet warns the client was already
      * asked. Absent: six months. */
     reviewWarnWithin: v.optional(reviewWarnWithin),
+    /** The page the short link opens (lib/reviewPage.ts). Absent: the
+     * standard page, asking how we went first. */
+    reviewPage: v.optional(reviewPage),
     /**
      * How far the owner has got through set-up (src/routes/onboarding.tsx),
      * so a home-screen app that reloads half-way — iOS does, after a trip to
@@ -2163,6 +2195,28 @@ export default defineSchema({
     opens: v.number(),
     firstOpenedAt: v.optional(v.number()),
     lastOpenedAt: v.optional(v.number()),
+    /**
+     * What the client said on the "How did we go?" page (`rate`): their
+     * stars, last changed at `ratedAt`, and their own words, which are
+     * theirs to change until they finish (`finishedAt`).
+     */
+    rating: v.optional(v.number()),
+    ratedAt: v.optional(v.number()),
+    words: v.optional(v.string()),
+    wantsCall: v.optional(v.boolean()),
+    wantsVisit: v.optional(v.boolean()),
+    finishedAt: v.optional(v.number()),
+    /** Their first tap on Review us on Google. Whether they left one,
+     * Google doesn't say. */
+    googleAt: v.optional(v.number()),
+    /** The email to the business about this rating (`sendAlert`): queued
+     * once, then sent or failed. */
+    alertQueuedAt: v.optional(v.number()),
+    alertSentAt: v.optional(v.number()),
+    alertError: v.optional(v.string()),
+    /** Marked sorted from the job sheet, and by whom. */
+    sortedAt: v.optional(v.number()),
+    sortedBy: v.optional(v.id('memberships')),
   })
     .index('by_code', ['code'])
     .index('by_jobId', ['jobId'])

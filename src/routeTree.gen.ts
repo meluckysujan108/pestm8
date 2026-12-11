@@ -46,7 +46,6 @@ import { Route as BusinessSlugSettingsDetailsRouteImport } from './routes/$busin
 import { Route as BusinessSlugSettingsInstallRouteImport } from './routes/$businessSlug/settings/install'
 import { Route as BusinessSlugSettingsJobTypesRouteImport } from './routes/$businessSlug/settings/job-types'
 import { Route as BusinessSlugSettingsPaymentsRouteImport } from './routes/$businessSlug/settings/payments'
-import { Route as BusinessSlugSettingsReviewsRouteImport } from './routes/$businessSlug/settings/reviews'
 import { Route as BusinessSlugSettingsSignInRouteImport } from './routes/$businessSlug/settings/sign-in'
 import { Route as BusinessSlugSettingsSignatureRouteImport } from './routes/$businessSlug/settings/signature'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -59,6 +58,8 @@ import { Route as BusinessSlugSettingsMyXeroIndexRouteImport } from './routes/$b
 import { Route as BusinessSlugSettingsMyXeroMatchRouteImport } from './routes/$businessSlug/settings/my-xero/match'
 import { Route as BusinessSlugSettingsReportsIndexRouteImport } from './routes/$businessSlug/settings/reports/index'
 import { Route as BusinessSlugSettingsReportsAnswersRouteImport } from './routes/$businessSlug/settings/reports/answers'
+import { Route as BusinessSlugSettingsReviewsIndexRouteImport } from './routes/$businessSlug/settings/reviews/index'
+import { Route as BusinessSlugSettingsReviewsPageRouteImport } from './routes/$businessSlug/settings/reviews/page'
 import { Route as BusinessSlugSettingsTeamIndexRouteImport } from './routes/$businessSlug/settings/team/index'
 import { Route as BusinessSlugSettingsTeamMemberIdRouteImport } from './routes/$businessSlug/settings/team/$memberId'
 import { Route as BusinessSlugSettingsXeroIndexRouteImport } from './routes/$businessSlug/settings/xero/index'
@@ -264,12 +265,6 @@ const BusinessSlugSettingsPaymentsRoute =
     path: '/settings/payments',
     getParentRoute: () => BusinessSlugRouteRoute,
   } as any)
-const BusinessSlugSettingsReviewsRoute =
-  BusinessSlugSettingsReviewsRouteImport.update({
-    id: '/settings/reviews',
-    path: '/settings/reviews',
-    getParentRoute: () => BusinessSlugRouteRoute,
-  } as any)
 const BusinessSlugSettingsSignInRoute =
   BusinessSlugSettingsSignInRouteImport.update({
     id: '/settings/sign-in',
@@ -341,6 +336,18 @@ const BusinessSlugSettingsReportsAnswersRoute =
     path: '/settings/reports/answers',
     getParentRoute: () => BusinessSlugRouteRoute,
   } as any)
+const BusinessSlugSettingsReviewsIndexRoute =
+  BusinessSlugSettingsReviewsIndexRouteImport.update({
+    id: '/settings/reviews/',
+    path: '/settings/reviews/',
+    getParentRoute: () => BusinessSlugRouteRoute,
+  } as any)
+const BusinessSlugSettingsReviewsPageRoute =
+  BusinessSlugSettingsReviewsPageRouteImport.update({
+    id: '/settings/reviews/page',
+    path: '/settings/reviews/page',
+    getParentRoute: () => BusinessSlugRouteRoute,
+  } as any)
 const BusinessSlugSettingsTeamIndexRoute =
   BusinessSlugSettingsTeamIndexRouteImport.update({
     id: '/settings/team/',
@@ -399,7 +406,6 @@ export interface FileRoutesByFullPath {
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
-  '/$businessSlug/settings/reviews': typeof BusinessSlugSettingsReviewsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
   '/$businessSlug/settings/signature': typeof BusinessSlugSettingsSignatureRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -413,12 +419,14 @@ export interface FileRoutesByFullPath {
   '/$businessSlug/settings/licence/new': typeof BusinessSlugSettingsLicenceNewRoute
   '/$businessSlug/settings/my-xero/match': typeof BusinessSlugSettingsMyXeroMatchRoute
   '/$businessSlug/settings/reports/answers': typeof BusinessSlugSettingsReportsAnswersRoute
+  '/$businessSlug/settings/reviews/page': typeof BusinessSlugSettingsReviewsPageRoute
   '/$businessSlug/settings/team/$memberId': typeof BusinessSlugSettingsTeamMemberIdRoute
   '/$businessSlug/settings/xero/match': typeof BusinessSlugSettingsXeroMatchRoute
   '/$businessSlug/reports/templates/': typeof BusinessSlugReportsTemplatesIndexRoute
   '/$businessSlug/settings/licence/': typeof BusinessSlugSettingsLicenceIndexRoute
   '/$businessSlug/settings/my-xero/': typeof BusinessSlugSettingsMyXeroIndexRoute
   '/$businessSlug/settings/reports/': typeof BusinessSlugSettingsReportsIndexRoute
+  '/$businessSlug/settings/reviews/': typeof BusinessSlugSettingsReviewsIndexRoute
   '/$businessSlug/settings/team/': typeof BusinessSlugSettingsTeamIndexRoute
   '/$businessSlug/settings/xero/': typeof BusinessSlugSettingsXeroIndexRoute
 }
@@ -454,7 +462,6 @@ export interface FileRoutesByTo {
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
-  '/$businessSlug/settings/reviews': typeof BusinessSlugSettingsReviewsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
   '/$businessSlug/settings/signature': typeof BusinessSlugSettingsSignatureRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -468,12 +475,14 @@ export interface FileRoutesByTo {
   '/$businessSlug/settings/licence/new': typeof BusinessSlugSettingsLicenceNewRoute
   '/$businessSlug/settings/my-xero/match': typeof BusinessSlugSettingsMyXeroMatchRoute
   '/$businessSlug/settings/reports/answers': typeof BusinessSlugSettingsReportsAnswersRoute
+  '/$businessSlug/settings/reviews/page': typeof BusinessSlugSettingsReviewsPageRoute
   '/$businessSlug/settings/team/$memberId': typeof BusinessSlugSettingsTeamMemberIdRoute
   '/$businessSlug/settings/xero/match': typeof BusinessSlugSettingsXeroMatchRoute
   '/$businessSlug/reports/templates': typeof BusinessSlugReportsTemplatesIndexRoute
   '/$businessSlug/settings/licence': typeof BusinessSlugSettingsLicenceIndexRoute
   '/$businessSlug/settings/my-xero': typeof BusinessSlugSettingsMyXeroIndexRoute
   '/$businessSlug/settings/reports': typeof BusinessSlugSettingsReportsIndexRoute
+  '/$businessSlug/settings/reviews': typeof BusinessSlugSettingsReviewsIndexRoute
   '/$businessSlug/settings/team': typeof BusinessSlugSettingsTeamIndexRoute
   '/$businessSlug/settings/xero': typeof BusinessSlugSettingsXeroIndexRoute
 }
@@ -511,7 +520,6 @@ export interface FileRoutesById {
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
-  '/$businessSlug/settings/reviews': typeof BusinessSlugSettingsReviewsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
   '/$businessSlug/settings/signature': typeof BusinessSlugSettingsSignatureRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -525,12 +533,14 @@ export interface FileRoutesById {
   '/$businessSlug/settings/licence/new': typeof BusinessSlugSettingsLicenceNewRoute
   '/$businessSlug/settings/my-xero/match': typeof BusinessSlugSettingsMyXeroMatchRoute
   '/$businessSlug/settings/reports/answers': typeof BusinessSlugSettingsReportsAnswersRoute
+  '/$businessSlug/settings/reviews/page': typeof BusinessSlugSettingsReviewsPageRoute
   '/$businessSlug/settings/team/$memberId': typeof BusinessSlugSettingsTeamMemberIdRoute
   '/$businessSlug/settings/xero/match': typeof BusinessSlugSettingsXeroMatchRoute
   '/$businessSlug/reports/templates/': typeof BusinessSlugReportsTemplatesIndexRoute
   '/$businessSlug/settings/licence/': typeof BusinessSlugSettingsLicenceIndexRoute
   '/$businessSlug/settings/my-xero/': typeof BusinessSlugSettingsMyXeroIndexRoute
   '/$businessSlug/settings/reports/': typeof BusinessSlugSettingsReportsIndexRoute
+  '/$businessSlug/settings/reviews/': typeof BusinessSlugSettingsReviewsIndexRoute
   '/$businessSlug/settings/team/': typeof BusinessSlugSettingsTeamIndexRoute
   '/$businessSlug/settings/xero/': typeof BusinessSlugSettingsXeroIndexRoute
 }
@@ -569,7 +579,6 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
     | '/$businessSlug/settings/payments'
-    | '/$businessSlug/settings/reviews'
     | '/$businessSlug/settings/sign-in'
     | '/$businessSlug/settings/signature'
     | '/api/auth/$'
@@ -583,12 +592,14 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/licence/new'
     | '/$businessSlug/settings/my-xero/match'
     | '/$businessSlug/settings/reports/answers'
+    | '/$businessSlug/settings/reviews/page'
     | '/$businessSlug/settings/team/$memberId'
     | '/$businessSlug/settings/xero/match'
     | '/$businessSlug/reports/templates/'
     | '/$businessSlug/settings/licence/'
     | '/$businessSlug/settings/my-xero/'
     | '/$businessSlug/settings/reports/'
+    | '/$businessSlug/settings/reviews/'
     | '/$businessSlug/settings/team/'
     | '/$businessSlug/settings/xero/'
   fileRoutesByTo: FileRoutesByTo
@@ -624,7 +635,6 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
     | '/$businessSlug/settings/payments'
-    | '/$businessSlug/settings/reviews'
     | '/$businessSlug/settings/sign-in'
     | '/$businessSlug/settings/signature'
     | '/api/auth/$'
@@ -638,12 +648,14 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/licence/new'
     | '/$businessSlug/settings/my-xero/match'
     | '/$businessSlug/settings/reports/answers'
+    | '/$businessSlug/settings/reviews/page'
     | '/$businessSlug/settings/team/$memberId'
     | '/$businessSlug/settings/xero/match'
     | '/$businessSlug/reports/templates'
     | '/$businessSlug/settings/licence'
     | '/$businessSlug/settings/my-xero'
     | '/$businessSlug/settings/reports'
+    | '/$businessSlug/settings/reviews'
     | '/$businessSlug/settings/team'
     | '/$businessSlug/settings/xero'
   id:
@@ -680,7 +692,6 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
     | '/$businessSlug/settings/payments'
-    | '/$businessSlug/settings/reviews'
     | '/$businessSlug/settings/sign-in'
     | '/$businessSlug/settings/signature'
     | '/api/auth/$'
@@ -694,12 +705,14 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/licence/new'
     | '/$businessSlug/settings/my-xero/match'
     | '/$businessSlug/settings/reports/answers'
+    | '/$businessSlug/settings/reviews/page'
     | '/$businessSlug/settings/team/$memberId'
     | '/$businessSlug/settings/xero/match'
     | '/$businessSlug/reports/templates/'
     | '/$businessSlug/settings/licence/'
     | '/$businessSlug/settings/my-xero/'
     | '/$businessSlug/settings/reports/'
+    | '/$businessSlug/settings/reviews/'
     | '/$businessSlug/settings/team/'
     | '/$businessSlug/settings/xero/'
   fileRoutesById: FileRoutesById
@@ -982,13 +995,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BusinessSlugSettingsPaymentsRouteImport
       parentRoute: typeof BusinessSlugRouteRoute
     }
-    '/$businessSlug/settings/reviews': {
-      id: '/$businessSlug/settings/reviews'
-      path: '/settings/reviews'
-      fullPath: '/$businessSlug/settings/reviews'
-      preLoaderRoute: typeof BusinessSlugSettingsReviewsRouteImport
-      parentRoute: typeof BusinessSlugRouteRoute
-    }
     '/$businessSlug/settings/sign-in': {
       id: '/$businessSlug/settings/sign-in'
       path: '/settings/sign-in'
@@ -1073,6 +1079,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BusinessSlugSettingsReportsAnswersRouteImport
       parentRoute: typeof BusinessSlugRouteRoute
     }
+    '/$businessSlug/settings/reviews/': {
+      id: '/$businessSlug/settings/reviews/'
+      path: '/settings/reviews'
+      fullPath: '/$businessSlug/settings/reviews/'
+      preLoaderRoute: typeof BusinessSlugSettingsReviewsIndexRouteImport
+      parentRoute: typeof BusinessSlugRouteRoute
+    }
+    '/$businessSlug/settings/reviews/page': {
+      id: '/$businessSlug/settings/reviews/page'
+      path: '/settings/reviews/page'
+      fullPath: '/$businessSlug/settings/reviews/page'
+      preLoaderRoute: typeof BusinessSlugSettingsReviewsPageRouteImport
+      parentRoute: typeof BusinessSlugRouteRoute
+    }
     '/$businessSlug/settings/team/': {
       id: '/$businessSlug/settings/team/'
       path: '/settings/team'
@@ -1136,7 +1156,6 @@ interface BusinessSlugRouteRouteChildren {
   BusinessSlugSettingsInstallRoute: typeof BusinessSlugSettingsInstallRoute
   BusinessSlugSettingsJobTypesRoute: typeof BusinessSlugSettingsJobTypesRoute
   BusinessSlugSettingsPaymentsRoute: typeof BusinessSlugSettingsPaymentsRoute
-  BusinessSlugSettingsReviewsRoute: typeof BusinessSlugSettingsReviewsRoute
   BusinessSlugSettingsSignInRoute: typeof BusinessSlugSettingsSignInRoute
   BusinessSlugSettingsSignatureRoute: typeof BusinessSlugSettingsSignatureRoute
   BusinessSlugAnalyticsIndexRoute: typeof BusinessSlugAnalyticsIndexRoute
@@ -1148,12 +1167,14 @@ interface BusinessSlugRouteRouteChildren {
   BusinessSlugSettingsLicenceNewRoute: typeof BusinessSlugSettingsLicenceNewRoute
   BusinessSlugSettingsMyXeroMatchRoute: typeof BusinessSlugSettingsMyXeroMatchRoute
   BusinessSlugSettingsReportsAnswersRoute: typeof BusinessSlugSettingsReportsAnswersRoute
+  BusinessSlugSettingsReviewsPageRoute: typeof BusinessSlugSettingsReviewsPageRoute
   BusinessSlugSettingsTeamMemberIdRoute: typeof BusinessSlugSettingsTeamMemberIdRoute
   BusinessSlugSettingsXeroMatchRoute: typeof BusinessSlugSettingsXeroMatchRoute
   BusinessSlugReportsTemplatesIndexRoute: typeof BusinessSlugReportsTemplatesIndexRoute
   BusinessSlugSettingsLicenceIndexRoute: typeof BusinessSlugSettingsLicenceIndexRoute
   BusinessSlugSettingsMyXeroIndexRoute: typeof BusinessSlugSettingsMyXeroIndexRoute
   BusinessSlugSettingsReportsIndexRoute: typeof BusinessSlugSettingsReportsIndexRoute
+  BusinessSlugSettingsReviewsIndexRoute: typeof BusinessSlugSettingsReviewsIndexRoute
   BusinessSlugSettingsTeamIndexRoute: typeof BusinessSlugSettingsTeamIndexRoute
   BusinessSlugSettingsXeroIndexRoute: typeof BusinessSlugSettingsXeroIndexRoute
 }
@@ -1177,7 +1198,6 @@ const BusinessSlugRouteRouteChildren: BusinessSlugRouteRouteChildren = {
   BusinessSlugSettingsInstallRoute: BusinessSlugSettingsInstallRoute,
   BusinessSlugSettingsJobTypesRoute: BusinessSlugSettingsJobTypesRoute,
   BusinessSlugSettingsPaymentsRoute: BusinessSlugSettingsPaymentsRoute,
-  BusinessSlugSettingsReviewsRoute: BusinessSlugSettingsReviewsRoute,
   BusinessSlugSettingsSignInRoute: BusinessSlugSettingsSignInRoute,
   BusinessSlugSettingsSignatureRoute: BusinessSlugSettingsSignatureRoute,
   BusinessSlugAnalyticsIndexRoute: BusinessSlugAnalyticsIndexRoute,
@@ -1192,6 +1212,7 @@ const BusinessSlugRouteRouteChildren: BusinessSlugRouteRouteChildren = {
   BusinessSlugSettingsMyXeroMatchRoute: BusinessSlugSettingsMyXeroMatchRoute,
   BusinessSlugSettingsReportsAnswersRoute:
     BusinessSlugSettingsReportsAnswersRoute,
+  BusinessSlugSettingsReviewsPageRoute: BusinessSlugSettingsReviewsPageRoute,
   BusinessSlugSettingsTeamMemberIdRoute: BusinessSlugSettingsTeamMemberIdRoute,
   BusinessSlugSettingsXeroMatchRoute: BusinessSlugSettingsXeroMatchRoute,
   BusinessSlugReportsTemplatesIndexRoute:
@@ -1199,6 +1220,7 @@ const BusinessSlugRouteRouteChildren: BusinessSlugRouteRouteChildren = {
   BusinessSlugSettingsLicenceIndexRoute: BusinessSlugSettingsLicenceIndexRoute,
   BusinessSlugSettingsMyXeroIndexRoute: BusinessSlugSettingsMyXeroIndexRoute,
   BusinessSlugSettingsReportsIndexRoute: BusinessSlugSettingsReportsIndexRoute,
+  BusinessSlugSettingsReviewsIndexRoute: BusinessSlugSettingsReviewsIndexRoute,
   BusinessSlugSettingsTeamIndexRoute: BusinessSlugSettingsTeamIndexRoute,
   BusinessSlugSettingsXeroIndexRoute: BusinessSlugSettingsXeroIndexRoute,
 }
