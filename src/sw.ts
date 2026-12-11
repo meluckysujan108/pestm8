@@ -141,8 +141,11 @@ const serwist = new Serwist({
   navigationPreload: true,
   runtimeCaching: [
     {
-      // Fresh when there is signal, last-known when there is not.
-      matcher: ({ request }) => request.mode === 'navigate',
+      // Fresh when there is signal, last-known when there is not. Never a
+      // review text's short link (src/routes/r.$code.ts): a tap is counted
+      // by the server, and a kept copy of one would forward uncounted.
+      matcher: ({ request, url }) =>
+        request.mode === 'navigate' && !url.pathname.startsWith('/r/'),
       handler: new NetworkFirst({
         cacheName: PAGES_CACHE,
         networkTimeoutSeconds: 4,

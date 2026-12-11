@@ -158,6 +158,7 @@ import { RecycleBinList } from '#/components/settings/RecycleBin'
 import { JobTypesSection } from '#/components/settings/JobTypesSection'
 import { TemplateServices } from '#/components/reports/TemplateServices'
 import { PaymentMethodsSection } from '#/components/settings/PaymentMethodsSection'
+import { ReviewAsksSection } from '#/components/settings/ReviewAsksSection'
 import { ReviewSettingsSection } from '#/components/settings/ReviewSettingsSection'
 import { ReportSettingsForm } from '#/components/settings/ReportSettingsForm'
 import { BusinessSection } from '#/components/settings/BusinessSection'
@@ -4856,6 +4857,7 @@ function ReviewSettings({ custom = false }: { custom?: boolean } = {}) {
       <AccessProvider businessId={bizId}>
         <SettingsBody>
           <ReviewSettingsSection businessId={bizId} />
+          <ReviewAsksSection businessId={bizId} timezone="Australia/Perth" />
         </SettingsBody>
       </AccessProvider>
     </Phone>

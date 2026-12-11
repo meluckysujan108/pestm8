@@ -1,5 +1,11 @@
 import { ConvexError, v } from 'convex/values'
-import { mutation, query } from './_generated/server'
+import { internal } from './_generated/api'
+import {
+  httpAction,
+  internalMutation,
+  mutation,
+  query,
+} from './_generated/server'
 import { authComponent } from './auth'
 import { requireActor, requireCapability, requireWriteActor } from './lib/actor'
 import { recordOnBehalf } from './lib/audit'
@@ -14,16 +20,22 @@ import { reviewWarnWithin } from './schema'
 import {
   DEFAULT_REVIEW_MESSAGE,
   DEFAULT_REVIEW_WARN_WITHIN,
+  REVIEW_LINK_CODE,
+  REVIEW_LINK_PEEK_HEADER,
   canTakeText,
   checkReviewLink,
   checkReviewMessage,
   fillReviewMessage,
   greetingName,
+  isLinkPreview,
   keptReviewMessage,
+  newReviewLinkCode,
+  reviewLinkUrl,
+  standsInFor,
 } from './lib/reviews'
 import { contactToCall } from './lib/siteContact'
 import type { Doc, Id } from './_generated/dataModel'
-import type { QueryCtx } from './_generated/server'
+import type { MutationCtx, QueryCtx } from './_generated/server'
 
 /**
  * Asking a client for a Google review, by text from the technician's own
@@ -38,6 +50,10 @@ import type { QueryCtx } from './_generated/server'
  * - A client who wants no more (`setReviewTexts`): anyone who can see them
  *   can stop the texts, as a reply of STOP comes to whoever sent the text;
  *   only someone who manages clients can start them again.
+ * - The short link the text carries (`prepareLink`), and its taps
+ *   (`openLink`, `openLinkRoute`), counted for the business to read beside
+ *   its Google reviews (`recentAsks`). Which client left a review is never
+ *   guessed.
  */
 
 /** A job is done, and may be asked about, once it is one of these. */
@@ -46,6 +62,27 @@ const DONE = new Set<Doc<'jobs'>['status']>(['completed', 'invoiced', 'paid'])
 /** One ask a minute on a job at most: a hold that also lands as a click, or
  * a second hold to reopen Messages, is the same ask. */
 const SAME_ASK_MS = 60 * 1000
+
+/** Two taps on a link within a minute are one: a double tap, or a browser
+ * asking twice. */
+const SAME_OPEN_MS = 60 * 1000
+
+/** Settings → Reviews lists this many of the latest asks. */
+const RECENT_ASKS = 20
+
+/** The app's own address, which a review text's short link is on; blank
+ * where the deployment has none, and texts then carry the Google link. */
+function siteUrl(): string {
+  return (process.env.SITE_URL ?? '').replace(/\/+$/, '')
+}
+
+/** A job's short link, if it has one yet. */
+async function linkOf(ctx: QueryCtx, jobId: Id<'jobs'>) {
+  return await ctx.db
+    .query('reviewLinks')
+    .withIndex('by_jobId', (q) => q.eq('jobId', jobId))
+    .first()
+}
 
 /** The name the business texts under: what its documents say issued them. */
 function businessName(business: Doc<'businesses'>): string {
@@ -118,6 +155,9 @@ export const settings = query({
       message: business.reviewMessage ?? DEFAULT_REVIEW_MESSAGE,
       standard: business.reviewMessage === undefined,
       warnWithin: business.reviewWarnWithin ?? DEFAULT_REVIEW_WARN_WITHIN,
+      // Where a short link is, for a Google link; null: texts carry the
+      // link as it is.
+      shortLinkSite: siteUrl() || null,
       // The preview's fill-ins, as a text sent by this person would have them.
       sample: {
         business: businessName(business),
@@ -226,6 +266,10 @@ export const offered = query({
  * `REVIEW_WARN_MS`).
  * `canAsk` is whether this person may record an ask here: the question
  * `recordAsk` asks, so the button is never an invitation to a refusal.
+ *
+ * `code` is the job's short link, which the text carries once there is one;
+ * `needsLink` asks the sheet to make it (`prepareLink`) before anyone holds
+ * the button; `opens` counts the client's taps once a text carried it.
  */
 export const forJob = query({
   args: { businessId: v.id('businesses'), jobId: v.id('jobs') },
@@ -274,6 +318,12 @@ export const forJob = query({
         canAsk,
       }
     }
+    // The short link once the job has one; the Google link until then, or
+    // where there is no app address or the link isn't Google's.
+    const site = siteUrl()
+    const short = site !== '' && standsInFor(link)
+    const row = short ? await linkOf(ctx, job._id) : null
+    const code = row?.code ?? null
     const body = fillReviewMessage(
       business.reviewMessage ?? DEFAULT_REVIEW_MESSAGE,
       {
@@ -281,7 +331,7 @@ export const forJob = query({
         business: businessName(business),
         technician: await technicianName(ctx, env.actor.real._id),
         phone: business.phone ?? '',
-        link,
+        link: code === null ? link : reviewLinkUrl(site, code),
       },
     )
     return {
@@ -292,6 +342,13 @@ export const forJob = query({
       askedAt,
       warnWithin,
       canAsk,
+      code,
+      needsLink: short && row === null && canAsk,
+      // Taps on this job's link, once a text carried it.
+      opens:
+        row?.askedAt === undefined
+          ? null
+          : { count: row.opens, lastAt: row.lastOpenedAt ?? null },
     }
   },
 })
@@ -306,8 +363,13 @@ export const forJob = query({
  * business has a link, and the client hasn't asked for no more.
  */
 export const recordAsk = mutation({
-  args: { businessId: v.id('businesses'), jobId: v.id('jobs') },
-  handler: async (ctx, { businessId, jobId }) => {
+  args: {
+    businessId: v.id('businesses'),
+    jobId: v.id('jobs'),
+    /** The short link's code, where the text carried it. */
+    code: v.optional(v.string()),
+  },
+  handler: async (ctx, { businessId, jobId, code }) => {
     const { env, job } = await requireEditableJob(ctx, businessId, jobId)
     if (!DONE.has(job.status)) throw new ConvexError('JOB_NOT_DONE')
     const business = await ctx.db.get(businessId)
@@ -327,10 +389,12 @@ export const recordAsk = mutation({
       .withIndex('by_jobId_and_at', (q) => q.eq('jobId', job._id))
       .order('desc')
       .first()
+    const to = await recipientOf(ctx, client, property)
     if (last?.action === 'review.ask' && now - last.at < SAME_ASK_MS) {
+      await markLinkAsked(ctx, job._id, code, last.at, to.name)
       return { askedAt: last.at }
     }
-    const to = await recipientOf(ctx, client, property)
+    await markLinkAsked(ctx, job._id, code, now, to.name)
     // xero: exempt — when they were asked for a review is never sent to Xero
     await ctx.db.patch('clients', client._id, { reviewAskedAt: now })
     await recordJobActivity(
@@ -344,6 +408,166 @@ export const recordAsk = mutation({
       },
     )
     return { askedAt: now }
+  },
+})
+
+/** The job's short link went out in a text, where it is the one the text
+ * carried: a code from before the link was remade is not this one. */
+async function markLinkAsked(
+  ctx: MutationCtx,
+  jobId: Id<'jobs'>,
+  code: string | undefined,
+  at: number,
+  to: string,
+) {
+  if (code === undefined) return
+  const row = await linkOf(ctx, jobId)
+  if (row?.code !== code) return
+  if (row.askedAt === at && row.askedTo === to) return
+  await ctx.db.patch('reviewLinks', row._id, { askedAt: at, askedTo: to })
+}
+
+// ──────────────────────────────────────────────────── the short link
+
+/**
+ * Makes the job's short link, or gives the one it has, so the code is known
+ * before the text is written: the sheet asks as its Google review section
+ * opens (`forJob`'s `needsLink`), and the hold that opens Messages can't
+ * wait for a reply. Null where texts carry the Google link: the deployment
+ * has no app address, or the link isn't Google's.
+ */
+export const prepareLink = mutation({
+  args: { businessId: v.id('businesses'), jobId: v.id('jobs') },
+  handler: async (ctx, { businessId, jobId }) => {
+    const { job } = await requireEditableJob(ctx, businessId, jobId)
+    if (!DONE.has(job.status)) return null
+    const business = await ctx.db.get(businessId)
+    if (siteUrl() === '' || !standsInFor(business?.reviewLink)) return null
+    const existing = await linkOf(ctx, job._id)
+    if (existing) return existing.code
+    let code = newReviewLinkCode()
+    while (
+      await ctx.db
+        .query('reviewLinks')
+        .withIndex('by_code', (q) => q.eq('code', code))
+        .first()
+    ) {
+      code = newReviewLinkCode()
+    }
+    await ctx.db.insert('reviewLinks', {
+      businessId,
+      jobId: job._id,
+      code,
+      opens: 0,
+    })
+    return code
+  },
+})
+
+/**
+ * A tap on a short link: where it goes, the business's Google link as it
+ * is now, and counted unless it is a link preview, someone signed in to
+ * PestM8 (`peek`), or the same tap again within a minute. Null where the
+ * code is no link's, or the business has since turned review texts off.
+ */
+export const openLink = internalMutation({
+  args: {
+    code: v.string(),
+    userAgent: v.optional(v.string()),
+    peek: v.boolean(),
+  },
+  handler: async (ctx, { code, userAgent, peek }): Promise<string | null> => {
+    if (!REVIEW_LINK_CODE.test(code)) return null
+    const row = await ctx.db
+      .query('reviewLinks')
+      .withIndex('by_code', (q) => q.eq('code', code))
+      .unique()
+    if (!row) return null
+    const to = (await ctx.db.get(row.businessId))?.reviewLink
+    if (!standsInFor(to)) return null
+    const now = Date.now()
+    const again =
+      row.lastOpenedAt !== undefined && now - row.lastOpenedAt < SAME_OPEN_MS
+    if (!peek && !again && !isLinkPreview(userAgent)) {
+      await ctx.db.patch('reviewLinks', row._id, {
+        opens: row.opens + 1,
+        firstOpenedAt: row.firstOpenedAt ?? now,
+        lastOpenedAt: now,
+      })
+    }
+    return to
+  },
+})
+
+/** What a code that is no link's answers with: a page, as it is a person
+ * in a browser who sees it. */
+const NO_LINK_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Link not found</title><body style="font: 17px/1.5 -apple-system, system-ui, sans-serif; margin: 3rem 1.5rem; color: #1c1c1e"><p>This review link no longer works.</p></body></html>`
+
+/**
+ * `GET /r/<code>` (http.ts), which the app's own `/r/<code>` passes on to
+ * (src/routes/r.$code.ts): straight on to the Google link, counted. A HEAD
+ * request only looks, and isn't counted. Nothing about who tapped is kept
+ * but when.
+ */
+export const openLinkRoute = httpAction(async (ctx, request) => {
+  const code = new URL(request.url).pathname.replace(/^\/r\//, '')
+  const to = await ctx.runMutation(internal.reviews.openLink, {
+    code,
+    userAgent: request.headers.get('user-agent') ?? undefined,
+    peek:
+      request.method === 'HEAD' ||
+      request.headers.get(REVIEW_LINK_PEEK_HEADER) === '1',
+  })
+  if (to === null) {
+    return new Response(NO_LINK_PAGE, {
+      status: 404,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+      },
+    })
+  }
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: to,
+      'cache-control': 'no-store',
+      // The code goes no further than here.
+      'referrer-policy': 'no-referrer',
+    },
+  })
+})
+
+/**
+ * Settings → Reviews: the latest asks whose text carried a short link, who
+ * each went to, and how often it was tapped, for the owner to read beside
+ * the business's Google reviews. A job since deleted drops out.
+ */
+export const recentAsks = query({
+  args: { businessId: v.id('businesses') },
+  handler: async (ctx, { businessId }) => {
+    const env = await requireActor(ctx, businessId)
+    requireCapability(env, 'business.manage')
+    const rows = await ctx.db
+      .query('reviewLinks')
+      .withIndex('by_businessId_and_askedAt', (q) =>
+        q.eq('businessId', businessId).gte('askedAt', 0),
+      )
+      .order('desc')
+      .take(RECENT_ASKS)
+    const asks = []
+    for (const row of rows) {
+      const job = unbinned(await ctx.db.get(row.jobId))
+      if (!job || row.askedAt === undefined) continue
+      asks.push({
+        jobId: row.jobId,
+        to: row.askedTo ?? '',
+        askedAt: row.askedAt,
+        opens: row.opens,
+        lastOpenedAt: row.lastOpenedAt ?? null,
+      })
+    }
+    return asks
   },
 })
 

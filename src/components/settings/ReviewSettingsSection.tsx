@@ -7,9 +7,11 @@ import {
   DEFAULT_REVIEW_MESSAGE,
   MAX_REVIEW_LINK_LENGTH,
   MAX_REVIEW_MESSAGE_LENGTH,
+  SAMPLE_REVIEW_LINK_CODE,
   checkReviewLink,
   checkReviewMessage,
   fillReviewMessage,
+  reviewLinkUrl,
 } from '../../../convex/lib/reviews'
 import { FieldMessage } from '#/components/forms/FieldMessage'
 import { FormAlert } from '#/components/forms/FormAlert'
@@ -64,6 +66,7 @@ type Saved = {
   message: string
   standard: boolean
   warnWithin: ReviewWarnWithin
+  shortLinkSite: string | null
   sample: { business: string; phone: string; technician: string }
 }
 
@@ -157,7 +160,14 @@ function ReviewSettingsForm({
       business: saved.sample.business,
       technician: saved.sample.technician || 'Kevin',
       phone: saved.sample.phone,
-      link: link.trim() === '' ? SAMPLE_LINK : link.trim(),
+      // What the client gets: a Google link goes as the short link that
+      // counts taps (convex/lib/reviews.ts), any other as typed.
+      link:
+        link.trim() === ''
+          ? SAMPLE_LINK
+          : saved.shortLinkSite !== null && linkCheck?.level === 'ok'
+            ? reviewLinkUrl(saved.shortLinkSite, SAMPLE_REVIEW_LINK_CODE)
+            : link.trim(),
     },
   )
 
@@ -177,7 +187,11 @@ function ReviewSettingsForm({
     >
       <SettingsGroup
         title="Google review link"
-        footer="In your Google Business Profile, choose Ask for reviews and copy the link. Left blank, the job sheet offers no review texts."
+        footer={
+          saved.shortLinkSite === null
+            ? 'In your Google Business Profile, choose Ask for reviews and copy the link. Left blank, the job sheet offers no review texts.'
+            : 'In your Google Business Profile, choose Ask for reviews and copy the link. Texts carry a short link that goes straight on to it and counts taps. Left blank, the job sheet offers no review texts.'
+        }
       >
         <FieldRow id={linkId} label="Review link">
           <input

@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { PageHeader } from '#/components/shell/PageHeader'
 import { EmptyState } from '#/components/primitives/EmptyState'
+import { ReviewAsksSection } from '#/components/settings/ReviewAsksSection'
 import { ReviewSettingsSection } from '#/components/settings/ReviewSettingsSection'
 import { BackLink, SettingsBody } from '#/components/settings/ui'
 import { useActing, useCan } from '#/lib/access'
@@ -34,7 +35,8 @@ export const Route = createFileRoute('/$businessSlug/settings/reviews')({
 
 /**
  * Settings → Reviews: the Google review link and the words of the text the
- * job sheet opens to ask a client for a review (convex/reviews.ts).
+ * job sheet opens to ask a client for a review (convex/reviews.ts), and the
+ * latest asks with how often each link was tapped.
  */
 function ReviewSettingsPage() {
   const { business } = Route.useRouteContext()
@@ -59,7 +61,13 @@ function ReviewSettingsPage() {
 
       <SettingsBody>
         {canManageBusiness ? (
-          <ReviewSettingsSection businessId={business._id} />
+          <>
+            <ReviewSettingsSection businessId={business._id} />
+            <ReviewAsksSection
+              businessId={business._id}
+              timezone={business.timezone}
+            />
+          </>
         ) : (
           // Opened by URL, or an owner working inside someone else's account
           // (the server drops their business capabilities for the length of

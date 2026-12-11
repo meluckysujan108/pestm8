@@ -2,13 +2,18 @@ import { describe, expect, test } from 'vitest'
 import {
   DEFAULT_REVIEW_MESSAGE,
   MAX_REVIEW_MESSAGE_LENGTH,
+  REVIEW_LINK_CODE,
   canTakeText,
   checkReviewLink,
   checkReviewMessage,
   fillReviewMessage,
   greetingName,
+  isLinkPreview,
   keptReviewMessage,
+  newReviewLinkCode,
+  reviewLinkUrl,
   smsHref,
+  standsInFor,
 } from './reviews'
 
 describe('a review link', () => {
@@ -145,5 +150,44 @@ describe('the text itself', () => {
     expect(smsHref('+61 (0)412 345 678', 'Hi')).toBe('sms:0412345678?&body=Hi')
     expect(smsHref('412 345 678', 'Hi')).toBe('sms:0412345678?&body=Hi')
     expect(smsHref('+44 7700 900123', 'Hi')).toBe('sms:+447700900123?&body=Hi')
+  })
+})
+
+describe('a review text’s short link', () => {
+  test('is eight letters and digits, on the app’s own address', () => {
+    const codes = new Set(Array.from({ length: 200 }, newReviewLinkCode))
+    expect(codes.size).toBe(200)
+    for (const code of codes) expect(code).toMatch(REVIEW_LINK_CODE)
+    expect(reviewLinkUrl('https://pestm8.vercel.app/', 'Kq7Rm2Xa')).toBe(
+      'https://pestm8.vercel.app/r/Kq7Rm2Xa',
+    )
+  })
+
+  test('stands in only for a Google link', () => {
+    expect(standsInFor('https://g.page/r/CdEfGh12345/review')).toBe(true)
+    expect(standsInFor('https://coastalpest.example/review')).toBe(false)
+    expect(standsInFor(undefined)).toBe(false)
+  })
+
+  test.each([
+    // iMessage's preview, as the text is sent and as it arrives
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0',
+    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 GoogleMessages/20',
+    'Mozilla/5.0 (compatible; Google-PageRenderer; +https://developers.google.com/)',
+    'WhatsApp/2.23.20.0 A',
+    'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)',
+    '',
+  ])('is not counted from %s', (userAgent) => {
+    expect(isLinkPreview(userAgent)).toBe(true)
+  })
+
+  test.each([
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+    'Mozilla/5.0 (Linux; Android 13; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36',
+    // A Cubot phone's model is no bot's name.
+    'Mozilla/5.0 (Linux; Android 12; CUBOT P50) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+  ])('is counted from a person’s browser: %s', (userAgent) => {
+    expect(isLinkPreview(userAgent)).toBe(false)
   })
 })

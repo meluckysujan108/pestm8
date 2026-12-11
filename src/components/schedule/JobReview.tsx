@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
 import { Link } from '@tanstack/react-router'
@@ -42,6 +43,11 @@ const WARN_WORDS: Record<ReviewWarnWithin, string> = {
  * with the text written and addressed, and notes the ask in the job's
  * History (`reviews.recordAsk`). Nothing at all for someone who can't ask
  * and has nothing to set up.
+ *
+ * The text carries the job's short link, made as the section opens
+ * (`reviews.prepareLink`), and the section says how often the client has
+ * tapped it. Until the link is back, or with no signal, the text carries the
+ * Google link itself, uncounted.
  */
 export function JobReviewSection({
   businessId,
@@ -59,10 +65,18 @@ export function JobReviewSection({
   const query = useQuery(convexQuery(api.reviews.forJob, { businessId, jobId }))
   const convexRecord = useConvexMutation(api.reviews.recordAsk)
   const record = useMutation({
-    mutationFn: () => convexRecord({ businessId, jobId }),
+    mutationFn: (code: string | null) =>
+      convexRecord({ businessId, jobId, code: code ?? undefined }),
   })
 
   const data = query.data
+  const needsLink = data?.kind === 'ready' && data.needsLink
+  const convexPrepare = useConvexMutation(api.reviews.prepareLink)
+  useEffect(() => {
+    // Quietly: without one, the text carries the Google link instead.
+    if (needsLink) void convexPrepare({ businessId, jobId }).catch(() => {})
+  }, [needsLink, convexPrepare, businessId, jobId])
+
   if (data === undefined) {
     return query.isError ? (
       <ReviewCard>
@@ -93,6 +107,21 @@ export function JobReviewSection({
       </p>
     ) : (
       <p className="mt-2 text-caption text-muted">Last asked {day}</p>
+    )
+  }
+
+  // Taps on this job's link: a tap, never a review.
+  const opensLine = (opens: { count: number; lastAt: number | null }) => {
+    if (opens.count === 0 || opens.lastAt === null) {
+      return <p className="mt-1 text-caption text-muted">Link not tapped yet</p>
+    }
+    const day = formatRecentDay(dayKeyOf(opens.lastAt, timezone), today)
+    return (
+      <p className="mt-1 text-caption text-muted">
+        {opens.count === 1
+          ? `Link tapped once · ${day}`
+          : `Link tapped ${opens.count} times · last ${day}`}
+      </p>
     )
   }
 
@@ -155,6 +184,7 @@ export function JobReviewSection({
             {data.to.phone}
           </p>
           {askedLine(data.askedAt, data.warnWithin)}
+          {data.opens !== null && opensLine(data.opens)}
           {data.canAsk ? (
             <HoldButton
               ariaLabel={`${label}: text ${data.to.name}`}
@@ -162,7 +192,7 @@ export function JobReviewSection({
                 // Messages first, in the lift itself: a browser opens another
                 // app only from inside the gesture. The note follows.
                 window.location.href = smsHref(data.to.phone, data.body)
-                record.mutate()
+                record.mutate(data.code)
               }}
               hint={<HoldWords>Hold to open Messages</HoldWords>}
               className={`${LINK_BUTTON_COMPACT} mt-3 flex w-full items-center justify-center ${hydrated ? '' : 'opacity-50'}`}

@@ -26,6 +26,7 @@ import { Route as BusinessSlugPaymentsRouteImport } from './routes/$businessSlug
 import { Route as BusinessSlugProductsRouteImport } from './routes/$businessSlug/products'
 import { Route as BusinessSlugScheduleRouteImport } from './routes/$businessSlug/schedule'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
+import { Route as RCodeRouteImport } from './routes/r.$code'
 import { Route as StartTokenRouteImport } from './routes/start.$token'
 import { Route as BusinessSlugAnalyticsIndexRouteImport } from './routes/$businessSlug/analytics/index'
 import { Route as BusinessSlugClientsIndexRouteImport } from './routes/$businessSlug/clients/index'
@@ -146,6 +147,11 @@ const BusinessSlugScheduleRoute = BusinessSlugScheduleRouteImport.update({
 const JoinTokenRoute = JoinTokenRouteImport.update({
   id: '/join/$token',
   path: '/join/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RCodeRoute = RCodeRouteImport.update({
+  id: '/r/$code',
+  path: '/r/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StartTokenRoute = StartTokenRouteImport.update({
@@ -378,6 +384,7 @@ export interface FileRoutesByFullPath {
   '/$businessSlug/products': typeof BusinessSlugProductsRoute
   '/$businessSlug/schedule': typeof BusinessSlugScheduleRoute
   '/join/$token': typeof JoinTokenRoute
+  '/r/$code': typeof RCodeRoute
   '/start/$token': typeof StartTokenRoute
   '/$businessSlug/clients/import': typeof BusinessSlugClientsImportRoute
   '/$businessSlug/job/recurring': typeof BusinessSlugJobRecurringRoute
@@ -432,6 +439,7 @@ export interface FileRoutesByTo {
   '/$businessSlug/products': typeof BusinessSlugProductsRoute
   '/$businessSlug/schedule': typeof BusinessSlugScheduleRoute
   '/join/$token': typeof JoinTokenRoute
+  '/r/$code': typeof RCodeRoute
   '/start/$token': typeof StartTokenRoute
   '/$businessSlug/clients/import': typeof BusinessSlugClientsImportRoute
   '/$businessSlug/job/recurring': typeof BusinessSlugJobRecurringRoute
@@ -488,6 +496,7 @@ export interface FileRoutesById {
   '/$businessSlug/products': typeof BusinessSlugProductsRoute
   '/$businessSlug/schedule': typeof BusinessSlugScheduleRoute
   '/join/$token': typeof JoinTokenRoute
+  '/r/$code': typeof RCodeRoute
   '/start/$token': typeof StartTokenRoute
   '/$businessSlug/clients/import': typeof BusinessSlugClientsImportRoute
   '/$businessSlug/job/recurring': typeof BusinessSlugJobRecurringRoute
@@ -545,6 +554,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/products'
     | '/$businessSlug/schedule'
     | '/join/$token'
+    | '/r/$code'
     | '/start/$token'
     | '/$businessSlug/clients/import'
     | '/$businessSlug/job/recurring'
@@ -599,6 +609,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/products'
     | '/$businessSlug/schedule'
     | '/join/$token'
+    | '/r/$code'
     | '/start/$token'
     | '/$businessSlug/clients/import'
     | '/$businessSlug/job/recurring'
@@ -654,6 +665,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/products'
     | '/$businessSlug/schedule'
     | '/join/$token'
+    | '/r/$code'
     | '/start/$token'
     | '/$businessSlug/clients/import'
     | '/$businessSlug/job/recurring'
@@ -704,6 +716,7 @@ export interface RootRouteChildren {
   TwoStepRoute: typeof TwoStepRoute
   WelcomeRoute: typeof WelcomeRoute
   JoinTokenRoute: typeof JoinTokenRoute
+  RCodeRoute: typeof RCodeRoute
   StartTokenRoute: typeof StartTokenRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
@@ -827,6 +840,13 @@ declare module '@tanstack/react-router' {
       path: '/join/$token'
       fullPath: '/join/$token'
       preLoaderRoute: typeof JoinTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/r/$code': {
+      id: '/r/$code'
+      path: '/r/$code'
+      fullPath: '/r/$code'
+      preLoaderRoute: typeof RCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/start/$token': {
@@ -1198,6 +1218,7 @@ const rootRouteChildren: RootRouteChildren = {
   TwoStepRoute: TwoStepRoute,
   WelcomeRoute: WelcomeRoute,
   JoinTokenRoute: JoinTokenRoute,
+  RCodeRoute: RCodeRoute,
   StartTokenRoute: StartTokenRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }

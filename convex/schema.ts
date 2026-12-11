@@ -2140,6 +2140,36 @@ export default defineSchema({
     .index('by_storageId', ['storageId']),
 
   /**
+   * The short link a job's review text carries, `<app>/r/<code>`
+   * (lib/reviews.ts): one per job, made as its Google review section opens
+   * (reviews.ts `prepareLink`), so the code is known before the text is
+   * written. A tap goes straight on to the business's Google link as it is
+   * then, and is counted here. Which client left a review is never guessed:
+   * the counts are for the business to read beside its Google reviews.
+   * Wiped with its job.
+   */
+  reviewLinks: defineTable({
+    businessId: v.id('businesses'),
+    jobId: v.id('jobs'),
+    code: v.string(),
+    /** The last time a text carrying it was opened on a phone
+     * (`recordAsk`). Absent: made, never texted. */
+    askedAt: v.optional(v.number()),
+    /** Who that text was addressed to, as `review.ask`'s History line has
+     * it, for Settings → Reviews' list. */
+    askedTo: v.optional(v.string()),
+    /** Taps by a person: not a link preview, someone signed in to PestM8,
+     * or a second tap within a minute (`openLink`). */
+    opens: v.number(),
+    firstOpenedAt: v.optional(v.number()),
+    lastOpenedAt: v.optional(v.number()),
+  })
+    .index('by_code', ['code'])
+    .index('by_jobId', ['jobId'])
+    // Settings → Reviews: the business's recent asks, newest first.
+    .index('by_businessId_and_askedAt', ['businessId', 'askedAt']),
+
+  /**
    * An open "acting in someone else's account" session.
    *
    * Keyed by the Better Auth SESSION id, not the user or the membership, and

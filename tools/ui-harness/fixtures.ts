@@ -1283,6 +1283,7 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
             'Hi {first name}! Thanks for having us out. Tell us how we did: {link} — {technician}, {business}',
           standard: false,
           warnWithin: 'oneYear',
+          shortLinkSite: 'https://pestm8.vercel.app',
           sample: {
             business: 'Coastal Pest',
             phone: '08 9000 0000',
@@ -1294,6 +1295,7 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
           message: DEFAULT_REVIEW_MESSAGE,
           standard: true,
           warnWithin: 'sixMonths',
+          shortLinkSite: 'https://pestm8.vercel.app',
           sample: {
             business: 'Coastal Pest',
             phone: '08 9000 0000',
@@ -1304,7 +1306,8 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
   // them.
   'reviews:offered': () => true,
   // A done job's Google review: Lee Thomas not yet asked (jp3), and the
-  // paid job's client asked three days ago (jp1), which is amber.
+  // paid job's client asked three days ago (jp1), which is amber, its link
+  // tapped twice since.
   'reviews:forJob': (args: { jobId: string }) => ({
     kind: 'ready',
     clientId: 'c_review',
@@ -1314,12 +1317,42 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
       business: 'Coastal Pest',
       technician: 'Terence',
       phone: '08 9000 0000',
-      link: REVIEW_LINK,
+      link: 'https://pestm8.vercel.app/r/Kq7Rm2Xa',
     }),
-    askedAt: args.jobId === 'jp1' ? Date.now() - 3 * 24 * 60 * 60 * 1000 : null,
+    askedAt: args.jobId === 'jp1' ? Date.now() - 3 * DAY_MS : null,
     warnWithin: 'sixMonths',
     canAsk: true,
+    code: 'Kq7Rm2Xa',
+    needsLink: false,
+    opens:
+      args.jobId === 'jp1'
+        ? { count: 2, lastAt: Date.now() - 2 * DAY_MS }
+        : null,
   }),
+  // Settings → Reviews' latest asks: one tapped twice, one not yet.
+  'reviews:recentAsks': () => [
+    {
+      jobId: 'jp1',
+      to: 'Lee Thomas',
+      askedAt: Date.now() - 3 * DAY_MS,
+      opens: 2,
+      lastOpenedAt: Date.now() - 2 * DAY_MS,
+    },
+    {
+      jobId: 'jp7',
+      to: 'Mai Nguyen',
+      askedAt: Date.now() - 9 * DAY_MS,
+      opens: 0,
+      lastOpenedAt: null,
+    },
+    {
+      jobId: 'jp8',
+      to: 'Raj Patel',
+      askedAt: Date.now() - 16 * DAY_MS,
+      opens: 1,
+      lastOpenedAt: Date.now() - 15 * DAY_MS,
+    },
+  ],
   'payments:forJob': (args: { jobId: string }) =>
     paymentsForJob({
       jobId:

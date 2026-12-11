@@ -236,3 +236,68 @@ export const REVIEW_WARN_MS: Record<ReviewWarnWithin, number | null> = {
   oneYear: 365 * DAY_MS,
   never: null,
 }
+
+/**
+ * The short link a review text carries in place of the business's own:
+ * `<app>/r/<code>`, one per job (convex/reviews.ts `prepareLink`). A tap
+ * on it is counted and goes straight on to the business's Google link
+ * (`openLink`, through src/routes/r.$code.ts). Only a Google link is
+ * stood in for, so the app's address never forwards anywhere else.
+ *
+ * The code is the path, never a query string: iPhones strip what they take
+ * for tracking from a link's query string in Messages.
+ */
+export const REVIEW_LINK_CODE = /^[A-Za-z0-9]{8}$/
+
+/** What a code in the preview looks like. */
+export const SAMPLE_REVIEW_LINK_CODE = 'Kq7Rm2Xa'
+
+const CODE_CHARS =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+
+/** Eight letters and digits, about 2 × 10¹⁴ of them: not one to guess. */
+export function newReviewLinkCode(): string {
+  let code = ''
+  while (code.length < 8) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(16))) {
+      // 248 is 62 × 4: a byte above it would favour the first letters.
+      if (byte < 248 && code.length < 8) code += CODE_CHARS[byte % 62]
+    }
+  }
+  return code
+}
+
+/** The address a code is texted as, on the app's own site. */
+export function reviewLinkUrl(siteUrl: string, code: string): string {
+  return `${siteUrl.replace(/\/+$/, '')}/r/${code}`
+}
+
+/** Whether texts can carry a short link in place of this one. */
+export function standsInFor(link: string | undefined): link is string {
+  return link !== undefined && checkReviewLink(link).level === 'ok'
+}
+
+/**
+ * Asked for by something other than a person, so not counted as a tap:
+ * the preview a phone fetches as the text is sent and again as it arrives
+ * (iMessage's names itself after Facebook's and Twitter's), Google
+ * Messages' link check, a chat app's or a search engine's fetch. A request
+ * that gives no name at all is no browser's either.
+ */
+const NOT_A_PERSON = [
+  /facebookexternalhit|facebot|twitterbot|googlemessages|google-pagerenderer/i,
+  /whatsapp|slackbot|telegrambot|discordbot|skypeuripreview|linkedinbot/i,
+  /embedly|bingpreview|headlesschrome|\bpreview\b/i,
+  // Googlebot/2.1, bingbot/2.0, Applebot/0.1 — never a Cubot phone's model.
+  /[a-z](?:bot|spider|crawler)\/\d/i,
+  /\b(?:bot|spider|crawler)\b/i,
+]
+
+export function isLinkPreview(userAgent: string | undefined): boolean {
+  const name = (userAgent ?? '').trim()
+  return name === '' || NOT_A_PERSON.some((pattern) => pattern.test(name))
+}
+
+/** Set by the app's `/r/<code>` when whoever taps is signed in to PestM8:
+ * someone checking the link, not the client, so not counted. */
+export const REVIEW_LINK_PEEK_HEADER = 'x-pestm8-peek'

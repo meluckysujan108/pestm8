@@ -25,8 +25,8 @@ async function settle(s: Setup) {
   await s.t.finishAllScheduledFunctions(vi.runAllTimers)
 }
 
-/** A job photo, a contact and a mark on the draft, so a wipe has each kind
- * of row that hangs off a binned one. */
+/** A job photo, a contact, a mark on the draft and a review text's short
+ * link, so a wipe has each kind of row that hangs off a binned one. */
 async function extras(s: Setup, c: Setup['nguyen']) {
   return s.t.run(async (ctx) => {
     const storageId = await ctx.storage.store(new Blob(['photo']))
@@ -53,7 +53,15 @@ async function extras(s: Setup, c: Setup['nguyen']) {
       ],
       createdAt: Date.now(),
     })
-    return { storageId, photoId, contactId, markId }
+    const reviewLinkId = await ctx.db.insert('reviewLinks', {
+      businessId: s.businessId,
+      jobId: c.jobId,
+      code: 'Kq7Rm2Xa',
+      askedAt: Date.now(),
+      askedTo: 'Mai Nguyen',
+      opens: 1,
+    })
+    return { storageId, photoId, contactId, markId, reviewLinkId }
   })
 }
 
@@ -86,6 +94,7 @@ describe('Delete forever', () => {
       more.photoId,
       more.contactId,
       more.markId,
+      more.reviewLinkId,
       entryId,
     ]) {
       expect(await exists(s, id)).toBe(false)

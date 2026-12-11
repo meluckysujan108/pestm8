@@ -7,7 +7,7 @@ import {
   joinBusiness,
   testApp,
 } from '../test/harness'
-import { DEFAULT_REVIEW_MESSAGE } from './lib/reviews'
+import { DEFAULT_REVIEW_MESSAGE, REVIEW_LINK_PEEK_HEADER } from './lib/reviews'
 import type { Id } from './_generated/dataModel'
 import type { TestActor } from '../test/harness'
 
@@ -134,6 +134,7 @@ describe('Settings → Reviews', () => {
       message: DEFAULT_REVIEW_MESSAGE,
       standard: true,
       warnWithin: 'sixMonths',
+      shortLinkSite: 'http://localhost:3000',
       sample: {
         business: 'Coastal Pest',
         phone: '08 9000 0000',
@@ -271,6 +272,10 @@ describe('the job sheet', () => {
       askedAt: null,
       warnWithin: 'sixMonths',
       canAsk: true,
+      // The Google link until the job's short link is made.
+      code: null,
+      needsLink: true,
+      opens: null,
     })
     const owners = await sheet(s, s.terence, jobId)
     expect(owners?.kind === 'ready' && owners.body).toContain(
@@ -480,5 +485,189 @@ describe('a client who wants no more', () => {
     await set()
     const second = await s.t.run((ctx) => ctx.db.get(s.clientId))
     expect(second?.reviewTextsOffAt).toBe(first?.reviewTextsOffAt)
+  })
+})
+
+describe('the short link', () => {
+  const IPHONE =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
+  const IMESSAGE_PREVIEW =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0'
+
+  function prepare(s: Setup, who: TestActor, jobId: Id<'jobs'>) {
+    return who.as.mutation(api.reviews.prepareLink, {
+      businessId: s.businessId,
+      jobId,
+    })
+  }
+
+  function tap(
+    s: Setup,
+    code: string,
+    init: { userAgent?: string; method?: string; peek?: boolean } = {},
+  ) {
+    return s.t.fetch(`/r/${code}`, {
+      method: init.method ?? 'GET',
+      headers: {
+        'user-agent': init.userAgent ?? IPHONE,
+        ...(init.peek ? { [REVIEW_LINK_PEEK_HEADER]: '1' } : {}),
+      },
+    })
+  }
+
+  /** Kevin's done job, its link made and texted. */
+  async function asked(s: Setup) {
+    const jobId = await kevinsJob(s)
+    const code = await prepare(s, s.kevin, jobId)
+    if (code === null) throw new Error('no short link')
+    await s.kevin.as.mutation(api.reviews.recordAsk, {
+      businessId: s.businessId,
+      jobId,
+      code,
+    })
+    return { jobId, code }
+  }
+
+  test('is made once per job, and the text carries it from then on', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const jobId = await kevinsJob(s)
+
+    const code = await prepare(s, s.kevin, jobId)
+    expect(code).toMatch(/^[A-Za-z0-9]{8}$/)
+    expect(await prepare(s, s.terence, jobId)).toBe(code)
+
+    const kevins = await sheet(s, s.kevin, jobId)
+    expect(kevins).toMatchObject({ kind: 'ready', code, needsLink: false })
+    const body = kevins?.kind === 'ready' ? kevins.body : ''
+    expect(body).toContain(`http://localhost:3000/r/${code} — Kevin`)
+    expect(body).not.toContain(LINK)
+    // Not yet texted: nothing to count.
+    expect(kevins?.kind === 'ready' && kevins.opens).toBeNull()
+  })
+
+  test('is made only by someone who may ask, on a done job, for a Google link', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const jobId = await kevinsJob(s)
+    await expect(prepare(s, s.jo, jobId)).rejects.toThrow()
+
+    const notDone = await kevinsJob(s, { done: false })
+    expect(await prepare(s, s.kevin, notDone)).toBeNull()
+
+    await s.terence.as.mutation(api.reviews.saveSettings, {
+      businessId: s.businessId,
+      link: 'https://coastalpest.example/review',
+      message: DEFAULT_REVIEW_MESSAGE,
+    })
+    expect(await prepare(s, s.kevin, jobId)).toBeNull()
+    const kevins = await sheet(s, s.kevin, jobId)
+    expect(kevins).toMatchObject({
+      kind: 'ready',
+      code: null,
+      needsLink: false,
+    })
+    expect(kevins?.kind === 'ready' && kevins.body).toContain(
+      'https://coastalpest.example/review',
+    )
+  })
+
+  test('goes straight on to the Google link, and counts a person’s taps', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const { jobId, code } = await asked(s)
+    expect(await sheet(s, s.kevin, jobId)).toMatchObject({
+      opens: { count: 0, lastAt: null },
+    })
+
+    const answer = await tap(s, code)
+    expect(answer.status).toBe(302)
+    expect(answer.headers.get('location')).toBe(LINK)
+    expect(answer.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(answer.headers.get('cache-control')).toBe('no-store')
+
+    // Previews, a look, a team member, and the same tap again: all still
+    // forwarded, none counted.
+    for (const not of [
+      { userAgent: IMESSAGE_PREVIEW },
+      { userAgent: '' },
+      { peek: true },
+      {},
+    ]) {
+      expect((await tap(s, code, not)).status).toBe(302)
+    }
+    expect(await sheet(s, s.kevin, jobId)).toMatchObject({
+      opens: { count: 1 },
+    })
+
+    // A minute later, a second tap.
+    await s.t.run(async (ctx) => {
+      const row = await ctx.db
+        .query('reviewLinks')
+        .withIndex('by_code', (q) => q.eq('code', code))
+        .unique()
+      if (row?.lastOpenedAt === undefined) throw new Error('not tapped')
+      await ctx.db.patch(row._id, { lastOpenedAt: row.lastOpenedAt - 61_000 })
+    })
+    await tap(s, code)
+    const now = await sheet(s, s.kevin, jobId)
+    expect(now?.kind === 'ready' && now.opens?.count).toBe(2)
+    expect(now?.kind === 'ready' && now.opens?.lastAt).toBeGreaterThan(0)
+  })
+
+  test('is a page, not a forward, for a code that is no link’s or once texts are off', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const { code } = await asked(s)
+
+    for (const unknown of ['Zz9Zz9Zz', 'short', 'Zz9Zz9Zz9']) {
+      const answer = await tap(s, unknown)
+      expect(answer.status).toBe(404)
+      expect(answer.headers.get('location')).toBeNull()
+      expect(await answer.text()).toContain('This review link no longer works.')
+    }
+
+    await s.terence.as.mutation(api.reviews.saveSettings, {
+      businessId: s.businessId,
+      link: '',
+      message: DEFAULT_REVIEW_MESSAGE,
+    })
+    expect((await tap(s, code)).status).toBe(404)
+  })
+
+  test('an ask whose text carried the Google link leaves the short link untexted', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const jobId = await kevinsJob(s)
+    // The hold came before the link was back: no code with the ask.
+    await prepare(s, s.kevin, jobId)
+    await ask(s, s.kevin, jobId)
+    expect(await sheet(s, s.kevin, jobId)).toMatchObject({ opens: null })
+    // Nor one with a code that isn't the job's.
+    await s.kevin.as.mutation(api.reviews.recordAsk, {
+      businessId: s.businessId,
+      jobId,
+      code: 'AAAAAAAA',
+    })
+    expect(await sheet(s, s.kevin, jobId)).toMatchObject({ opens: null })
+  })
+
+  test('Settings → Reviews lists the latest asks, newest first, for the owner', async () => {
+    const s = await setup()
+    await turnOn(s)
+    const first = await asked(s)
+    const second = await asked(s)
+    await tap(s, first.code)
+
+    const asks = await s.terence.as.query(api.reviews.recentAsks, {
+      businessId: s.businessId,
+    })
+    expect(asks.map((a) => [a.jobId, a.to, a.opens])).toEqual([
+      [second.jobId, 'Jane Nguyen', 0],
+      [first.jobId, 'Jane Nguyen', 1],
+    ])
+    await expect(
+      s.kevin.as.query(api.reviews.recentAsks, { businessId: s.businessId }),
+    ).rejects.toThrow()
   })
 })
