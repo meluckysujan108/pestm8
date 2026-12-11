@@ -3,6 +3,7 @@ import { httpAction } from './_generated/server'
 import { internal } from './_generated/api'
 import { authComponent, createAuth } from './auth'
 import { verifySvix } from './lib/svix'
+import { phoneContactsHttp } from './phoneContactsHttp'
 import { xeroCallback } from './xeroCallback'
 
 const http = httpRouter()
@@ -81,6 +82,18 @@ http.route({
   path: '/xero/callback',
   method: 'GET',
   handler: xeroCallback,
+})
+
+/**
+ * A phone's contacts feed (docs/phone-contacts.md), reached only through this
+ * deployment's Cloudflare Worker (relay/contacts): Convex routes no PROPFIND or
+ * REPORT, so the Worker sends every request as a POST with the phone's method
+ * in a header. A deployment without `CONTACTS_FEED_URL` answers 404 here.
+ */
+http.route({
+  pathPrefix: '/carddav/',
+  method: 'POST',
+  handler: phoneContactsHttp,
 })
 
 /**

@@ -300,6 +300,8 @@ import {
   state,
 } from './fixtures'
 import { EVERY_XERO_LINE, TWO_XERO_LINES, XERO_BIZ } from './xeroFixtures'
+import { PHONE_BIZ } from './phoneContactsFixtures'
+import { PhoneContactsSection } from '#/components/phoneContacts/PhoneContactsPage'
 import { ANALYTICS_SPECIMENS } from './analyticsSpecimens'
 import {
   BUSY_CLIENT_ID,
@@ -5053,6 +5055,38 @@ function SettingsHeader({
 }
 
 /**
+ * Settings → Phone contacts, in one state: the business id picks
+ * `phoneContacts.list`'s answer (phoneContactsFixtures.ts). The owner's,
+ * unless `technician` or `switched` says otherwise.
+ */
+function phoneContactsPage(
+  businessId: string,
+  opts: { technician?: boolean; switched?: boolean } = {},
+) {
+  return function PhoneContactsSpecimen() {
+    state.technician = opts.technician ?? false
+    state.actingAs = opts.switched ?? false
+    return (
+      <Phone>
+        <AccessProvider businessId={businessId as never}>
+          <SettingsHeader title="Phone contacts" />
+          <SettingsBody>
+            <PhoneContactsSection
+              business={{
+                _id: businessId as never,
+                slug: 'demo',
+                name: 'Pest M8 Pest Control',
+                timezone: 'Australia/Perth',
+              }}
+            />
+          </SettingsBody>
+        </AccessProvider>
+      </Phone>
+    )
+  }
+}
+
+/**
  * Settings → Xero (`kind="business"`) or My Xero (`"member"`), in one state:
  * the business id picks `xero.status`'s answer (xeroFixtures.ts). My Xero is
  * a subcontractor's unless `owner` says otherwise.
@@ -5333,6 +5367,16 @@ function ImportUndoXero() {
 }
 
 export const SPECIMENS: Partial<Record<string, ComponentType>> = {
+  'phone-contacts': phoneContactsPage(PHONE_BIZ.some),
+  'phone-contacts-empty': phoneContactsPage(PHONE_BIZ.none),
+  'phone-contacts-link': phoneContactsPage(PHONE_BIZ.none),
+  'phone-contacts-full': phoneContactsPage(PHONE_BIZ.full),
+  'phone-contacts-remove': phoneContactsPage(PHONE_BIZ.some),
+  'phone-contacts-unconfigured': phoneContactsPage(PHONE_BIZ.unconfigured),
+  'phone-contacts-loading': phoneContactsPage(PHONE_BIZ.loading),
+  'phone-contacts-technician': phoneContactsPage(PHONE_BIZ.some, {
+    technician: true,
+  }),
   xero: xeroPage('business', XERO_BIZ.none),
   'xero-connected': xeroPage('business', XERO_BIZ.connected),
   'xero-reconnect': xeroPage('business', XERO_BIZ.reconnect),

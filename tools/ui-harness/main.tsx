@@ -11,7 +11,12 @@ import {
   createRouter,
 } from '@tanstack/react-router'
 import { getFunctionName } from 'convex/server'
-import { resolveFixture, resolveLiveFixture, resolveMutation } from './fixtures'
+import {
+  resolveAction,
+  resolveFixture,
+  resolveLiveFixture,
+  resolveMutation,
+} from './fixtures'
 import { SPECIMENS } from './specimens'
 
 const params = new URLSearchParams(location.search)
@@ -44,15 +49,15 @@ const queryClient = new QueryClient({
   },
 })
 
-// Stands in for ConvexReactClient: mutations resolve to null (or as
-// `resolveMutation` says), nothing connects, and only the queries the
+// Stands in for ConvexReactClient: mutations and actions resolve to null
+// (or as `resolveMutation` and `resolveAction` say), nothing connects, and only the queries the
 // fixtures list as live answer through it (`resolveLiveFixture`).
 const nameOf = (fn: unknown) =>
   typeof fn === 'string' ? fn : getFunctionName(fn as never)
 const fakeConvex = {
   mutation: async (fn: unknown, args: unknown) =>
     resolveMutation(nameOf(fn), args),
-  action: async () => null,
+  action: async (fn: unknown, args: unknown) => resolveAction(nameOf(fn), args),
   query: async () => null,
   watchQuery: (fn: unknown, args: unknown) => ({
     onUpdate: () => () => {},
