@@ -153,3 +153,15 @@ answers 404. The e2e deployment has none **on purpose** — its spec checks
 those screens. Confirm the target deployment before any
 `npx convex env set XERO_*` (see the duplicate project above), and never paste
 `npx convex env list` output anywhere: it prints the secret and the key.
+
+Phone contacts (`docs/phone-contacts.md`) puts a business's clients on the
+owner's iPhone as a contacts account of their own, through **a third deploy**:
+a Cloudflare Worker per deployment (`relay/contacts`, `pestm8-contacts` for
+prod, `pestm8-contacts-dev` for dev). It exists because phones sync contacts
+with PROPFIND and REPORT, which Convex doesn't route and Vercel challenges.
+Never probe Vercel with those methods: on 11 Dec 2026 the challenge then
+covered the whole IP. The Worker only forwards to `/carddav/*`, so it rarely
+changes. Each deployment's `CONTACTS_FEED_URL` names its Worker's origin.
+Without it, `/carddav/*` answers 404 and no set-up link can be made. Changing
+it after phones are set up means setting each phone up again, because a
+profile keeps the host it was given.

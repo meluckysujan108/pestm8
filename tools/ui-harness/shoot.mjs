@@ -349,6 +349,40 @@ const PLAN = {
   'analytics-quiet': { full: true, before: async (p) => p.waitForTimeout(600) },
   'analytics-loading': { before: async (p) => p.waitForTimeout(300) },
   'analytics-failed': { before: async (p) => p.waitForTimeout(300) },
+  // Settings → Phone contacts: the list, a link just made, a refusal, the
+  // confirm a Remove opens, and the states with nothing to list.
+  'phone-contacts': { full: true, before: async (p) => p.waitForTimeout(500) },
+  'phone-contacts-empty': { before: async (p) => p.waitForTimeout(500) },
+  'phone-contacts-link': {
+    full: true,
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: 'Add a phone' }).click()
+      await p.getByRole('button', { name: 'Copy link' }).waitFor()
+    },
+  },
+  'phone-contacts-full': {
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: 'Add a phone' }).click()
+      await p.getByRole('alert').waitFor()
+    },
+  },
+  'phone-contacts-remove': {
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: 'Remove' }).nth(2).click()
+      await p.getByRole('alertdialog').waitFor()
+      await p.waitForTimeout(300)
+    },
+  },
+  'phone-contacts-unconfigured': {
+    before: async (p) => p.waitForTimeout(500),
+  },
+  'phone-contacts-loading': { before: async (p) => p.waitForTimeout(300) },
+  'phone-contacts-technician': {
+    before: async (p) => p.waitForTimeout(500),
+  },
   // Settings → Xero and My Xero (Release 1: connect), one state each.
   xero: { full: true, before: async (p) => p.waitForTimeout(500) },
   'xero-connected': { before: async (p) => p.waitForTimeout(500) },

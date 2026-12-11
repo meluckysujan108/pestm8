@@ -20,6 +20,7 @@ import { resolveSheetCheckBook, sheetCheckMutation } from './sheetCheckFixtures'
 import { clientFacets } from '../../convex/lib/clientFacets'
 import { dayKeyOf } from '../../convex/lib/dates'
 import { XERO_FIXTURES, XERO_LIVE, XERO_MUTATIONS } from './xeroFixtures'
+import { PHONE_ACTIONS, PHONE_FIXTURES } from './phoneContactsFixtures'
 import {
   paymentsForJob,
   paymentsOutstanding,
@@ -1505,6 +1506,7 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
   // but for siteWorkFixtures.ts's businesses.
   'jobs:openWork': openWorkFixture,
   ...XERO_FIXTURES,
+  ...PHONE_FIXTURES,
 }
 
 export function resolveFixture(fn: string, args: unknown): unknown {
@@ -1529,6 +1531,18 @@ export function resolveFixture(fn: string, args: unknown): unknown {
  */
 export function resolveLiveFixture(fn: string, args: unknown): unknown {
   return XERO_LIVE.has(fn) ? resolveFixture(fn, args) : undefined
+}
+
+/** What an action answers: null, unless a fixture says otherwise (or
+ * refuses, by throwing). */
+export async function resolveAction(
+  fn: string,
+  args: unknown,
+): Promise<unknown> {
+  const f = (
+    PHONE_ACTIONS as Partial<Record<string, (args: unknown) => unknown>>
+  )[fn]
+  return f ? f(args) : null
 }
 
 /** What a mutation answers: null, unless a fixture says otherwise (or
