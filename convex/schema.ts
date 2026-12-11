@@ -2209,10 +2209,13 @@ export default defineSchema({
     /** Their first tap on Review us on Google. Whether they left one,
      * Google doesn't say. */
     googleAt: v.optional(v.number()),
-    /** The email to the business about this rating (`sendAlert`): queued
-     * once, then sent or failed. */
+    /** Emails to the business about this rating (`sendAlert`): one
+     * waiting to go, what the last one said (`alertKey`, so an update goes
+     * only when something is new), when, how many, and the last failure. */
     alertQueuedAt: v.optional(v.number()),
+    alertedKey: v.optional(v.string()),
     alertSentAt: v.optional(v.number()),
+    alertCount: v.optional(v.number()),
     alertError: v.optional(v.string()),
     /** Marked sorted from the job sheet, and by whom. */
     sortedAt: v.optional(v.number()),

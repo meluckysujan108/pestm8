@@ -1,4 +1,5 @@
 import { ConvexError, v } from 'convex/values'
+import type { Infer } from 'convex/values'
 import { internal } from './_generated/api'
 import {
   httpAction,
@@ -50,7 +51,7 @@ import {
 } from './lib/reviews'
 import { contactToCall } from './lib/siteContact'
 import type { Doc, Id } from './_generated/dataModel'
-import type { MutationCtx, QueryCtx } from './_generated/server'
+import type { ActionCtx, MutationCtx, QueryCtx } from './_generated/server'
 
 /**
  * Asking a client for a Google review, by text from the technician's own
@@ -91,8 +92,32 @@ const SAME_OPEN_MS = 60 * 1000
 const RECENT_ASKS = 20
 
 /** How long after a rating its email waits for the client's words, unless
- * they press Send first. */
-const ALERT_WAIT_MS = 3 * 60 * 1000
+ * they press Send first. Words that come later go in an update. */
+const ALERT_WAIT_MS = 10 * 60 * 1000
+
+/** Emails about one link at most: the first, and updates as the client
+ * changes their rating or adds to their words. */
+const MAX_ALERTS = 3
+
+/** Waits before each retry of an email Resend couldn't take (a 429, a 5xx,
+ * no answer); the same Idempotency-Key, so it never goes twice. */
+const ALERT_RETRY_MS = [60 * 1000, 5 * 60 * 1000, 30 * 60 * 1000]
+
+/** What an email about a rating says, to tell whether anything new has
+ * come since the last. */
+function alertKey(row: {
+  rating?: number
+  words?: string
+  wantsCall?: boolean
+  wantsVisit?: boolean
+}): string {
+  return JSON.stringify([
+    row.rating ?? 0,
+    row.words ?? '',
+    row.wantsCall === true,
+    row.wantsVisit === true,
+  ])
+}
 
 /** What the "How did we go?" page's answer can carry, at most. */
 const MAX_FEEDBACK_BODY = 8 * 1024
@@ -789,10 +814,30 @@ export const rate = internalMutation({
 
     const now = Date.now()
     const page = resolveReviewPage(business.reviewPage)
+    // An empty box never wipes words already sent: coming back days later
+    // to tap Google, the client's complaint stays on the job.
+    const words =
+      feedback.words === undefined || feedback.words === ''
+        ? undefined
+        : feedback.words
+    const said = {
+      rating: feedback.rating,
+      words: words ?? row.words,
+      wantsCall: feedback.call ?? row.wantsCall,
+      wantsVisit: feedback.back ?? row.wantsVisit,
+    }
+    // Anything new to follow up on a sorry rating: not sorted any more.
+    const unsorted =
+      row.sortedAt !== undefined &&
+      isSorry(page, feedback.rating) &&
+      (row.rating !== feedback.rating ||
+        (words !== undefined && words !== row.words) ||
+        (feedback.call === true && row.wantsCall !== true) ||
+        (feedback.back === true && row.wantsVisit !== true))
     await ctx.db.patch('reviewLinks', row._id, {
       rating: feedback.rating,
       ratedAt: now,
-      ...(feedback.words !== undefined ? { words: feedback.words } : {}),
+      ...(words !== undefined ? { words } : {}),
       ...(feedback.call !== undefined ? { wantsCall: feedback.call } : {}),
       ...(feedback.back !== undefined ? { wantsVisit: feedback.back } : {}),
       ...(feedback.google === true && row.googleAt === undefined
@@ -801,13 +846,17 @@ export const rate = internalMutation({
       ...(feedback.done === true && row.finishedAt === undefined
         ? { finishedAt: now }
         : {}),
-      // Changed to a rating that wants following up: not sorted any more.
-      ...(row.rating !== feedback.rating && isSorry(page, feedback.rating)
-        ? { sortedAt: undefined, sortedBy: undefined }
-        : {}),
+      ...(unsorted ? { sortedAt: undefined, sortedBy: undefined } : {}),
     })
 
-    if (!emailsAbout(page, feedback.rating) || row.alertSentAt !== undefined) {
+    // An email, or an update to one, when there's something new to tell
+    // and a way to send it (none on dev or e2e, so nothing piles up there).
+    if (
+      !emailsAbout(page, feedback.rating) ||
+      accountEmailFrom() === null ||
+      alertKey(said) === row.alertedKey ||
+      (row.alertCount ?? 0) >= MAX_ALERTS
+    ) {
       return true
     }
     const finished = feedback.done === true || feedback.google === true
@@ -819,7 +868,8 @@ export const rate = internalMutation({
         { linkId: row._id },
       )
     } else if (finished) {
-      // Queued to wait for their words, which are here now.
+      // Queued to wait for their words, which are here now. The one still
+      // waiting finds nothing new and stops.
       await ctx.scheduler.runAfter(0, internal.reviews.sendAlert, {
         linkId: row._id,
       })
@@ -940,25 +990,45 @@ export const claimAlert = internalMutation({
   args: { linkId: v.id('reviewLinks') },
   handler: async (ctx, { linkId }) => {
     const row = await ctx.db.get(linkId)
-    if (!row || row.alertSentAt !== undefined || row.rating === undefined) {
-      return null
-    }
+    if (!row || row.rating === undefined) return null
     const business = await ctx.db.get(row.businessId)
     const job = unbinned(await ctx.db.get(row.jobId))
-    if (!business || !job) return null
-    const page = resolveReviewPage(business.reviewPage)
-    if (!emailsAbout(page, row.rating)) return null
+    const page = business ? resolveReviewPage(business.reviewPage) : null
+    const key = alertKey(row)
+    const count = row.alertCount ?? 0
+    if (
+      !business ||
+      !job ||
+      page === null ||
+      !emailsAbout(page, row.rating) ||
+      key === row.alertedKey ||
+      count >= MAX_ALERTS
+    ) {
+      // Nothing to tell (changed to a rating the business isn't emailed
+      // about, or already told): free to queue again when there is.
+      if (row.alertQueuedAt !== undefined) {
+        await ctx.db.patch('reviewLinks', linkId, { alertQueuedAt: undefined })
+      }
+      return null
+    }
     const now = Date.now()
     const to = businessCopyAddress(business)
     if (to === null) {
       await ctx.db.patch('reviewLinks', linkId, {
-        alertSentAt: now,
+        alertQueuedAt: undefined,
+        alertedKey: key,
         alertError: 'The business has no email address',
       })
       return null
     }
-    // Claimed: a second send queued for the same rating finds it taken.
-    await ctx.db.patch('reviewLinks', linkId, { alertSentAt: now })
+    // Claimed: a second send queued for the same words finds them told.
+    await ctx.db.patch('reviewLinks', linkId, {
+      alertQueuedAt: undefined,
+      alertedKey: key,
+      alertSentAt: now,
+      alertCount: count + 1,
+      alertError: undefined,
+    })
     const place = await placeOf(ctx, job)
     const recipient = place
       ? await recipientOf(ctx, place.client, place.property)
@@ -966,7 +1036,10 @@ export const claimAlert = internalMutation({
     const site = siteUrl()
     return {
       to,
+      /** Which email about this link: one Idempotency-Key each. */
+      n: count + 1,
       facts: {
+        update: count > 0,
         businessName: businessName(business),
         clientName: recipient?.name ?? row.askedTo ?? 'A client',
         phone: recipient?.phone ?? '',
@@ -1002,12 +1075,24 @@ export const settleAlert = internalMutation({
 })
 
 /** Emails the business about a rating, from `noreply@`, once. */
+/** An email about a rating, as built, so a retry sends the same one. */
+const alertMessage = v.object({
+  to: v.string(),
+  subject: v.string(),
+  html: v.string(),
+  text: v.string(),
+  key: v.string(),
+})
+
+/**
+ * Sends a rating's email (`rate` queues it): claims it, so it goes once
+ * however many are queued, then hands it to Resend. One Resend couldn't
+ * take for now is tried again (`retryAlert`).
+ */
 export const sendAlert = internalAction({
   args: { linkId: v.id('reviewLinks') },
   handler: async (ctx, { linkId }) => {
-    const from = accountEmailFrom()
-    const apiKey = process.env.RESEND_API_KEY
-    if (!from || !apiKey) {
+    if (accountEmailFrom() === null) {
       console.warn('Review rating email skipped: account email is not set up')
       return
     }
@@ -1016,37 +1101,84 @@ export const sendAlert = internalAction({
     })
     if (alert === null) return
     const email = reviewAlertEmail(alert.facts, alert.markUrl)
-    try {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          // One email per rating, however many times this is retried.
-          'Idempotency-Key': `review-alert-${linkId}`,
-        },
-        body: JSON.stringify({
-          from: `PestM8 <${from}>`,
-          to: [alert.to],
-          subject: email.subject,
-          html: email.html,
-          text: email.text,
-        }),
-      })
-      if (!response.ok) {
-        await ctx.runMutation(internal.reviews.settleAlert, {
-          linkId,
-          error: (await response.text()).slice(0, 500),
-        })
-      }
-    } catch (error) {
-      await ctx.runMutation(internal.reviews.settleAlert, {
-        linkId,
-        error: error instanceof Error ? error.message : String(error),
-      })
-    }
+    await deliverAlert(
+      ctx,
+      linkId,
+      {
+        to: alert.to,
+        subject: email.subject,
+        html: email.html,
+        text: email.text,
+        // One email per claim, however many times it is retried.
+        key: `review-alert-${linkId}-${alert.n}`,
+      },
+      0,
+    )
   },
 })
+
+/** A rating's email again, after Resend couldn't take it. */
+export const retryAlert = internalAction({
+  args: {
+    linkId: v.id('reviewLinks'),
+    message: alertMessage,
+    attempt: v.number(),
+  },
+  handler: async (ctx, { linkId, message, attempt }) => {
+    await deliverAlert(ctx, linkId, message, attempt)
+  },
+})
+
+async function deliverAlert(
+  ctx: ActionCtx,
+  linkId: Id<'reviewLinks'>,
+  message: Infer<typeof alertMessage>,
+  attempt: number,
+): Promise<void> {
+  const from = accountEmailFrom()
+  const apiKey = process.env.RESEND_API_KEY
+  if (!from || !apiKey) return
+  let error: string | null = null
+  let retry = false
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': message.key,
+      },
+      body: JSON.stringify({
+        from: `PestM8 <${from}>`,
+        to: [message.to],
+        subject: message.subject,
+        html: message.html,
+        text: message.text,
+      }),
+    })
+    if (!response.ok) {
+      error = `${response.status}: ${(await response.text()).slice(0, 400)}`
+      retry = response.status === 429 || response.status >= 500
+    }
+  } catch (thrown) {
+    error = thrown instanceof Error ? thrown.message : String(thrown)
+    retry = true
+  }
+  const wait = retry ? ALERT_RETRY_MS[attempt] : undefined
+  if (error !== null && wait !== undefined) {
+    await ctx.scheduler.runAfter(wait, internal.reviews.retryAlert, {
+      linkId,
+      message,
+      attempt: attempt + 1,
+    })
+  }
+  await ctx.runMutation(internal.reviews.settleAlert, {
+    linkId,
+    ...(error === null
+      ? {}
+      : { error: wait === undefined ? error : `${error} (trying again)` }),
+  })
+}
 
 /**
  * Settings → Reviews: the latest asks whose text carried a short link, who

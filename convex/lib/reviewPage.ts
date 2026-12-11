@@ -243,9 +243,9 @@ export function checkReviewPage(page: ReviewPage): ReviewPageCheck {
   return { ok: true }
 }
 
-/** The page as kept on the business: words tidied, and only those that
- * differ from the standard, so a later change to the standard reaches the
- * rest. */
+/** The page as kept on the business: only what differs from the standard
+ * page, words tidied, so a later change to the standard reaches the rest
+ * (absent is the standard, as the schema says). */
 export function keptReviewPage(page: ReviewPage): StoredReviewPage {
   const words: Record<string, string> = {}
   for (const key of REVIEW_PAGE_WORD_KEYS) {
@@ -256,12 +256,14 @@ export function keptReviewPage(page: ReviewPage): StoredReviewPage {
       words[key] = tidy
     }
   }
-  return {
+  const full: Omit<ReviewPage, 'words'> = {
     on: page.on,
     thanksFor: stars(page.thanksFor, []),
     googleFor: stars(page.googleFor, []),
-    buttonColour: normaliseColour(page.buttonColour) ?? undefined,
-    starColour: normaliseColour(page.starColour) ?? undefined,
+    buttonColour:
+      normaliseColour(page.buttonColour) ?? DEFAULT_REVIEW_PAGE.buttonColour,
+    starColour:
+      normaliseColour(page.starColour) ?? DEFAULT_REVIEW_PAGE.starColour,
     background: page.background,
     showLogo: page.showLogo,
     showJob: page.showJob,
@@ -270,7 +272,15 @@ export function keptReviewPage(page: ReviewPage): StoredReviewPage {
     callMe: page.callMe,
     comeBack: page.comeBack,
     emailAbout: page.emailAbout,
-    words,
+  }
+  const kept: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(full)) {
+    const standard = DEFAULT_REVIEW_PAGE[key as keyof typeof full]
+    if (JSON.stringify(value) !== JSON.stringify(standard)) kept[key] = value
+  }
+  return {
+    ...(kept as Partial<Omit<ReviewPage, 'words'>>),
+    ...(Object.keys(words).length > 0 ? { words } : {}),
   }
 }
 
@@ -520,10 +530,16 @@ function el(id){return document.getElementById(id)}
 function has(list,n){return list.indexOf(n)!==-1}
 function words(id){var b=el(id);return b?b.value.trim():''}
 function ticked(id){var b=el(id);return b?b.checked:false}
+function post(body){
+try{return fetch(location.pathname,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),keepalive:true,credentials:'same-origin'}).then(function(r){return r.ok},function(){return false})}catch(e){return Promise.resolve(false)}
+}
+var chain=Promise.resolve(true);
 function save(extra){
 if(!cfg.live)return Promise.resolve(true);
-var body={rating:rating};for(var k in extra)body[k]=extra[k];
-try{return fetch(location.pathname,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),keepalive:true,credentials:'same-origin'}).then(function(r){return r.ok},function(){return false})}catch(e){return Promise.resolve(false)}
+var body={rating:rating};
+for(var k in extra){if(k==='words'&&!extra[k])continue;if((k==='call'||k==='back')&&!el(k))continue;body[k]=extra[k]}
+var mine=chain.then(function(){return post(body)},function(){return post(body)});
+chain=mine;return mine;
 }
 function error(on){el('error').hidden=!on}
 function copyNote(){var c=el('thanks-copy');if(c)c.hidden=!has(cfg.googleFor,rating)||words('thanks-words')===''}

@@ -296,6 +296,8 @@ export function memberXeroConnectedEmail({
 }
 
 export type ReviewAlertFacts = {
+  /** An email about this rating has gone before, and this one updates it. */
+  update: boolean
   businessName: string
   /** Who was asked, as the job sheet names them. */
   clientName: string
@@ -334,6 +336,9 @@ export function reviewAlertEmail(
   ].filter((line): line is string => line !== null)
   const lines = [
     `${facts.clientName} rated ${facts.businessName} ${stars} on ${facts.when}.`,
+    ...(facts.update
+      ? ['They’ve changed or added to what they said since the last email.']
+      : []),
     facts.jobLine,
     ...(facts.words === '' ? [] : [`“${facts.words}”`]),
     ...wants,

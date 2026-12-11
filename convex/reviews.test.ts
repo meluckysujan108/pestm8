@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
-import { describe, expect, test } from 'vitest'
-import { api, internal } from './_generated/api'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { api } from './_generated/api'
 import {
   createActor,
   createBusiness,
@@ -844,56 +844,160 @@ describe('the short link', () => {
       expect((await row(s, code))?.rating).toBeUndefined()
     })
 
-    test('queues one email about a rating the business wants told of', async () => {
-      const s = await setup()
-      await turnOn(s, undefined, { asksFirst: true })
-      await s.t.run((ctx) =>
-        ctx.db.patch(s.businessId, { email: 'office@coastalpest.test' }),
-      )
-      const happy = await asked(s)
-      await post(s, happy.code, { rating: 5, done: true })
-      expect((await row(s, happy.code))?.alertQueuedAt).toBeUndefined()
+    describe('the email to the business', () => {
+      type Sent = {
+        to: Array<string>
+        subject: string
+        text: string
+        key: string
+      }
+      let sent: Array<Sent>
+      let failNext: Array<number>
 
-      const unhappy = await asked(s)
-      await post(s, unhappy.code, { rating: 1 })
-      const queued = await row(s, unhappy.code)
-      expect(queued?.alertQueuedAt).toBeDefined()
-      await post(s, unhappy.code, {
-        rating: 1,
-        words: 'Ants are back',
-        call: true,
-        done: true,
-      })
-      if (!queued) throw new Error('no row')
+      async function ready() {
+        vi.stubEnv('RESEND_API_KEY', 're_test')
+        vi.stubEnv('RESEND_ACCOUNT_FROM_EMAIL', 'noreply@pestm8.com.au')
+        sent = []
+        failNext = []
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (url: string, init: RequestInit) => {
+            expect(url).toBe('https://api.resend.com/emails')
+            const status = failNext.shift()
+            if (status !== undefined) return new Response('busy', { status })
+            const body = JSON.parse(String(init.body)) as Omit<Sent, 'key'>
+            const headers = new Headers(init.headers)
+            sent.push({ ...body, key: headers.get('Idempotency-Key') ?? '' })
+            return new Response('{"id":"msg"}', { status: 200 })
+          }),
+        )
+        vi.useFakeTimers()
+        const s = await setup()
+        await turnOn(s, undefined, { asksFirst: true })
+        await s.t.run((ctx) =>
+          ctx.db.patch(s.businessId, { email: 'office@coastalpest.test' }),
+        )
+        return s
+      }
+      const settle = (s: Setup) =>
+        s.t.finishAllScheduledFunctions(vi.runAllTimers)
 
-      const claim = await s.t.mutation(internal.reviews.claimAlert, {
-        linkId: queued._id,
+      afterEach(() => {
+        vi.unstubAllEnvs()
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
       })
-      expect(claim).toMatchObject({
-        to: 'office@coastalpest.test',
-        facts: {
-          businessName: 'Coastal Pest',
-          clientName: 'Jane Nguyen',
-          phone: '0412 345 678',
+
+      test('goes once for a sorry rating, with their words, and never for a happy one', async () => {
+        const s = await ready()
+        const happy = await asked(s)
+        await post(s, happy.code, { rating: 5, done: true })
+        expect((await row(s, happy.code))?.alertQueuedAt).toBeUndefined()
+
+        const unhappy = await asked(s)
+        await post(s, unhappy.code, { rating: 1 })
+        expect((await row(s, unhappy.code))?.alertQueuedAt).toBeDefined()
+        await post(s, unhappy.code, {
           rating: 1,
-          sorry: true,
           words: 'Ants are back',
-          wantsCall: true,
-          wantsVisit: false,
-        },
+          call: true,
+          done: true,
+        })
+        await settle(s)
+        expect(sent).toHaveLength(1)
+        const linkId = (await row(s, unhappy.code))?._id
+        expect(sent[0]).toMatchObject({
+          to: ['office@coastalpest.test'],
+          subject: 'Jane Nguyen rated you 1 of 5 — worth a call',
+          key: `review-alert-${linkId}-1`,
+        })
+        expect(sent[0].text).toContain('“Ants are back”')
+        expect(sent[0].text).toContain('They’d like a call.')
+        expect(sent[0].text).toContain('Their number: 0412 345 678')
+        expect(sent[0].text).toMatch(/Job #\d+ · General Pest Control · /)
+        expect(sent[0].text).toContain(
+          `http://localhost:3000/${(await s.t.run((ctx) => ctx.db.get(s.businessId)))?.slug}/schedule?jobId=${unhappy.jobId}`,
+        )
+
+        // The same again, and Google tapped after: nothing new to tell.
+        await post(s, unhappy.code, { rating: 1, google: true })
+        await post(s, unhappy.code, { rating: 1, done: true })
+        await settle(s)
+        expect(sent).toHaveLength(1)
+        // Their words stay: an empty box never wipes them.
+        expect((await row(s, unhappy.code))?.words).toBe('Ants are back')
       })
-      expect(claim?.facts.jobLine).toMatch(
-        /^Job #\d+ · General Pest Control · /,
-      )
-      expect(claim?.facts.url).toBe(
-        `http://localhost:3000/${(await s.t.run((ctx) => ctx.db.get(s.businessId)))?.slug}/schedule?jobId=${unhappy.jobId}`,
-      )
-      // Once only.
-      expect(
-        await s.t.mutation(internal.reviews.claimAlert, {
-          linkId: queued._id,
-        }),
-      ).toBeNull()
+
+      test('words that come after the email go in an update, up to three', async () => {
+        const s = await ready()
+        const { code } = await asked(s)
+        await post(s, code, { rating: 2 })
+        await settle(s) // the wait ran out before they pressed Send
+        expect(sent).toHaveLength(1)
+        expect(sent[0].text).not.toContain('since the last email')
+
+        await post(s, code, { rating: 2, words: 'Roaches again', done: true })
+        await settle(s)
+        expect(sent).toHaveLength(2)
+        expect(sent[1].text).toContain(
+          'They’ve changed or added to what they said since the last email.',
+        )
+        expect(sent[1].text).toContain('“Roaches again”')
+        expect(sent[1].key).toMatch(/-2$/)
+
+        await post(s, code, { rating: 1, done: true })
+        await post(s, code, { rating: 2, words: 'Still here', done: true })
+        await settle(s)
+        await post(s, code, { rating: 1, words: 'Call me', done: true })
+        await settle(s)
+        expect(sent.length).toBe(3)
+      })
+
+      test('a rating changed away and back is still told; Resend busy is tried again', async () => {
+        const s = await ready()
+        const { code } = await asked(s)
+        await post(s, code, { rating: 2 })
+        await post(s, code, { rating: 5 })
+        await settle(s)
+        expect(sent).toHaveLength(0)
+        expect((await row(s, code))?.alertQueuedAt).toBeUndefined()
+
+        failNext = [503, 429]
+        await post(s, code, { rating: 2, done: true })
+        await settle(s)
+        expect(sent).toHaveLength(1)
+        expect(sent[0].key).toMatch(/-1$/)
+        const after = await row(s, code)
+        expect(after?.alertError).toBeUndefined()
+        expect(after?.alertCount).toBe(1)
+      })
+
+      test('a sorted rating with something new to follow up is not sorted any more', async () => {
+        const s = await ready()
+        const { jobId, code } = await asked(s)
+        await post(s, code, { rating: 2, words: 'Ants', done: true })
+        await s.terence.as.mutation(api.reviews.markSorted, {
+          businessId: s.businessId,
+          jobId,
+          sorted: true,
+        })
+        expect((await row(s, code))?.sortedAt).toBeDefined()
+        await post(s, code, { rating: 2, done: true })
+        expect((await row(s, code))?.sortedAt).toBeDefined()
+        await post(s, code, { rating: 2, words: 'Ants are back', done: true })
+        expect((await row(s, code))?.sortedAt).toBeUndefined()
+      })
+
+      test('no email without a way to send it, and nothing queued', async () => {
+        const s = await ready()
+        vi.stubEnv('RESEND_ACCOUNT_FROM_EMAIL', '')
+        const { code } = await asked(s)
+        await post(s, code, { rating: 1, done: true })
+        await settle(s)
+        expect(sent).toHaveLength(0)
+        expect((await row(s, code))?.alertQueuedAt).toBeUndefined()
+        expect((await row(s, code))?.rating).toBe(1)
+      })
     })
 
     test('the owner changes its words, colours and which ratings see Google', async () => {
@@ -919,8 +1023,8 @@ describe('the short link', () => {
         page,
       })
       const kept = await s.t.run((ctx) => ctx.db.get(s.businessId))
-      expect(kept?.reviewPage).toMatchObject({
-        on: true,
+      // Only what differs from the standard page is kept.
+      expect(kept?.reviewPage).toEqual({
         thanksFor: [5],
         googleFor: [4, 5],
         buttonColour: '#0F6B3A',
