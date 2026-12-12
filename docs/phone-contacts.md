@@ -62,6 +62,14 @@ iPhone ──HTTPS, CardDAV──▶ Cloudflare Worker ──POST /carddav/*─�
   password reset on the owner's account. A phone added with a stolen password
   would otherwise keep the client book, and the sessions a reset ends don't
   reach a phone's own password.
+- **Taking the clients off a phone:** remove the PestM8 contacts profile on
+  the phone (Settings → General → VPN & Device Management). That removes the
+  account and every card with it. Then remove the phone in Settings → Phone
+  contacts. The other way round, the phone is signed out with its profile
+  still on it: it keeps the clients it has and shows "Password Incorrect" for
+  the CardDAV account "PestM8" at every check, until the profile goes (seen on
+  an iPhone, 12 Dec 2026). The page says so, under Your phones and in Remove's
+  confirm.
 - **Being told:** when a phone first signs in, whoever's account made its
   link gets an email saying so, from the account sender
   (`RESEND_ACCOUNT_FROM_EMAIL`), as for a Xero connect. If they didn't add
