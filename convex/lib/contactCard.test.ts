@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { contactCard, ctagOf, etagOf } from './contactCard'
+import { contactCard, ctagOf, etagOf, fold } from './contactCard'
 import type { CardClient } from './contactCard'
 
 const base: CardClient = {
@@ -37,6 +37,64 @@ describe('contactCard', () => {
       expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75)
     }
     expect(lines(vcard)).toContain(`FN:${name}`)
+  })
+
+  test('folding counts bytes as TextEncoder does, without calling it', () => {
+    // The fold before Dec 2026, which encoded every character: too slow for a
+    // whole book in one query, so kept here only as the reference.
+    const reference = (line: string) => {
+      const enc = new TextEncoder()
+      const out: Array<string> = []
+      let cur = ''
+      let bytes = 0
+      for (const ch of line) {
+        const n = enc.encode(ch).length
+        if (bytes + n > (out.length ? 74 : 75)) {
+          out.push(cur)
+          cur = ''
+          bytes = 0
+        }
+        cur += ch
+        bytes += n
+      }
+      out.push(cur)
+      return out.join('\r\n ')
+    }
+    const samples = [
+      '',
+      'FN:Sam Wu',
+      'x'.repeat(75),
+      'x'.repeat(76),
+      'x'.repeat(300),
+      'é'.repeat(80),
+      'a' + 'é'.repeat(40),
+      '日本語'.repeat(30),
+      '🐜'.repeat(25),
+      `NOTE:${'a'.repeat(73)}🐜b`,
+      `lone ${'\ud800'.repeat(30)} surrogate`,
+      'mixed: Ŝ日🐜 '.repeat(12),
+    ]
+    for (const line of samples) expect(fold(line)).toBe(reference(line))
+  })
+
+  test('no TextEncoder is made while building a card', () => {
+    const Real = globalThis.TextEncoder
+    let made = 0
+    globalThis.TextEncoder = class extends Real {
+      constructor() {
+        super()
+        made += 1
+      }
+    }
+    try {
+      contactCard(
+        { ...base, name: 'Ŝ'.repeat(60), email: 'a'.repeat(90) + '@x.au' },
+        biz,
+      )
+    } finally {
+      globalThis.TextEncoder = Real
+    }
+    expect(made).toBe(0)
   })
 
   test('a number nobody could read is kept as typed', () => {
