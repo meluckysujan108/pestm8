@@ -83,6 +83,11 @@ describe('what a line is about', () => {
       'details',
       'bin',
       'recurring',
+      'review',
     ])
+  })
+
+  test('a review text is about reviews alone', () => {
+    expect(of('review.ask')).toEqual(['review'])
   })
 })

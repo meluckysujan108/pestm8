@@ -177,6 +177,10 @@ export const rq = {
    * name (Settings → Payments) — owner only. */
   paymentMethods: (businessId: B) =>
     convexQuery(api.payments.methodSettings, { businessId }),
+  /** The Google review link and the review text's words (Settings →
+   * Reviews) — owner only. */
+  reviewSettings: (businessId: B) =>
+    convexQuery(api.reviews.settings, { businessId }),
   /** Xero, as this person may see it: whether the deployment is set up for
    * it, the business's connection (owner only) and their own (`xero.ts`).
    * Anyone may ask; it answers with what is theirs to see. */

@@ -515,6 +515,40 @@ const PLAN = {
       await p.waitForTimeout(500)
     },
   },
+  // A client's Review texts switch, under their Details.
+  'client-review-texts': {
+    spec: 'client',
+    before: async (p) => {
+      await p.waitForTimeout(700)
+      await p.getByRole('tab', { name: 'Details' }).click()
+      await p.waitForTimeout(500)
+      await p
+        .getByRole('switch', { name: 'Review texts' })
+        .scrollIntoViewIfNeeded()
+      await p.waitForTimeout(200)
+    },
+  },
+  // A done job's Google review: not yet asked, then asked three days ago.
+  'jobdetail-review': {
+    spec: 'jobdetail-completed',
+    before: async (p) => {
+      await p.waitForTimeout(900)
+      await p
+        .getByRole('heading', { name: 'Google review' })
+        .scrollIntoViewIfNeeded()
+      await p.waitForTimeout(200)
+    },
+  },
+  'jobdetail-review-asked': {
+    spec: 'jobdetail-paid',
+    before: async (p) => {
+      await p.waitForTimeout(900)
+      await p
+        .getByRole('heading', { name: 'Google review' })
+        .scrollIntoViewIfNeeded()
+      await p.waitForTimeout(200)
+    },
+  },
   'xero-hub-badges': { before: async (p) => p.waitForTimeout(500) },
   'import-undo-xero': { before: async (p) => p.waitForTimeout(700) },
   // Release 2: matching. The Xero page's group in each state, then the match
@@ -813,6 +847,40 @@ const PLAN = {
   'settings-payments': {
     full: true,
     before: async (p) => p.waitForTimeout(500),
+  },
+  'settings-reviews': {
+    full: true,
+    before: async (p) => p.waitForTimeout(500),
+  },
+  // The owner's words, with no way to stop more, and a link that isn't
+  // Google's: each warning shows once its field is left.
+  'settings-reviews-custom': {
+    full: true,
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByLabel('Review link').focus()
+      await p.getByLabel('Text to the client').focus()
+      await p.getByLabel('Review link').focus()
+      await p.getByLabel('Review link').blur()
+      await p.waitForTimeout(200)
+    },
+  },
+  // The feedback page's settings: the preview, then (gated) the warning
+  // under who sees the Google button, and the preview on the sorry page.
+  'settings-review-page': {
+    full: true,
+    before: async (p) => p.waitForTimeout(800),
+  },
+  'settings-review-page-gated': {
+    full: true,
+    before: async (p) => {
+      await p.waitForTimeout(800)
+      await p
+        .frameLocator('iframe[title="Preview of the feedback page"]')
+        .getByRole('button', { name: '2 stars' })
+        .click()
+      await p.waitForTimeout(300)
+    },
   },
   'settings-payments-one': {
     full: true,

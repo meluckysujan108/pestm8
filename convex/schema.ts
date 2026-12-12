@@ -33,6 +33,47 @@ const wipedRequestFields = {
 }
 
 /**
+ * How long after a review text the job sheet warns that the client was
+ * already asked (Settings → Reviews; lib/reviews.ts `REVIEW_WARN_MS`).
+ * Never a block: "Ask again" is always there.
+ */
+export const reviewWarnWithin = v.union(
+  v.literal('threeMonths'),
+  v.literal('sixMonths'),
+  v.literal('oneYear'),
+  v.literal('never'),
+)
+
+/**
+ * The "How did we go?" page a review text's short link opens, as the
+ * business changed it in Settings → Reviews → Feedback page
+ * (lib/reviewPage.ts). Every field is optional: absent is the standard, so
+ * a later change to a standard reaches every business that kept it.
+ */
+export const reviewPage = v.object({
+  on: v.optional(v.boolean()),
+  thanksFor: v.optional(v.array(v.number())),
+  googleFor: v.optional(v.array(v.number())),
+  buttonColour: v.optional(v.string()),
+  starColour: v.optional(v.string()),
+  background: v.optional(
+    v.union(v.literal('light'), v.literal('dark'), v.literal('phone')),
+  ),
+  showLogo: v.optional(v.boolean()),
+  showJob: v.optional(v.boolean()),
+  thanksBox: v.optional(v.boolean()),
+  sorryBox: v.optional(v.boolean()),
+  callMe: v.optional(v.boolean()),
+  comeBack: v.optional(v.boolean()),
+  emailAbout: v.optional(
+    v.union(v.literal('sorry'), v.literal('all'), v.literal('none')),
+  ),
+  /** Only the words the business changed, by their key
+   * (`REVIEW_PAGE_WORDS`). */
+  words: v.optional(v.record(v.string(), v.string())),
+})
+
+/**
  * `contractor` is new: a member who has a team of subcontractors, sees their
  * own jobs, dispatches to their team, and can be given read-write access to
  * their team's accounts. Widening a union is additive — every row already
@@ -324,6 +365,9 @@ export const jobActivityAction = v.union(
   v.literal('membership.takeOff'),
   v.literal('bin.delete'),
   v.literal('bin.restore'),
+  /** Opened a text asking its client for a Google review (reviews.ts
+   * `recordAsk`). Whether it was sent, the phone alone knows. */
+  v.literal('review.ask'),
 )
 
 /**
@@ -331,7 +375,7 @@ export const jobActivityAction = v.union(
  * changed" filter asks (`activityTopics` in lib/jobActivityTopics.ts says
  * which a line is): booked; moved (its day, time or length); its status;
  * who's on it; its price or a payment; its details (service, site, work
- * order, photos); deleted or restored; its Recurring Job.
+ * order, photos); deleted or restored; its Recurring Job; a review text.
  */
 export const jobActivityTopic = v.union(
   v.literal('booked'),
@@ -342,6 +386,7 @@ export const jobActivityTopic = v.union(
   v.literal('details'),
   v.literal('bin'),
   v.literal('recurring'),
+  v.literal('review'),
 )
 
 /**
@@ -687,6 +732,21 @@ export default defineSchema({
     paymentMethodsOff: v.optional(v.array(offerablePaymentMethod)),
     /** What its EFTPOS machine is called ("Square"), shown under Card. */
     cardMachine: v.optional(v.string()),
+    /**
+     * Settings → Reviews (convex/reviews.ts): the link a client follows to
+     * leave the business a Google review, from its Business Profile's "Ask
+     * for reviews". Absent: the job sheet offers no review text.
+     */
+    reviewLink: v.optional(v.string()),
+    /** The review text's words, with its fill-ins ({first name}, {link}…;
+     * lib/reviews.ts). Absent: the standard message. */
+    reviewMessage: v.optional(v.string()),
+    /** How long after an ask the job sheet warns the client was already
+     * asked. Absent: six months. */
+    reviewWarnWithin: v.optional(reviewWarnWithin),
+    /** The page the short link opens (lib/reviewPage.ts). Absent: the
+     * standard page, asking how we went first. */
+    reviewPage: v.optional(reviewPage),
     /**
      * How far the owner has got through set-up (src/routes/onboarding.tsx),
      * so a home-screen app that reloads half-way — iOS does, after a trip to
@@ -1050,6 +1110,13 @@ export default defineSchema({
      * bin — which says so, and won't restore it (its sites are elsewhere
      * now). Absent on every client never merged. */
     mergedIntoClientId: v.optional(v.id('clients')),
+    /** When someone recorded that this client wants no review texts
+     * (convex/reviews.ts `setReviewTexts`): the job sheet then offers none.
+     * A reply of STOP is honoured here. */
+    reviewTextsOffAt: v.optional(v.number()),
+    /** When a review text to them was last opened from one of their jobs
+     * (`reviews.recordAsk`), so the next technician sees they were asked. */
+    reviewAskedAt: v.optional(v.number()),
     ...binFields,
   })
     .index('by_business', ['businessId'])
@@ -1409,6 +1476,9 @@ export default defineSchema({
         toClientId: v.id('clients'),
       }),
     ),
+    /** review.ask: who the text was to, as the sheet named them then ("Jan
+     * Morris"): a site's contact has no record of their own to read. */
+    reviewTo: v.optional(v.string()),
     at: v.number(),
   })
     // A job's history, newest first.
@@ -2100,6 +2170,61 @@ export default defineSchema({
     // "Does anything else hold this file?", asked before it is claimed and
     // before it is deleted.
     .index('by_storageId', ['storageId']),
+
+  /**
+   * The short link a job's review text carries, `<app>/r/<code>`
+   * (lib/reviews.ts): one per job, made as its Google review section opens
+   * (reviews.ts `prepareLink`), so the code is known before the text is
+   * written. A tap goes straight on to the business's Google link as it is
+   * then, and is counted here. Which client left a review is never guessed:
+   * the counts are for the business to read beside its Google reviews.
+   * Wiped with its job.
+   */
+  reviewLinks: defineTable({
+    businessId: v.id('businesses'),
+    jobId: v.id('jobs'),
+    code: v.string(),
+    /** The last time a text carrying it was opened on a phone
+     * (`recordAsk`). Absent: made, never texted. */
+    askedAt: v.optional(v.number()),
+    /** Who that text was addressed to, as `review.ask`'s History line has
+     * it, for Settings → Reviews' list. */
+    askedTo: v.optional(v.string()),
+    /** Taps by a person: not a link preview, someone signed in to PestM8,
+     * or a second tap within a minute (`openLink`). */
+    opens: v.number(),
+    firstOpenedAt: v.optional(v.number()),
+    lastOpenedAt: v.optional(v.number()),
+    /**
+     * What the client said on the "How did we go?" page (`rate`): their
+     * stars, last changed at `ratedAt`, and their own words, which are
+     * theirs to change until they finish (`finishedAt`).
+     */
+    rating: v.optional(v.number()),
+    ratedAt: v.optional(v.number()),
+    words: v.optional(v.string()),
+    wantsCall: v.optional(v.boolean()),
+    wantsVisit: v.optional(v.boolean()),
+    finishedAt: v.optional(v.number()),
+    /** Their first tap on Review us on Google. Whether they left one,
+     * Google doesn't say. */
+    googleAt: v.optional(v.number()),
+    /** Emails to the business about this rating (`sendAlert`): one
+     * waiting to go, what the last one said (`alertKey`, so an update goes
+     * only when something is new), when, how many, and the last failure. */
+    alertQueuedAt: v.optional(v.number()),
+    alertedKey: v.optional(v.string()),
+    alertSentAt: v.optional(v.number()),
+    alertCount: v.optional(v.number()),
+    alertError: v.optional(v.string()),
+    /** Marked sorted from the job sheet, and by whom. */
+    sortedAt: v.optional(v.number()),
+    sortedBy: v.optional(v.id('memberships')),
+  })
+    .index('by_code', ['code'])
+    .index('by_jobId', ['jobId'])
+    // Settings → Reviews: the business's recent asks, newest first.
+    .index('by_businessId_and_askedAt', ['businessId', 'askedAt']),
 
   /**
    * An open "acting in someone else's account" session.

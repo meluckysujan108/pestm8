@@ -26,6 +26,7 @@ import { Route as BusinessSlugPaymentsRouteImport } from './routes/$businessSlug
 import { Route as BusinessSlugProductsRouteImport } from './routes/$businessSlug/products'
 import { Route as BusinessSlugScheduleRouteImport } from './routes/$businessSlug/schedule'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
+import { Route as RCodeRouteImport } from './routes/r.$code'
 import { Route as StartTokenRouteImport } from './routes/start.$token'
 import { Route as BusinessSlugAnalyticsIndexRouteImport } from './routes/$businessSlug/analytics/index'
 import { Route as BusinessSlugClientsIndexRouteImport } from './routes/$businessSlug/clients/index'
@@ -58,6 +59,8 @@ import { Route as BusinessSlugSettingsMyXeroIndexRouteImport } from './routes/$b
 import { Route as BusinessSlugSettingsMyXeroMatchRouteImport } from './routes/$businessSlug/settings/my-xero/match'
 import { Route as BusinessSlugSettingsReportsIndexRouteImport } from './routes/$businessSlug/settings/reports/index'
 import { Route as BusinessSlugSettingsReportsAnswersRouteImport } from './routes/$businessSlug/settings/reports/answers'
+import { Route as BusinessSlugSettingsReviewsIndexRouteImport } from './routes/$businessSlug/settings/reviews/index'
+import { Route as BusinessSlugSettingsReviewsPageRouteImport } from './routes/$businessSlug/settings/reviews/page'
 import { Route as BusinessSlugSettingsTeamIndexRouteImport } from './routes/$businessSlug/settings/team/index'
 import { Route as BusinessSlugSettingsTeamMemberIdRouteImport } from './routes/$businessSlug/settings/team/$memberId'
 import { Route as BusinessSlugSettingsXeroIndexRouteImport } from './routes/$businessSlug/settings/xero/index'
@@ -146,6 +149,11 @@ const BusinessSlugScheduleRoute = BusinessSlugScheduleRouteImport.update({
 const JoinTokenRoute = JoinTokenRouteImport.update({
   id: '/join/$token',
   path: '/join/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RCodeRoute = RCodeRouteImport.update({
+  id: '/r/$code',
+  path: '/r/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StartTokenRoute = StartTokenRouteImport.update({
@@ -335,6 +343,18 @@ const BusinessSlugSettingsReportsAnswersRoute =
     path: '/settings/reports/answers',
     getParentRoute: () => BusinessSlugRouteRoute,
   } as any)
+const BusinessSlugSettingsReviewsIndexRoute =
+  BusinessSlugSettingsReviewsIndexRouteImport.update({
+    id: '/settings/reviews/',
+    path: '/settings/reviews/',
+    getParentRoute: () => BusinessSlugRouteRoute,
+  } as any)
+const BusinessSlugSettingsReviewsPageRoute =
+  BusinessSlugSettingsReviewsPageRouteImport.update({
+    id: '/settings/reviews/page',
+    path: '/settings/reviews/page',
+    getParentRoute: () => BusinessSlugRouteRoute,
+  } as any)
 const BusinessSlugSettingsTeamIndexRoute =
   BusinessSlugSettingsTeamIndexRouteImport.update({
     id: '/settings/team/',
@@ -378,6 +398,7 @@ export interface FileRoutesByFullPath {
   '/$businessSlug/products': typeof BusinessSlugProductsRoute
   '/$businessSlug/schedule': typeof BusinessSlugScheduleRoute
   '/join/$token': typeof JoinTokenRoute
+  '/r/$code': typeof RCodeRoute
   '/start/$token': typeof StartTokenRoute
   '/$businessSlug/clients/import': typeof BusinessSlugClientsImportRoute
   '/$businessSlug/job/recurring': typeof BusinessSlugJobRecurringRoute
@@ -406,12 +427,14 @@ export interface FileRoutesByFullPath {
   '/$businessSlug/settings/licence/new': typeof BusinessSlugSettingsLicenceNewRoute
   '/$businessSlug/settings/my-xero/match': typeof BusinessSlugSettingsMyXeroMatchRoute
   '/$businessSlug/settings/reports/answers': typeof BusinessSlugSettingsReportsAnswersRoute
+  '/$businessSlug/settings/reviews/page': typeof BusinessSlugSettingsReviewsPageRoute
   '/$businessSlug/settings/team/$memberId': typeof BusinessSlugSettingsTeamMemberIdRoute
   '/$businessSlug/settings/xero/match': typeof BusinessSlugSettingsXeroMatchRoute
   '/$businessSlug/reports/templates/': typeof BusinessSlugReportsTemplatesIndexRoute
   '/$businessSlug/settings/licence/': typeof BusinessSlugSettingsLicenceIndexRoute
   '/$businessSlug/settings/my-xero/': typeof BusinessSlugSettingsMyXeroIndexRoute
   '/$businessSlug/settings/reports/': typeof BusinessSlugSettingsReportsIndexRoute
+  '/$businessSlug/settings/reviews/': typeof BusinessSlugSettingsReviewsIndexRoute
   '/$businessSlug/settings/team/': typeof BusinessSlugSettingsTeamIndexRoute
   '/$businessSlug/settings/xero/': typeof BusinessSlugSettingsXeroIndexRoute
 }
@@ -432,6 +455,7 @@ export interface FileRoutesByTo {
   '/$businessSlug/products': typeof BusinessSlugProductsRoute
   '/$businessSlug/schedule': typeof BusinessSlugScheduleRoute
   '/join/$token': typeof JoinTokenRoute
+  '/r/$code': typeof RCodeRoute
   '/start/$token': typeof StartTokenRoute
   '/$businessSlug/clients/import': typeof BusinessSlugClientsImportRoute
   '/$businessSlug/job/recurring': typeof BusinessSlugJobRecurringRoute
@@ -460,12 +484,14 @@ export interface FileRoutesByTo {
   '/$businessSlug/settings/licence/new': typeof BusinessSlugSettingsLicenceNewRoute
   '/$businessSlug/settings/my-xero/match': typeof BusinessSlugSettingsMyXeroMatchRoute
   '/$businessSlug/settings/reports/answers': typeof BusinessSlugSettingsReportsAnswersRoute
+  '/$businessSlug/settings/reviews/page': typeof BusinessSlugSettingsReviewsPageRoute
   '/$businessSlug/settings/team/$memberId': typeof BusinessSlugSettingsTeamMemberIdRoute
   '/$businessSlug/settings/xero/match': typeof BusinessSlugSettingsXeroMatchRoute
   '/$businessSlug/reports/templates': typeof BusinessSlugReportsTemplatesIndexRoute
   '/$businessSlug/settings/licence': typeof BusinessSlugSettingsLicenceIndexRoute
   '/$businessSlug/settings/my-xero': typeof BusinessSlugSettingsMyXeroIndexRoute
   '/$businessSlug/settings/reports': typeof BusinessSlugSettingsReportsIndexRoute
+  '/$businessSlug/settings/reviews': typeof BusinessSlugSettingsReviewsIndexRoute
   '/$businessSlug/settings/team': typeof BusinessSlugSettingsTeamIndexRoute
   '/$businessSlug/settings/xero': typeof BusinessSlugSettingsXeroIndexRoute
 }
@@ -488,6 +514,7 @@ export interface FileRoutesById {
   '/$businessSlug/products': typeof BusinessSlugProductsRoute
   '/$businessSlug/schedule': typeof BusinessSlugScheduleRoute
   '/join/$token': typeof JoinTokenRoute
+  '/r/$code': typeof RCodeRoute
   '/start/$token': typeof StartTokenRoute
   '/$businessSlug/clients/import': typeof BusinessSlugClientsImportRoute
   '/$businessSlug/job/recurring': typeof BusinessSlugJobRecurringRoute
@@ -516,12 +543,14 @@ export interface FileRoutesById {
   '/$businessSlug/settings/licence/new': typeof BusinessSlugSettingsLicenceNewRoute
   '/$businessSlug/settings/my-xero/match': typeof BusinessSlugSettingsMyXeroMatchRoute
   '/$businessSlug/settings/reports/answers': typeof BusinessSlugSettingsReportsAnswersRoute
+  '/$businessSlug/settings/reviews/page': typeof BusinessSlugSettingsReviewsPageRoute
   '/$businessSlug/settings/team/$memberId': typeof BusinessSlugSettingsTeamMemberIdRoute
   '/$businessSlug/settings/xero/match': typeof BusinessSlugSettingsXeroMatchRoute
   '/$businessSlug/reports/templates/': typeof BusinessSlugReportsTemplatesIndexRoute
   '/$businessSlug/settings/licence/': typeof BusinessSlugSettingsLicenceIndexRoute
   '/$businessSlug/settings/my-xero/': typeof BusinessSlugSettingsMyXeroIndexRoute
   '/$businessSlug/settings/reports/': typeof BusinessSlugSettingsReportsIndexRoute
+  '/$businessSlug/settings/reviews/': typeof BusinessSlugSettingsReviewsIndexRoute
   '/$businessSlug/settings/team/': typeof BusinessSlugSettingsTeamIndexRoute
   '/$businessSlug/settings/xero/': typeof BusinessSlugSettingsXeroIndexRoute
 }
@@ -545,6 +574,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/products'
     | '/$businessSlug/schedule'
     | '/join/$token'
+    | '/r/$code'
     | '/start/$token'
     | '/$businessSlug/clients/import'
     | '/$businessSlug/job/recurring'
@@ -573,12 +603,14 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/licence/new'
     | '/$businessSlug/settings/my-xero/match'
     | '/$businessSlug/settings/reports/answers'
+    | '/$businessSlug/settings/reviews/page'
     | '/$businessSlug/settings/team/$memberId'
     | '/$businessSlug/settings/xero/match'
     | '/$businessSlug/reports/templates/'
     | '/$businessSlug/settings/licence/'
     | '/$businessSlug/settings/my-xero/'
     | '/$businessSlug/settings/reports/'
+    | '/$businessSlug/settings/reviews/'
     | '/$businessSlug/settings/team/'
     | '/$businessSlug/settings/xero/'
   fileRoutesByTo: FileRoutesByTo
@@ -599,6 +631,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/products'
     | '/$businessSlug/schedule'
     | '/join/$token'
+    | '/r/$code'
     | '/start/$token'
     | '/$businessSlug/clients/import'
     | '/$businessSlug/job/recurring'
@@ -627,12 +660,14 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/licence/new'
     | '/$businessSlug/settings/my-xero/match'
     | '/$businessSlug/settings/reports/answers'
+    | '/$businessSlug/settings/reviews/page'
     | '/$businessSlug/settings/team/$memberId'
     | '/$businessSlug/settings/xero/match'
     | '/$businessSlug/reports/templates'
     | '/$businessSlug/settings/licence'
     | '/$businessSlug/settings/my-xero'
     | '/$businessSlug/settings/reports'
+    | '/$businessSlug/settings/reviews'
     | '/$businessSlug/settings/team'
     | '/$businessSlug/settings/xero'
   id:
@@ -654,6 +689,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/products'
     | '/$businessSlug/schedule'
     | '/join/$token'
+    | '/r/$code'
     | '/start/$token'
     | '/$businessSlug/clients/import'
     | '/$businessSlug/job/recurring'
@@ -682,12 +718,14 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/licence/new'
     | '/$businessSlug/settings/my-xero/match'
     | '/$businessSlug/settings/reports/answers'
+    | '/$businessSlug/settings/reviews/page'
     | '/$businessSlug/settings/team/$memberId'
     | '/$businessSlug/settings/xero/match'
     | '/$businessSlug/reports/templates/'
     | '/$businessSlug/settings/licence/'
     | '/$businessSlug/settings/my-xero/'
     | '/$businessSlug/settings/reports/'
+    | '/$businessSlug/settings/reviews/'
     | '/$businessSlug/settings/team/'
     | '/$businessSlug/settings/xero/'
   fileRoutesById: FileRoutesById
@@ -704,6 +742,7 @@ export interface RootRouteChildren {
   TwoStepRoute: typeof TwoStepRoute
   WelcomeRoute: typeof WelcomeRoute
   JoinTokenRoute: typeof JoinTokenRoute
+  RCodeRoute: typeof RCodeRoute
   StartTokenRoute: typeof StartTokenRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
@@ -827,6 +866,13 @@ declare module '@tanstack/react-router' {
       path: '/join/$token'
       fullPath: '/join/$token'
       preLoaderRoute: typeof JoinTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/r/$code': {
+      id: '/r/$code'
+      path: '/r/$code'
+      fullPath: '/r/$code'
+      preLoaderRoute: typeof RCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/start/$token': {
@@ -1053,6 +1099,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BusinessSlugSettingsReportsAnswersRouteImport
       parentRoute: typeof BusinessSlugRouteRoute
     }
+    '/$businessSlug/settings/reviews/': {
+      id: '/$businessSlug/settings/reviews/'
+      path: '/settings/reviews'
+      fullPath: '/$businessSlug/settings/reviews/'
+      preLoaderRoute: typeof BusinessSlugSettingsReviewsIndexRouteImport
+      parentRoute: typeof BusinessSlugRouteRoute
+    }
+    '/$businessSlug/settings/reviews/page': {
+      id: '/$businessSlug/settings/reviews/page'
+      path: '/settings/reviews/page'
+      fullPath: '/$businessSlug/settings/reviews/page'
+      preLoaderRoute: typeof BusinessSlugSettingsReviewsPageRouteImport
+      parentRoute: typeof BusinessSlugRouteRoute
+    }
     '/$businessSlug/settings/team/': {
       id: '/$businessSlug/settings/team/'
       path: '/settings/team'
@@ -1128,12 +1188,14 @@ interface BusinessSlugRouteRouteChildren {
   BusinessSlugSettingsLicenceNewRoute: typeof BusinessSlugSettingsLicenceNewRoute
   BusinessSlugSettingsMyXeroMatchRoute: typeof BusinessSlugSettingsMyXeroMatchRoute
   BusinessSlugSettingsReportsAnswersRoute: typeof BusinessSlugSettingsReportsAnswersRoute
+  BusinessSlugSettingsReviewsPageRoute: typeof BusinessSlugSettingsReviewsPageRoute
   BusinessSlugSettingsTeamMemberIdRoute: typeof BusinessSlugSettingsTeamMemberIdRoute
   BusinessSlugSettingsXeroMatchRoute: typeof BusinessSlugSettingsXeroMatchRoute
   BusinessSlugReportsTemplatesIndexRoute: typeof BusinessSlugReportsTemplatesIndexRoute
   BusinessSlugSettingsLicenceIndexRoute: typeof BusinessSlugSettingsLicenceIndexRoute
   BusinessSlugSettingsMyXeroIndexRoute: typeof BusinessSlugSettingsMyXeroIndexRoute
   BusinessSlugSettingsReportsIndexRoute: typeof BusinessSlugSettingsReportsIndexRoute
+  BusinessSlugSettingsReviewsIndexRoute: typeof BusinessSlugSettingsReviewsIndexRoute
   BusinessSlugSettingsTeamIndexRoute: typeof BusinessSlugSettingsTeamIndexRoute
   BusinessSlugSettingsXeroIndexRoute: typeof BusinessSlugSettingsXeroIndexRoute
 }
@@ -1173,6 +1235,7 @@ const BusinessSlugRouteRouteChildren: BusinessSlugRouteRouteChildren = {
   BusinessSlugSettingsMyXeroMatchRoute: BusinessSlugSettingsMyXeroMatchRoute,
   BusinessSlugSettingsReportsAnswersRoute:
     BusinessSlugSettingsReportsAnswersRoute,
+  BusinessSlugSettingsReviewsPageRoute: BusinessSlugSettingsReviewsPageRoute,
   BusinessSlugSettingsTeamMemberIdRoute: BusinessSlugSettingsTeamMemberIdRoute,
   BusinessSlugSettingsXeroMatchRoute: BusinessSlugSettingsXeroMatchRoute,
   BusinessSlugReportsTemplatesIndexRoute:
@@ -1180,6 +1243,7 @@ const BusinessSlugRouteRouteChildren: BusinessSlugRouteRouteChildren = {
   BusinessSlugSettingsLicenceIndexRoute: BusinessSlugSettingsLicenceIndexRoute,
   BusinessSlugSettingsMyXeroIndexRoute: BusinessSlugSettingsMyXeroIndexRoute,
   BusinessSlugSettingsReportsIndexRoute: BusinessSlugSettingsReportsIndexRoute,
+  BusinessSlugSettingsReviewsIndexRoute: BusinessSlugSettingsReviewsIndexRoute,
   BusinessSlugSettingsTeamIndexRoute: BusinessSlugSettingsTeamIndexRoute,
   BusinessSlugSettingsXeroIndexRoute: BusinessSlugSettingsXeroIndexRoute,
 }
@@ -1199,18 +1263,10 @@ const rootRouteChildren: RootRouteChildren = {
   TwoStepRoute: TwoStepRoute,
   WelcomeRoute: WelcomeRoute,
   JoinTokenRoute: JoinTokenRoute,
+  RCodeRoute: RCodeRoute,
   StartTokenRoute: StartTokenRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-  }
-}

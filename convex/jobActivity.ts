@@ -96,6 +96,9 @@ export type ActivityEntry = {
     from: ActivityClient | null
     to: ActivityClient | null
   } | null
+  /** review.ask: who the text was to, as they were named then. Absent from
+   * a backend before review texts. */
+  reviewTo?: string | null
 }
 
 export const list = query({
@@ -421,6 +424,7 @@ function activityReader(
               to: await clientOf(row.unmatched.toClientId),
             }
           : null,
+        reviewTo: row.reviewTo ?? null,
       }
     },
     /** Someone's colour, from the same read as their name: `#RRGGBB`

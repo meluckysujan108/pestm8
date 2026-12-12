@@ -189,6 +189,16 @@ describe('an action, said once', () => {
     ])
   })
 
+  test('a review text says who it was opened to, never that it was sent', () => {
+    expect(
+      words({ action: 'review.ask', reviewTo: 'Jan Morris' }).lines,
+    ).toEqual(['Opened a Google review text to Jan Morris'])
+    // From a backend before it named them.
+    expect(words({ action: 'review.ask' }).lines).toEqual([
+      'Opened a Google review text',
+    ])
+  })
+
   test('made to repeat, as often as it was set', () => {
     expect(
       words({ action: 'recurrence.convert', interval: 'Every 3 months' }).lines,

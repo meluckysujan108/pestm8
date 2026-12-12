@@ -19,6 +19,11 @@ import { openWorkFixture, resolveSiteBook } from './siteWorkFixtures'
 import { resolveSheetCheckBook, sheetCheckMutation } from './sheetCheckFixtures'
 import { clientFacets } from '../../convex/lib/clientFacets'
 import { dayKeyOf } from '../../convex/lib/dates'
+import { DEFAULT_REVIEW_PAGE } from '../../convex/lib/reviewPage'
+import {
+  FEEDBACK_REVIEW_MESSAGE,
+  fillReviewMessage,
+} from '../../convex/lib/reviews'
 import { XERO_FIXTURES, XERO_LIVE, XERO_MUTATIONS } from './xeroFixtures'
 import { PHONE_ACTIONS, PHONE_FIXTURES } from './phoneContactsFixtures'
 import {
@@ -307,7 +312,16 @@ export const state = {
    * Rodents visit today, and a bait-station check finished there last
    * visit. */
   reportPicker: false,
+  /** Settings → Reviews with the owner's own words and a link that isn't
+   * Google's (`reviews:settings`). */
+  reviewsCustom: false,
+  /** The feedback page with only 4 and 5 stars shown Google
+   * (`reviews:settings`), so its warning shows. */
+  reviewsGated: false,
 }
+
+/** A Business Profile's review link, as Settings → Reviews keeps it. */
+const REVIEW_LINK = 'https://g.page/r/CdEfGh12345/review'
 
 /** The visit and the last report New report's picker reads at the address. */
 export function reportPickerVisit() {
@@ -1264,6 +1278,146 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
           methods: ['cash', 'card', 'bankTransfer', 'other'],
           cardMachine: 'Square',
         },
+  // Settings → Reviews: the standard message and the Business Profile's
+  // link, or the owner's own words.
+  'reviews:settings': () =>
+    state.reviewsCustom
+      ? {
+          link: 'https://www.productreview.com.au/listings/coastal-pest',
+          message:
+            'Hi {first name}! Thanks for having us out. Tell us how we did: {link} — {technician}, {business}',
+          standard: false,
+          warnWithin: 'oneYear',
+          shortLinkSite: 'https://pestm8.vercel.app',
+          page: { ...DEFAULT_REVIEW_PAGE, on: false },
+          alertsTo: 'info@coastalpest.com.au',
+          canEmail: true,
+          logo: { light: null, dark: null },
+          sample: {
+            business: 'Coastal Pest',
+            phone: '08 9000 0000',
+            technician: 'Terence',
+            jobLine: 'General pest treatment · Tue 9 Dec · Terence',
+          },
+        }
+      : {
+          link: REVIEW_LINK,
+          message: FEEDBACK_REVIEW_MESSAGE,
+          standard: true,
+          warnWithin: 'sixMonths',
+          shortLinkSite: 'https://pestm8.vercel.app',
+          page: state.reviewsGated
+            ? {
+                ...DEFAULT_REVIEW_PAGE,
+                googleFor: [4, 5],
+                buttonColour: '#0F6B3A',
+                words: { thanksHeading: 'Cheers, {first name}!' },
+              }
+            : DEFAULT_REVIEW_PAGE,
+          alertsTo: 'info@coastalpest.com.au',
+          canEmail: true,
+          logo: { light: null, dark: null },
+          sample: {
+            business: 'Coastal Pest',
+            phone: '08 9000 0000',
+            technician: 'Terence',
+            jobLine: 'General pest treatment · Tue 9 Dec · Terence',
+          },
+        },
+  // The client sheet's Review texts switch shows once the business offers
+  // them.
+  'reviews:offered': () => true,
+  // A done job's Google review: Lee Thomas not yet asked (jp3), and the
+  // paid job's client asked three days ago (jp1), which is amber, its link
+  // tapped twice since, and rated 2 of 5 on the feedback page, wanting a
+  // call.
+  'reviews:forJob': (args: { jobId: string }) => ({
+    kind: 'ready',
+    clientId: 'c_review',
+    to: { name: 'Lee Thomas', phone: '0412 345 678' },
+    body: fillReviewMessage(FEEDBACK_REVIEW_MESSAGE, {
+      'first name': 'Lee',
+      business: 'Coastal Pest',
+      technician: 'Terence',
+      phone: '08 9000 0000',
+      link: 'https://pestm8.vercel.app/r/Kq7Rm2Xa',
+    }),
+    askedAt: args.jobId === 'jp1' ? Date.now() - 3 * DAY_MS : null,
+    warnWithin: 'sixMonths',
+    canAsk: true,
+    code: 'Kq7Rm2Xa',
+    needsLink: false,
+    opens:
+      args.jobId === 'jp1'
+        ? { count: 2, lastAt: Date.now() - 2 * DAY_MS }
+        : null,
+    feedback:
+      args.jobId === 'jp1'
+        ? {
+            rating: 2,
+            ratedAt: Date.now() - 2 * DAY_MS,
+            words:
+              'Still seeing cockroaches in the kitchen two days later. The tech was lovely though.',
+            wantsCall: true,
+            wantsVisit: true,
+            sorry: true,
+            googleAt: null,
+            sortedAt: null,
+            canSort: true,
+          }
+        : null,
+  }),
+  // Settings → Reviews' latest asks: a 2 waiting for a reply, a 5 that
+  // went on to Google, one not tapped and one tapped but not rated.
+  'reviews:recentAsks': () => ({
+    asksFirst: true,
+    asks: [
+      {
+        jobId: 'jp1',
+        to: 'Lee Thomas',
+        askedAt: Date.now() - 3 * DAY_MS,
+        opens: 2,
+        lastOpenedAt: Date.now() - 2 * DAY_MS,
+        rating: 2,
+        sorry: true,
+        sorted: false,
+        googleAt: null,
+      },
+      {
+        jobId: 'jp6',
+        to: 'Amira Haddad',
+        askedAt: Date.now() - 5 * DAY_MS,
+        opens: 1,
+        lastOpenedAt: Date.now() - 5 * DAY_MS,
+        rating: 5,
+        sorry: false,
+        sorted: false,
+        googleAt: Date.now() - 5 * DAY_MS,
+      },
+      {
+        jobId: 'jp7',
+        to: 'Mai Nguyen',
+        askedAt: Date.now() - 9 * DAY_MS,
+        opens: 0,
+        lastOpenedAt: null,
+        rating: null,
+        sorry: false,
+        sorted: false,
+        googleAt: null,
+      },
+      {
+        jobId: 'jp8',
+        to: 'Raj Patel',
+        askedAt: Date.now() - 16 * DAY_MS,
+        opens: 1,
+        lastOpenedAt: Date.now() - 15 * DAY_MS,
+        rating: null,
+        sorry: false,
+        sorted: false,
+        googleAt: null,
+      },
+    ],
+  }),
   'payments:forJob': (args: { jobId: string }) =>
     paymentsForJob({
       jobId:
