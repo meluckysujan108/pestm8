@@ -9,12 +9,13 @@ import {
   signUpActor,
   uniqueEmail,
 } from './fixtures'
-import { PHOTON } from '../src/lib/addressLookup.fixtures'
 import type { Page } from '@playwright/test'
 
 /** `LOOKUP_UNDER_AUTOMATION_KEY` in src/lib/addressLookup.ts — spelled out
  * here because that module's own imports go through the app's `#/` alias. */
 const LOOKUP_UNDER_AUTOMATION_KEY = 'pestm8:address-lookup'
+/** `SUGGEST_REPLY_UNDER_AUTOMATION_KEY` in src/lib/addressService.ts. */
+const SUGGEST_REPLY_UNDER_AUTOMATION_KEY = 'pestm8:address-suggest-reply'
 
 /**
  * Prompts 6.1–6.3: a business client's ABN and contact person, street
@@ -122,24 +123,37 @@ test('a business client has an ABN and a contact person; a person client is neve
 })
 
 test.describe('the street address lookup', () => {
-  // Requests answered by `page.route` must not be taken by the service worker
-  // first (Playwright's own advice for request interception).
-  test.use({ serviceWorkers: 'block' })
-
   test('suggests the street as it is typed, and a pick fills the suburb, state and postcode', async ({
     page,
   }) => {
     const { owner, slug } = await ownerWithBusiness('client-lookup')
     // Off under automation unless a spec opts in, so the rest of the suite
-    // never reaches the real service. This one opts in and answers it.
-    await page.addInitScript((key) => {
-      localStorage.setItem(key, 'on')
-    }, LOOKUP_UNDER_AUTOMATION_KEY)
-    const asked: Array<string> = []
-    await page.route('https://photon.komoot.io/api/**', async (route) => {
-      asked.push(new URL(route.request().url()).searchParams.get('q') ?? '')
-      await route.fulfill({ json: PHOTON.walcottStMtLawley.json })
-    })
+    // never spends the day's lookups. This one opts in, and gives the reply
+    // the action would: it goes over the Convex socket, past `page.route`,
+    // and the e2e deployment has no Geoapify key (convex/lib/geoapify.ts).
+    await page.addInitScript(
+      ([lookupKey, replyKey, reply]) => {
+        localStorage.setItem(lookupKey, 'on')
+        localStorage.setItem(replyKey, reply)
+      },
+      [
+        LOOKUP_UNDER_AUTOMATION_KEY,
+        SUGGEST_REPLY_UNDER_AUTOMATION_KEY,
+        JSON.stringify({
+          status: 'ok',
+          streets: [
+            {
+              street: 'Walcott Street',
+              suburb: 'Mount Lawley',
+              places: ['Mount Lawley'],
+              city: 'Perth',
+              state: 'WA',
+              postcode: '6050',
+            },
+          ],
+        }),
+      ] as const,
+    )
 
     await signInViaUi(page, owner.email)
     const sheet = await openNewClientSheet(page, slug)
@@ -154,15 +168,35 @@ test.describe('the street address lookup', () => {
     await expect(
       sheet.getByRole('link', { name: /OpenStreetMap contributors/ }),
     ).toBeVisible()
-    // The house number is kept back: Photon matches streets, and a number
-    // sent with an abbreviation finds nothing.
-    expect(asked.at(-1)).not.toMatch(/^12\b/)
+    await expect(sheet.getByRole('link', { name: 'Geoapify' })).toBeVisible()
 
     await suggestion.click()
     await expect(street).toHaveValue('12 Walcott Street')
     await expect(sheet.getByLabel('Suburb')).toHaveValue('Mount Lawley')
     await expect(sheet.getByLabel('Postcode')).toHaveValue('6050')
     await expect(sheet.getByLabel('State')).toHaveValue('WA')
+  })
+
+  test('a deployment with no lookup says suggestions are not available, never "No signal"', async ({
+    page,
+  }) => {
+    // Terence, 17 Dec 2026: Photon refused every request from the live app
+    // and the field said "No signal" with full bars. The e2e deployment has
+    // no Geoapify key, so its action says no the same way.
+    const { owner, slug } = await ownerWithBusiness('client-lookup-off')
+    await page.addInitScript((key) => {
+      localStorage.setItem(key, 'on')
+    }, LOOKUP_UNDER_AUTOMATION_KEY)
+
+    await signInViaUi(page, owner.email)
+    const sheet = await openNewClientSheet(page, slug)
+    await sheet
+      .getByLabel('Street address')
+      .pressSequentially('6 McCallum Parkway', { delay: 20 })
+    await expect(
+      sheet.getByText(/Address suggestions aren’t available right now/),
+    ).toBeVisible()
+    await expect(sheet.getByText(/No signal/)).toHaveCount(0)
   })
 
   test('a postcode from another state is pointed out, never forced', async ({

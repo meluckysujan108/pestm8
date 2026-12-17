@@ -154,6 +154,13 @@ those screens. Confirm the target deployment before any
 `npx convex env set XERO_*` (see the duplicate project above), and never paste
 `npx convex env list` output anywhere: it prints the secret and the key.
 
+Address suggestions and the street check at save (`docs/addresses.md`) ask
+Geoapify through Convex with `GEOAPIFY_API_KEY`, its own per deployment.
+Without it the field says suggestions aren't available and addresses are
+typed in full; the e2e deployment has none on purpose. Photon, which the
+browser used to ask directly, refuses every request from `*.vercel.app`
+(403, since Dec 2026), and the field called that "No signal".
+
 Phone contacts (`docs/phone-contacts.md`) puts a business's clients on the
 owner's iPhone as a contacts account of their own, through **a third deploy**:
 a Cloudflare Worker per deployment (`relay/contacts`, `pestm8-contacts` for

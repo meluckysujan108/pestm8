@@ -4,6 +4,7 @@ import {
   lookUpAddresses,
   lookupStatusAfterCancel,
 } from '#/lib/addressLookup'
+import { useSuggestStreets } from '#/lib/addressService'
 import type { KeyboardEvent } from 'react'
 import type { AddressLookup, AddressSuggestion } from '#/lib/addressLookup'
 import type { AddressValue } from '#/lib/addressVerify'
@@ -79,6 +80,7 @@ export function AddressLookupInput({
   biasState?: string
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const suggestStreets = useSuggestStreets()
   const [suggestions, setSuggestions] = useState<Array<AddressSuggestion>>([])
   /** What the suggestions were found for, so coming back to the field can
    * bring back a list that still fits what is in it. */
@@ -139,6 +141,7 @@ export function AddressLookupInput({
       void lookUpAddresses(text, {
         signal: controller.signal,
         biasState,
+        ask: suggestStreets,
       }).then(({ status, suggestions: found }) => {
         if (mine !== ticket.current) return
         inFlight.current = null
@@ -204,11 +207,13 @@ export function AddressLookupInput({
         ? 'No matching street — check the spelling, or type the suburb and postcode'
         : current === 'failed'
           ? 'No signal — type the address in full'
-          : waiting > 1
-            ? `${waiting} matches — tap Street address to pick one`
-            : waiting === 1
-              ? '1 match — tap Street address to pick it'
-              : ''
+          : current === 'unavailable'
+            ? 'Address suggestions aren’t available right now — type the address in full'
+            : waiting > 1
+              ? `${waiting} matches — tap Street address to pick one`
+              : waiting === 1
+                ? '1 match — tap Street address to pick it'
+                : ''
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return
@@ -323,6 +328,16 @@ export function AddressLookupInput({
                 className="underline"
               >
                 OpenStreetMap contributors
+              </a>
+              {/* Geoapify's free plan asks for this beside its results. */}
+              {' · Powered by '}
+              <a
+                href="https://www.geoapify.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                Geoapify
               </a>
             </p>
           )}
