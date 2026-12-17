@@ -1503,6 +1503,9 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
     },
   ],
   'jobTypes:manage': () => JOB_TYPES_MANAGE,
+  // The built-in lists: a business that has not changed its products.
+  'optionSets:list': () => ({}),
+  'optionSets:usual': () => ({}),
   'jobTypes:list': () => JOB_TYPES_LIST,
   'jobs:listDay': (args: { dayKey: string }) => scheduleDay(args.dayKey),
   'jobs:listWeek': (args: { startKey: string }) => scheduleWeek(args.startKey),

@@ -131,6 +131,14 @@ export const paymentMethod = v.union(
   v.literal('noCharge'),
 )
 
+/** One row of a service's usual treatment (`lib/usualTreatment.ts`). */
+export const usualTreatmentRow = v.object({
+  treatments: v.array(v.string()),
+  products: v.array(v.string()),
+  quantities: v.array(v.string()),
+  methods: v.array(v.string()),
+})
+
 /** The ways of being paid a business may switch off (Settings → Payments). */
 export const offerablePaymentMethod = v.union(
   v.literal('cash'),
@@ -1565,6 +1573,18 @@ export default defineSchema({
      * this one.
      */
     formerNames: v.array(v.string()),
+    /**
+     * The rows a new report for it starts with in its treatment table, as a
+     * suggestion (`lib/usualTreatment.ts`). By the lists the columns choose
+     * from, not by form, so a republished form keeps it.
+     */
+    usualTreatment: v.optional(
+      v.object({
+        rows: v.array(usualTreatmentRow),
+        updatedAt: v.number(),
+        updatedByMembershipId: v.id('memberships'),
+      }),
+    ),
     /** Deleted: no longer offered, and back with "Offer again". */
     archivedAt: v.optional(v.number()),
     createdAt: v.number(),
@@ -1644,6 +1664,7 @@ export default defineSchema({
             v.literal('scheduled'),
             v.literal('lastVisit'),
             v.literal('history'),
+            v.literal('usual'),
           ),
           confirmedAt: v.optional(v.number()),
         }),

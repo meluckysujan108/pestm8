@@ -1,4 +1,5 @@
 import type { Id } from '../_generated/dataModel'
+import type { UsualRow } from './usualTreatment'
 
 /**
  * A job can be for several services at once — a general pest treatment with a
@@ -95,6 +96,8 @@ export type JobTypeEntry = {
   offered: boolean
   /** The names it had before a rename or a merge, newest last. */
   formerNames: ReadonlyArray<string>
+  /** What a new report for it starts with (`lib/usualTreatment.ts`). */
+  usual?: ReadonlyArray<UsualRow>
 }
 
 /** Longest name a service may have — a phone's picker row, not an essay. */

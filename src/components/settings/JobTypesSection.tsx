@@ -15,6 +15,7 @@ import { describeError } from '#/components/forms/describeError'
 import { ListPending, RowPending } from '#/components/shell/Pending'
 import { CREATABLE_TEMPLATES } from '#/lib/reportTemplates'
 import { suggestTemplate } from '#/lib/reportTemplates/suggest'
+import { isTreatmentTable } from '#/lib/reportTemplates/usualTreatment'
 import { rq } from '#/lib/routeQueries'
 import { useHydrated } from '#/lib/useHydrated'
 import { api } from '../../../convex/_generated/api'
@@ -27,6 +28,7 @@ import {
   tidyJobTypeName,
 } from '../../../convex/lib/jobTypes'
 import { ConfirmDialog } from './ConfirmDialog'
+import { UsualTreatmentGroup, UsualTreatmentSheet } from './UsualTreatment'
 import {
   DANGER_ROW_CLASS,
   DangerGroup,
@@ -35,6 +37,7 @@ import {
   SettingsGroup,
 } from './ui'
 import type { ErrorCopy } from '#/components/forms/describeError'
+import type { FieldDef } from '#/lib/reportTemplates'
 import type { FunctionReturnType } from 'convex/server'
 import type { JobTypeReport } from '../../../convex/lib/jobTypes'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -419,6 +422,8 @@ function JobTypeSheet({
   const [nameError, setNameError] = useState<string | null>(null)
   const [merging, setMerging] = useState<TypeRow | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [usualOpen, setUsualOpen] = useState(false)
+  const usualRef = useRef<HTMLDivElement>(null)
 
   // No close on the mutations themselves: a save that lands after this sheet
   // has gone must not close whichever sheet is open by then. Each call closes
@@ -625,6 +630,28 @@ function JobTypeSheet({
         }}
       />
 
+      {/* Only for a form with a treatment table to fill, as saved: a form
+          picked but not yet saved is not what a new report uses. */}
+      {editing && hasTreatmentTable(choiceOf(editing), templates) && (
+        <div ref={usualRef} className="mt-6">
+          <UsualTreatmentGroup
+            name={editing.name}
+            usual={editing.usual}
+            disabled={!hydrated || saving}
+            onEdit={() => setUsualOpen(true)}
+          />
+        </div>
+      )}
+      {editing && usualOpen && (
+        <UsualTreatmentSheet
+          businessId={businessId}
+          name={editing.name}
+          usual={editing.usual}
+          returnFocusRef={usualRef}
+          onClose={() => setUsualOpen(false)}
+        />
+      )}
+
       {/* Not for the only one New Job offers: it has nothing left to offer
           without it, and the server refuses (LAST_JOB_TYPE). */}
       {editing && !lastOne && (
@@ -698,6 +725,25 @@ function JobTypeSheet({
         />
       )}
     </Sheet>
+  )
+}
+
+/**
+ * Whether a service's form has a treatment table for a usual treatment to
+ * fill: the Service Report, or one of the business's own forms with a table
+ * whose column chooses from the treatments list.
+ */
+function hasTreatmentTable(choice: Choice, templates: Templates): boolean {
+  if (choice.report === 'serviceReport') return true
+  if (choice.report !== 'custom') return false
+  const template = templates?.find(
+    (candidate) => candidate._id === choice.customTemplateId,
+  )
+  const sections = (template?.sections ?? []) as Array<{
+    fields?: Array<FieldDef>
+  }>
+  return sections.some((section) =>
+    (section.fields ?? []).some(isTreatmentTable),
   )
 }
 
