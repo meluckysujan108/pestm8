@@ -2415,6 +2415,8 @@ const PLAN = {
   'letterhead-nodark': { full: true },
   'letterhead-nologo': { full: true },
   'report-preview': {},
+  // Yes/No by meaning: green, red whichever word, ink with no problem answer.
+  'yes-no': {},
   send: { before: async (p) => p.waitForTimeout(700) },
   // Someone the client's record does not have: marked new, and sent like
   // anyone else.

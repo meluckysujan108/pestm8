@@ -1,4 +1,4 @@
-import { Image, StyleSheet, Text, View } from '@react-pdf/renderer'
+import { Image, Path, StyleSheet, Svg, Text, View } from '@react-pdf/renderer'
 import { RichTextPdf } from './RichTextPdf'
 import { COLOURS, FONT, LABEL_WIDTH, SIZES, VALUE_WIDTH } from './theme'
 import type {
@@ -6,6 +6,7 @@ import type {
   DocPhoto,
   DocRow,
 } from '../../../lib/reportTemplates/documentModel'
+import type { AnswerVerdict } from '../../../lib/reportTemplates/choices'
 
 /**
  * The three shapes a printed report is made of: labelled answers, a repeating
@@ -48,6 +49,8 @@ const styles = StyleSheet.create({
   bar: { width: SIZES.bar, alignSelf: 'stretch' },
   barSpacer: { width: SIZES.bar },
   warn: { color: COLOURS.amber },
+  verdict: { flexDirection: 'row', alignItems: 'center' },
+  verdictMark: { width: 7, height: 7, marginRight: 3 },
   pairRow: { flexDirection: 'row', paddingVertical: 1 },
   pairLabel: { width: '40%', color: COLOURS.muted, fontSize: SIZES.body - 0.5 },
   pairValue: { width: '60%', fontSize: SIZES.body - 0.5 },
@@ -124,6 +127,39 @@ export function KeyValueTable({ rows }: { rows: Array<DocRow> }) {
   )
 }
 
+const VERDICT_COLOUR: Record<AnswerVerdict, string> = {
+  good: COLOURS.greenInk,
+  problem: COLOURS.red,
+}
+
+/**
+ * A Yes/No answer in its meaning's colour, after a drawn ✓ or ✕ that says the
+ * same on a black-and-white printer. Drawn, not typed: Helvetica's WinAnsi
+ * has neither glyph (`fidelity.test.ts`).
+ */
+function Verdict({ verdict, text }: { verdict: AnswerVerdict; text: string }) {
+  const colour = VERDICT_COLOUR[verdict]
+  return (
+    <View style={styles.verdict}>
+      <Svg style={styles.verdictMark} viewBox="0 0 10 10">
+        <Path
+          d={
+            verdict === 'good'
+              ? 'M1.5 5.2 L4 7.7 L8.5 2.3'
+              : 'M2 2 L8 8 M8 2 L2 8'
+          }
+          stroke={colour}
+          strokeWidth={1.8}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      </Svg>
+      <Text style={{ color: colour, fontFamily: FONT.bold }}>{text}</Text>
+    </View>
+  )
+}
+
 /**
  * Paints what `present()` decided, in @react-pdf primitives.
  *
@@ -136,6 +172,8 @@ function RowValue({ row }: { row: DocRow }) {
   const shown = row.shown
   switch (shown.kind) {
     case 'text':
+      if (row.verdict)
+        return <Verdict verdict={row.verdict} text={shown.text} />
       return (
         <Text style={shown.tone === 'warn' ? styles.warn : undefined}>
           {shown.text}

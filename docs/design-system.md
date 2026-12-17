@@ -958,6 +958,8 @@ More → **Payments** (`PaymentsView`): what's owing, what's to bill and what ca
 - **Locked boilerplate** sits in a grey inset (`bg-surface-2`) with a `Lock` glyph.
 - **While client signatures are switched off** (`CLIENT_SIGNATURES_SHOWN`), a report being filled in has no client's pad and no client acknowledgment section, unless the client has already signed it, and nothing on screen asks for one. A locked report keeps whatever it was locked with.
 
+**A Yes/No answer reads by its colour** (`ToggleControl`, `ReportDocument`'s `Verdict`, the PDF's `Verdict`): chosen, the fine answer is green (`bg-green-bg text-green-ink` on the form; bold `text-green-ink` with a `Check` on the report) and the problem answer red (`bg-red-bg text-red-ink`; `text-red-ink` with an `X`), by what it means (`answerVerdict`: the field's `flaggedValue`), never by the word, so "Termite activity found: Yes" is red. A question that names no problem answer stays ink. The mark says it without colour. This red is an answer's meaning, not a failure, so "Failures are amber" does not touch it; a list's flagged options keep their amber bar. _Added 17 Dec 2026, at the customer's ask._
+
 ### Xero
 
 Settings → Xero (the owner, the business's organisation) and Settings → My Xero (everyone else, their own) are one page, `xero/XeroPage.tsx`, and each has a Match your clients page under it, `xero/MatchReview.tsx`, where syncing is started. A client's sheet says where that client is in Xero (`xero/ClientXeroLines.tsx`). Every word is in `xero/xeroCopy.ts`. _Added 6 Oct 2026; matching and syncing 15 Oct 2026; a contact another client has, 16 Oct 2026._

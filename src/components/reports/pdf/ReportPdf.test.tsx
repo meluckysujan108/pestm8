@@ -133,6 +133,22 @@ async function render(report: PdfReport) {
   return { buffer, text: await textOf(buffer) }
 }
 
+describe('a Yes/No answer on the page', () => {
+  test('a problem answer still prints its word, after a drawn mark', async () => {
+    const { text } = await render(
+      serviceReport({
+        data: { ...serviceReport().data, ppe: false },
+      }),
+    )
+    // The word is what carries it, on any printer; colour and the ✓ or ✕
+    // add to it. The marks are drawn paths, never characters: Helvetica's
+    // WinAnsi has neither, and a missing glyph prints as nothing.
+    expect(text).toContain('PPE (for Technicians) No')
+    expect(text).toContain('Spill Kit Available Yes')
+    expect(text).not.toMatch(/[\u2713\u2715\u2717]/)
+  }, 30_000)
+})
+
 describe('the service report a client receives', () => {
   test('prints the form, in the form’s own words', async () => {
     const { text } = await render(serviceReport())

@@ -102,11 +102,33 @@ export function isFlagged(field: FieldDef, value: unknown): boolean {
     case 'chips':
     case 'checks': {
       const flagged = field.flaggedValues ?? []
-      return Array.isArray(value) && value.some((v) => flagged.includes(String(v)))
+      return (
+        Array.isArray(value) && value.some((v) => flagged.includes(String(v)))
+      )
     }
     default:
       return false
   }
+}
+
+/**
+ * How a Yes/No answer reads at a glance: `good` in green, `problem` in red.
+ *
+ * By what it means, never by the word: "Spill kit available: No" and
+ * "Termite activity found: Yes" are both the problem answer. A question that
+ * names no problem answer (`flaggedValue` unset) has no verdict and stays in
+ * ink, rather than painting one answer green on a guess. Yes/No only — a
+ * list's flagged options keep the bar beside them (`barFor`).
+ */
+export type AnswerVerdict = 'good' | 'problem'
+
+export function answerVerdict(
+  field: FieldDef,
+  value: unknown,
+): AnswerVerdict | undefined {
+  if (field.kind !== 'toggle' || field.flaggedValue === undefined) return
+  if (typeof value !== 'boolean') return
+  return value === field.flaggedValue ? 'problem' : 'good'
 }
 
 /**
