@@ -11,6 +11,7 @@
 import type * as access from "../access.js";
 import type * as accountEmails from "../accountEmails.js";
 import type * as accountSwitches from "../accountSwitches.js";
+import type * as addressLookup from "../addressLookup.js";
 import type * as adminInvite from "../adminInvite.js";
 import type * as analytics from "../analytics.js";
 import type * as auditLog from "../auditLog.js";
@@ -81,6 +82,7 @@ import type * as lib_emailTheme from "../lib/emailTheme.js";
 import type * as lib_fileClaims from "../lib/fileClaims.js";
 import type * as lib_findSame from "../lib/findSame.js";
 import type * as lib_forecastWindow from "../lib/forecastWindow.js";
+import type * as lib_geoapify from "../lib/geoapify.js";
 import type * as lib_imageCodecs_index from "../lib/imageCodecs/index.js";
 import type * as lib_imageCodecs_wasm from "../lib/imageCodecs/wasm.js";
 import type * as lib_imageSize from "../lib/imageSize.js";
@@ -194,6 +196,7 @@ declare const fullApi: ApiFromModules<{
   access: typeof access;
   accountEmails: typeof accountEmails;
   accountSwitches: typeof accountSwitches;
+  addressLookup: typeof addressLookup;
   adminInvite: typeof adminInvite;
   analytics: typeof analytics;
   auditLog: typeof auditLog;
@@ -264,6 +267,7 @@ declare const fullApi: ApiFromModules<{
   "lib/fileClaims": typeof lib_fileClaims;
   "lib/findSame": typeof lib_findSame;
   "lib/forecastWindow": typeof lib_forecastWindow;
+  "lib/geoapify": typeof lib_geoapify;
   "lib/imageCodecs/index": typeof lib_imageCodecs_index;
   "lib/imageCodecs/wasm": typeof lib_imageCodecs_wasm;
   "lib/imageSize": typeof lib_imageSize;

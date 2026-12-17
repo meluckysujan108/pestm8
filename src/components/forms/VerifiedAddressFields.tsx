@@ -8,8 +8,9 @@ import {
   addressSignature,
   checkAddressOffline,
   loadLocalities,
-  streetCheckUrl,
+  streetCheckArgs,
 } from '#/lib/addressVerify'
+import { useCheckStreet } from '#/lib/addressService'
 import { AU_STATES } from '#/lib/au'
 import { FieldMessage } from './FieldMessage'
 import { describedBy, fieldInputClass, fieldMessageId } from './FormField'
@@ -195,6 +196,7 @@ export function VerifiedAddressFields({
   const [shown, setShown] = useState<ReadonlySet<AddressField>>(new Set())
   const [postcodeErrorShown, setPostcodeErrorShown] = useState(false)
   /** The street check at Save, by the address signature it was for. */
+  const checkStreet = useCheckStreet()
   const [street, setStreet] = useState<{
     signature: string
     status: StreetStatus
@@ -359,7 +361,7 @@ export function VerifiedAddressFields({
     `${idPrefix}-street-check`,
     (signal) => {
       if (blank || !changed || check === 'picked') return []
-      if (!networkLookupsAllowed() || streetCheckUrl(now) === null) return []
+      if (!networkLookupsAllowed() || streetCheckArgs(now) === null) return []
       const said = (outcome: StreetCheckOutcome) =>
         outcome.status === 'not-found'
           ? [toWarning(outcome.issue, `${ids.addressLine}:street`)]
@@ -372,7 +374,11 @@ export function VerifiedAddressFields({
       }
       setStreet({ signature, status: 'checking' })
       const key = exactKey
-      return checkStreetAtSave(now, { signal, workState }).then((outcome) => {
+      return checkStreetAtSave(now, {
+        signal,
+        workState,
+        ask: checkStreet,
+      }).then((outcome) => {
         if (outcome.status !== 'no-signal') {
           streetAnswer.current = { key, outcome }
         }

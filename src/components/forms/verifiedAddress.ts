@@ -1,14 +1,12 @@
-import {
-  getJsonWithin,
-  isOffline,
-  networkLookupsAllowed,
-} from '#/lib/addressLookup'
+import { isOffline, networkLookupsAllowed } from '#/lib/addressLookup'
+import { askWithin } from '#/lib/addressService'
 import {
   addressErrors,
   addressSignature,
-  readStreetCheck,
-  streetCheckUrl,
+  readStreetCheckOf,
+  streetCheckArgs,
 } from '#/lib/addressVerify'
+import type { CheckStreet } from '#/lib/addressService'
 import type { AddressIssue, AddressValue } from '#/lib/addressVerify'
 
 /**
@@ -126,14 +124,15 @@ export function issuesWithoutState(
  *   city it sits in ("Perth" for North Perth). `issue` says which, and on
  *   which field.
  * - 'unknown': an answer came, but not a clear one (the map does not know
- *   the suburb either). Nothing is said.
+ *   the suburb either), or the lookup said no (no key on this deployment,
+ *   Geoapify refused). Nothing is said.
  * - 'no-signal': offline, or no answer within the time allowed.
  * - 'skipped': not asked — a test runner drives the browser, or too little
  *   is typed to ask about.
  *
  * Asks what `checkStreetOnline` (src/lib/addressVerify.ts) asks, and reads the
  * reply the same way; that one cannot tell no signal from no clear answer.
- * Never throws. Only the street's name and the suburb are sent.
+ * Never throws. Only the street's name, the suburb and the state are sent.
  */
 export type StreetCheckOutcome =
   | { status: 'found' | 'unknown' | 'no-signal' | 'skipped' }
@@ -144,18 +143,19 @@ export const STREET_CHECK_TIMEOUT_MS = 3000
 
 export async function checkStreetAtSave(
   value: AddressValue,
-  opts: { signal?: AbortSignal; workState?: string },
+  opts: { signal?: AbortSignal; workState?: string; ask: CheckStreet },
 ): Promise<StreetCheckOutcome> {
-  const url = streetCheckUrl(value)
-  if (!url || !networkLookupsAllowed()) return { status: 'skipped' }
+  const args = streetCheckArgs(value, opts.workState)
+  if (!args || !networkLookupsAllowed()) return { status: 'skipped' }
   if (isOffline()) return { status: 'no-signal' }
-  const reply = await getJsonWithin(url, {
+  const reply = await askWithin(() => opts.ask(args), {
     signal: opts.signal,
     timeoutMs: STREET_CHECK_TIMEOUT_MS,
   })
-  if (!reply.ok) return { status: 'no-signal' }
+  if (reply === 'no-answer') return { status: 'no-signal' }
+  if (reply.status !== 'ok') return { status: 'unknown' }
   try {
-    const read = readStreetCheck(reply.json, value, opts.workState)
+    const read = readStreetCheckOf(reply, value, opts.workState)
     if (read.status === 'found') return { status: 'found' }
     if (read.status === 'not-found' && read.issue) {
       return { status: 'not-found', issue: read.issue }

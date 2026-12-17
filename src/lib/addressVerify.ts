@@ -3,15 +3,15 @@ import { stateOfPostcode } from '../../convex/lib/postcodes'
 import {
   SHORT_FORMS,
   STREET_TYPES,
-  getJsonWithin,
   isOffline,
   networkLookupsAllowed,
-  photonFeaturesOf,
+  photonStreetsOf,
   postcodeStateHint,
-  readPhotonStreet,
   splitHouseToken,
 } from '#/lib/addressLookup'
+import { askWithin } from '#/lib/addressService'
 import { AU_STATES } from '#/lib/au'
+import type { CheckStreet, MapStreet } from '#/lib/addressService'
 import { normaliseForSearch } from '#/lib/searchMatch'
 
 /**
@@ -25,8 +25,8 @@ import { normaliseForSearch } from '#/lib/searchMatch'
  *   scripts/build-localities.mjs). No network: a technician at a door with
  *   one bar still gets them. Warnings only.
  * - `checkStreetOnline`: whether the map knows the street in that suburb.
- *   Photon, from the browser, given up on after 3 seconds. Anything short of
- *   a clear answer says nothing. Warnings only.
+ *   Geoapify, through Convex (convex/addressLookup.ts), given up on after 3
+ *   seconds. Anything short of a clear answer says nothing. Warnings only.
  *
  * Every warning is worded as "couldn't find" or "usually", never "wrong":
  * the person at the door is looking at the letterbox, and a new estate can be
@@ -746,21 +746,18 @@ export function stillAsPicked(
 // ---------------------------------------------------------------------------
 // The street check
 
-const PHOTON_STRUCTURED = 'https://photon.komoot.io/structured'
-
 /** Short: it runs while Save waits. A slow answer is no answer. */
 const STREET_CHECK_TIMEOUT_MS = 3000
 
-/** Room for the other states' places of the same name, which come first
- * (Beaufort Street, Fannie Bay brings Rose Bay NSW before Fannie Bay). */
-const STREET_CHECK_LIMIT = '15'
-
 /**
- * The request for the street in the suburb, or null when there is too little
- * to ask about. Only the street's name and the suburb are sent: never the
- * house, unit or lot number.
+ * What is asked about the street in the suburb, or null when there is too
+ * little to ask about. Only the street's name, the suburb and the state are
+ * sent: never the house, unit or lot number.
  */
-export function streetCheckUrl(value: AddressValue): string | null {
+export function streetCheckArgs(
+  value: AddressValue,
+  workState?: string,
+): { street: string; suburb: string; state?: string } | null {
   const { street } = splitHouseToken(value.addressLine)
   const { name, words } = readStreetName(street)
   const suburb = value.suburb.replace(/\s+/g, ' ').trim()
@@ -775,14 +772,11 @@ export function streetCheckUrl(value: AddressValue): string | null {
   if (name.replace(/[^\p{L}\p{N}]/gu, '').length < 3 || suburb === '') {
     return null
   }
-  const params = new URLSearchParams({
-    street: words.join(' '),
-    city: suburb,
-    countrycode: 'AU',
-    layer: 'street',
-    limit: STREET_CHECK_LIMIT,
-  })
-  return `${PHOTON_STRUCTURED}?${params}`
+  const state =
+    stateCode(value.state) ||
+    stateOfPostcode(value.postcode) ||
+    stateCode(workState ?? '')
+  return { street: words.join(' '), suburb, ...(state ? { state } : {}) }
 }
 
 type StreetName = { name: string; type: string }
@@ -830,8 +824,24 @@ function listed(names: Array<string>): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
+/** A Photon structured reply read against what was typed: the fixtures'
+ * tests, which hold the rules below. */
+export function readStreetCheck(
+  json: unknown,
+  value: AddressValue,
+  workState?: string,
+): StreetCheck {
+  return readStreetCheckOf(
+    { streets: photonStreetsOf(json), areas: [] },
+    value,
+    workState,
+  )
+}
+
 /**
- * Photon's structured reply read against what was typed. Pure, for the tests.
+ * The streets the map sent back, read against what was typed. Pure.
+ * `areas` are the places it matched with no street: the suburb is known to
+ * the map, even with none of its streets in the reply.
  *
  * Photon matches the suburb loosely and the state not at all, and when it
  * cannot find the street it sends other streets instead: the nearest spelling
@@ -850,8 +860,8 @@ function listed(names: Array<string>): string {
  *   has the street only in a neighbouring suburb (a street on a boundary is
  *   filed under one side), or the request would not have been sent.
  */
-export function readStreetCheck(
-  json: unknown,
+export function readStreetCheckOf(
+  reply: { streets: Array<MapStreet>; areas: Array<string> },
   value: AddressValue,
   workState?: string,
 ): StreetCheck {
@@ -862,7 +872,7 @@ export function readStreetCheck(
     stateOfPostcode(value.postcode) ||
     stateCode(workState ?? '')
   const suburb = suburbKey(value.suburb)
-  if (!typed.name || !suburb || !state || streetCheckUrl(value) === null) {
+  if (!typed.name || !suburb || !state || streetCheckArgs(value) === null) {
     return { status: 'unchecked' }
   }
 
@@ -876,9 +886,8 @@ export function readStreetCheck(
   /** The suburbs the street is in, when the suburb typed is their city. */
   const inCity: Array<string> = []
   let elsewhereInState = false
-  for (const feature of photonFeaturesOf(json)) {
-    const place = readPhotonStreet(feature)
-    if (!place || place.state !== state) continue
+  for (const place of reply.streets) {
+    if (place.state !== state) continue
     const theirs = readStreetName(place.street)
     if (sameStreet(typed, theirs)) {
       if (place.places.some(isTypedSuburb)) return { status: 'found' }
@@ -909,7 +918,8 @@ export function readStreetCheck(
       },
     }
   }
-  if (elsewhereInState || inSuburb.length === 0) return { status: 'unchecked' }
+  const suburbKnown = inSuburb.length > 0 || reply.areas.some(isTypedSuburb)
+  if (elsewhereInState || !suburbKnown) return { status: 'unchecked' }
 
   const close = closestStreet(typed, inSuburb)
   const line = close ? (token ? `${token} ${close}` : close) : null
@@ -951,24 +961,26 @@ function closestStreet(
 
 /**
  * Whether the map has the typed street in the typed suburb. Never throws, and
- * never says more than it knows: offline, blocked, slower than 3 seconds, a
+ * never says more than it knows: offline, refused, slower than 3 seconds, a
  * test runner driving the browser (`networkLookupsAllowed`), or too little
- * typed are all 'unchecked', with no issue.
+ * typed are all 'unchecked', with no issue. `ask` is `useCheckStreet()`.
  */
 export async function checkStreetOnline(
   value: AddressValue,
-  opts: { signal?: AbortSignal; workState?: string },
+  opts: { signal?: AbortSignal; workState?: string; ask: CheckStreet },
 ): Promise<StreetCheck> {
-  const url = streetCheckUrl(value)
-  if (!url || !networkLookupsAllowed() || isOffline()) {
+  const args = streetCheckArgs(value, opts.workState)
+  if (!args || !networkLookupsAllowed() || isOffline()) {
     return { status: 'unchecked' }
   }
-  const reply = await getJsonWithin(url, {
+  const reply = await askWithin(() => opts.ask(args), {
     signal: opts.signal,
     timeoutMs: STREET_CHECK_TIMEOUT_MS,
   })
-  if (!reply.ok) return { status: 'unchecked' }
-  return readStreetCheck(reply.json, value, opts.workState)
+  if (reply === 'no-answer' || reply.status !== 'ok') {
+    return { status: 'unchecked' }
+  }
+  return readStreetCheckOf(reply, value, opts.workState)
 }
 
 /**
@@ -983,6 +995,7 @@ export async function checkAddressAtSave(
     workState?: string
     picked?: AddressValue | null
     signal?: AbortSignal
+    ask: CheckStreet
   },
 ): Promise<Array<AddressIssue>> {
   const [offline, street] = await Promise.all([
