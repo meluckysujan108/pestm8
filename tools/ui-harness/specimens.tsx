@@ -715,9 +715,9 @@ function FiguresScopeNoSignal() {
 }
 
 const PaymentAskSpecimen = payment('pay_ask')
-const PaymentCash = payment('pay_ask', { press: ['Cash'] })
+const PaymentCard = payment('pay_ask', { press: ['Card'] })
 const PaymentInvoice = payment('pay_ask', { press: ['Invoice'] })
-const PaymentOther = payment('pay_ask', { press: ['Other', 'Transfer'] })
+const PaymentOther = payment('pay_ask', { press: ['Other', 'Cheque'] })
 const PaymentNoCharge = payment('pay_ask', { press: ['Other', 'No charge'] })
 const PaymentBusiness = payment('pay_ask', { kind: 'business' })
 const PaymentRecorded = payment('pay_recorded', { status: 'paid', ask: 'none' })
@@ -738,7 +738,7 @@ const PaymentPart = payment('pay_part', { status: 'invoiced', ask: 'onTap' })
 const PaymentPartOpen = payment('pay_part', {
   status: 'invoiced',
   ask: 'onTap',
-  press: ['Record a payment', 'Cash'],
+  press: ['Record a payment', 'Card'],
 })
 const PaymentHandOver = payment('pay_handover', { status: 'paid', ask: 'none' })
 const PaymentHanded = payment('pay_handed', { status: 'paid', ask: 'none' })
@@ -749,7 +749,7 @@ const PaymentHandOverSheet = payment('pay_recorded', {
 })
 const PaymentTwo = payment('pay_two', { status: 'paid', ask: 'none' })
 const PaymentOver = payment('pay_over', { status: 'paid', ask: 'none' })
-const PaymentHidden = payment('pay_hidden', { press: ['Cash'] })
+const PaymentHidden = payment('pay_hidden', { press: ['Card'] })
 const PaymentHiddenDone = payment('pay_hidden_done', {
   status: 'paid',
   ask: 'none',
@@ -787,7 +787,7 @@ function PaymentStillSaving() {
 function PaymentNoSignal() {
   return (
     <NoSignal>
-      <PaymentCash />
+      <PaymentCard />
     </NoSignal>
   )
 }
@@ -5576,7 +5576,7 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'payment-ask': PaymentAskSpecimen,
   'payment-offered': PaymentOffered,
   'payment-offered-other': PaymentOfferedOther,
-  'payment-cash': PaymentCash,
+  'payment-card': PaymentCard,
   'payment-invoice': PaymentInvoice,
   'payment-other': PaymentOther,
   'payment-nocharge': PaymentNoCharge,

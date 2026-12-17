@@ -1811,7 +1811,7 @@ describe('the ways the owner offers', () => {
     const s = await setup()
     const jobId = await insertJob(s, { status: 'completed' })
     const everything = {
-      methods: ['cash', 'card', 'bankTransfer', 'cheque', 'other'],
+      methods: ['card', 'bankTransfer', 'cheque', 'other'],
       cardMachine: null,
     }
     expect(await settings(s)).toEqual(everything)
@@ -1821,22 +1821,20 @@ describe('the ways the owner offers', () => {
   test('one turned off leaves the job sheet, and back on returns it', async () => {
     const s = await setup()
     const jobId = await insertJob(s, { status: 'completed' })
+    await offer(s, 'other', false)
     await offer(s, 'cheque', false)
-    await offer(s, 'cash', false)
     // Twice is the same as once.
-    await offer(s, 'cash', false)
+    await offer(s, 'cheque', false)
 
     expect((await moneyOn(s, jobId))?.offered.methods).toEqual([
       'card',
       'bankTransfer',
-      'other',
     ])
-    expect((await stored(s))?.paymentMethodsOff).toEqual(['cash', 'cheque'])
+    expect((await stored(s))?.paymentMethodsOff).toEqual(['cheque', 'other'])
 
-    await offer(s, 'cash', true)
     await offer(s, 'cheque', true)
+    await offer(s, 'other', true)
     expect((await settings(s))?.methods).toEqual([
-      'cash',
       'card',
       'bankTransfer',
       'cheque',
@@ -1844,6 +1842,35 @@ describe('the ways the owner offers', () => {
     ])
     // Nothing left off is the field gone, not an empty list.
     expect((await stored(s))?.paymentMethodsOff).toBeUndefined()
+  })
+
+  test('cash is offered by no one, and a switch from an old page changes nothing', async () => {
+    const s = await setup()
+    const jobId = await insertJob(s, { status: 'completed' })
+    // A business that switched cash off before it went keeps no trace of it.
+    await s.t.run((ctx) =>
+      ctx.db.patch(s.businessId, { paymentMethodsOff: ['cash', 'cheque'] }),
+    )
+    expect((await settings(s))?.methods).toEqual([
+      'card',
+      'bankTransfer',
+      'other',
+    ])
+    await offer(s, 'cash', true)
+    await offer(s, 'cash', false)
+    expect((await stored(s))?.paymentMethodsOff).toEqual(['cash', 'cheque'])
+    await offer(s, 'other', false)
+    expect((await stored(s))?.paymentMethodsOff).toEqual(['cheque', 'other'])
+    expect((await moneyOn(s, jobId))?.offered.methods).not.toContain('cash')
+  })
+
+  test('a phone that has not loaded since still records cash', async () => {
+    const s = await setup()
+    const jobId = await insertJob(s, { status: 'completed' })
+    await pay(s, jobId, { method: 'cash' })
+    const money = await moneyOn(s, jobId)
+    expect(money?.payments.map((p) => p.method)).toEqual(['cash'])
+    expect(await statusOf(s, jobId)).toBe('paid')
   })
 
   test('a way turned off still records, and its payments keep it', async () => {
@@ -1861,7 +1888,7 @@ describe('the ways the owner offers', () => {
 
   test('the last way to be paid stays on', async () => {
     const s = await setup()
-    for (const method of ['cash', 'card', 'bankTransfer', 'cheque'] as const) {
+    for (const method of ['card', 'bankTransfer', 'cheque'] as const) {
       await offer(s, method, false)
     }
     await expect(offer(s, 'other', false)).rejects.toThrow('LAST_METHOD')

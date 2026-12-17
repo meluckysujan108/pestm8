@@ -10,6 +10,7 @@ import {
   lastTimeLine,
   monthName,
   otherMethods,
+  PAYMENT_METHOD,
   outstandingCaption,
   owingCaption,
   paidCaption,
@@ -74,33 +75,41 @@ describe('the choices', () => {
   const tiles = (billed: boolean) =>
     paymentTiles(billed).map(({ tile }) => tile)
 
-  test('offers Invoice until it has been billed, then the transfer it asked for', () => {
-    expect(tiles(false)).toEqual(['cash', 'card', 'invoice', 'other'])
-    expect(tiles(true)).toEqual(['cash', 'card', 'bankTransfer', 'other'])
+  test('offers Invoice until it has been billed, and Transfer on its own tile', () => {
+    expect(tiles(false)).toEqual(['card', 'invoice', 'bankTransfer', 'other'])
+    expect(tiles(true)).toEqual(['card', 'bankTransfer', 'other'])
+  })
+
+  test('never offers cash, though a payment taken that way keeps its name', () => {
+    for (const billed of [false, true]) {
+      for (const deposit of [false, true]) {
+        const offered = paymentTiles(billed, deposit)
+        expect(offered.map(({ title }) => title)).not.toContain('Cash')
+        expect(otherMethods(deposit).map(({ value }) => value)).not.toContain(
+          'cash',
+        )
+      }
+    }
+    expect(PAYMENT_METHOD.cash.label).toBe('Cash')
   })
 
   test('Other holds what is not on a tile, and only that', () => {
-    const values = (billed: boolean) =>
-      otherMethods(billed).map(({ value }) => value)
-    expect(values(false)).toEqual([
-      'bankTransfer',
+    expect(otherMethods().map(({ value }) => value)).toEqual([
       'cheque',
       'other',
       'noCharge',
     ])
-    expect(values(true)).toEqual(['cheque', 'other', 'noCharge'])
   })
 
   test('says what Other holds, without naming what has its own tile', () => {
     const other = (billed: boolean) =>
       paymentTiles(billed).find(({ tile }) => tile === 'other')?.line
-    expect(other(false)).toBe('Transfer, cheque, no charge')
+    expect(other(false)).toBe('Cheque, no charge')
     expect(other(true)).toBe('Cheque, no charge')
   })
 
   test('a deposit has no Invoice, and nothing to give away', () => {
     expect(paymentTiles(false, true).map(({ tile }) => tile)).toEqual([
-      'cash',
       'card',
       'bankTransfer',
       'other',
@@ -108,7 +117,7 @@ describe('the choices', () => {
     expect(
       paymentTiles(false, true).find(({ tile }) => tile === 'other')?.line,
     ).toBe('Cheque or other')
-    expect(otherMethods(false, true).map(({ value }) => value)).toEqual([
+    expect(otherMethods(true).map(({ value }) => value)).toEqual([
       'cheque',
       'other',
     ])
@@ -127,41 +136,41 @@ describe('the choices the owner offers', () => {
   ) => paymentTiles(billed, deposit, offered)
 
   test('a way turned off has no tile, and Invoice always stays', () => {
-    const noCash = offering(['card', 'bankTransfer', 'cheque', 'other'])
-    expect(tiles(noCash).map(({ tile }) => tile)).toEqual([
+    const noTransfer = offering(['card', 'cheque', 'other'])
+    expect(tiles(noTransfer).map(({ tile }) => tile)).toEqual([
       'card',
       'invoice',
       'other',
     ])
-    const cashOnly = offering(['cash'])
-    expect(tiles(cashOnly).map(({ tile }) => tile)).toEqual([
-      'cash',
+    const cardOnly = offering(['card'])
+    expect(tiles(cardOnly).map(({ tile }) => tile)).toEqual([
+      'card',
       'invoice',
       'other',
     ])
     // No charge is all Other holds then.
-    expect(otherMethods(false, false, cashOnly)).toEqual([
+    expect(otherMethods(false, cardOnly)).toEqual([
       { value: 'noCharge', label: 'No charge' },
     ])
-    expect(tiles(cashOnly).find(({ tile }) => tile === 'other')?.line).toBe(
+    expect(tiles(cardOnly).find(({ tile }) => tile === 'other')?.line).toBe(
       'No charge',
     )
   })
 
   test('Card names the machine', () => {
-    const square = offering(['cash', 'card'], 'Square')
+    const square = offering(['card'], 'Square')
     expect(tiles(square).find(({ tile }) => tile === 'card')?.line).toBe(
       'Square',
     )
   })
 
   test('Other says only what it holds', () => {
-    const noCheque = offering(['cash', 'card', 'bankTransfer', 'other'])
+    const noCheque = offering(['card', 'bankTransfer', 'other'])
     expect(tiles(noCheque).find(({ tile }) => tile === 'other')?.line).toBe(
-      'Transfer, no charge',
+      'No charge',
     )
-    const noTransfer = offering(['cash', 'card', 'cheque', 'other'])
-    expect(otherMethods(false, false, noTransfer).map((o) => o.value)).toEqual([
+    const noTransfer = offering(['card', 'cheque', 'other'])
+    expect(otherMethods(false, noTransfer).map((o) => o.value)).toEqual([
       'cheque',
       'other',
       'noCharge',
@@ -169,17 +178,16 @@ describe('the choices the owner offers', () => {
     expect(
       tiles(noTransfer, true).map(({ tile }) => tile),
       'billed, with no transfer offered',
-    ).toEqual(['cash', 'card', 'other'])
+    ).toEqual(['card', 'other'])
   })
 
   test('a deposit with nothing under Other has no Other', () => {
-    const noOthers = offering(['cash', 'card', 'bankTransfer'])
+    const noOthers = offering(['card', 'bankTransfer'])
     expect(tiles(noOthers, false, true).map(({ tile }) => tile)).toEqual([
-      'cash',
       'card',
       'bankTransfer',
     ])
-    const otherOnly = offering(['cash', 'other'])
+    const otherOnly = offering(['card', 'other'])
     expect(
       tiles(otherOnly, false, true).find(({ tile }) => tile === 'other')?.line,
     ).toBe('Anything else')
@@ -226,6 +234,10 @@ describe('the question', () => {
     ).toBe('Last time: Card · Mon 2 Nov')
     expect(lastTimeLine(null, TZ, TODAY)).toBeNull()
     expect(lastTimeLine(undefined, TZ, TODAY)).toBeNull()
+    // Cash is never asked for, so it isn't a reminder either.
+    expect(
+      lastTimeLine({ method: 'cash', receivedAt: LAST_WEEK }, TZ, TODAY),
+    ).toBeNull()
   })
 })
 

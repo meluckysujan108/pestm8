@@ -485,7 +485,7 @@ export const PAYMENT_JOBS = [
   {
     _id: 'jp1',
     status: 'paid',
-    payment: { methods: ['cash'], paid: 22000, owing: 0 },
+    payment: { methods: ['card'], paid: 22000, owing: 0 },
   },
   {
     _id: 'jp2',
@@ -1263,9 +1263,9 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
   // way left, whose switch is locked.
   'payments:methodSettings': () =>
     state.oneMethodLeft
-      ? { methods: ['cash'], cardMachine: null }
+      ? { methods: ['card'], cardMachine: null }
       : {
-          methods: ['cash', 'card', 'bankTransfer', 'other'],
+          methods: ['card', 'bankTransfer', 'other'],
           cardMachine: 'Square',
         },
   'payments:forJob': (args: { jobId: string }) =>

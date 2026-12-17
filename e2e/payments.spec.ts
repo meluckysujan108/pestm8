@@ -10,7 +10,7 @@ import { addDaysToKey, dayKeyOf } from '../convex/lib/dates'
 import type { Locator, Page } from '@playwright/test'
 
 /**
- * Taking the money at the end of a visit, from the job's sheet: cash, card,
+ * Taking the money at the end of a visit, from the job's sheet: card,
  * an invoice that is paid later, a part payment, and taking one back. The
  * fixture's job is booked for now at $380, so its question is already open.
  */
@@ -30,7 +30,7 @@ async function openJob(page: Page, s: Setup, email = s.owner.email) {
   const payment = sheet.locator('section').filter({
     has: page.getByRole('heading', { name: 'Payment', exact: true }),
   })
-  await expect(payment.getByRole('button', { name: /^Cash/ })).toBeEnabled()
+  await expect(payment.getByRole('button', { name: /^Card/ })).toBeEnabled()
   return { sheet, payment }
 }
 
@@ -53,14 +53,17 @@ function moneyOnServer(s: Setup) {
 const tile = (payment: Locator, name: string) =>
   payment.getByRole('button', { name: new RegExp(`^${name}`) })
 
-test('cash at the door closes the job and locks it', async ({ page }) => {
-  const s = await setupBusinessWithSub('pay-cash')
+test('paid at the door closes the job and locks it', async ({ page }) => {
+  const s = await setupBusinessWithSub('pay-door')
   const { sheet, payment } = await openJob(page, s)
 
   await expect(payment.getByText('How did they pay?')).toBeVisible()
-  await tile(payment, 'Cash').click()
+  // Cash is offered by no one (17 Dec 2026): Card, Invoice, Transfer, Other.
+  await expect(tile(payment, 'Cash')).toHaveCount(0)
+  await expect(tile(payment, 'Transfer')).toBeVisible()
+  await tile(payment, 'Card').click()
   await expect(payment.getByLabel('Amount (AUD)')).toHaveValue('380.00')
-  await payment.getByRole('button', { name: 'Record $380 cash' }).click()
+  await payment.getByRole('button', { name: 'Record $380 card' }).click()
 
   await expect(payment.getByText('Paid $380')).toBeVisible()
   await expect(payment.getByRole('button', { name: 'Undo' })).toBeVisible()
@@ -76,7 +79,7 @@ test('cash at the door closes the job and locks it', async ({ page }) => {
   expect(await statusOnServer(s)).toBe('paid')
   const money = await moneyOnServer(s)
   expect(money?.payments).toHaveLength(1)
-  expect(money?.payments[0]).toMatchObject({ method: 'cash', amount: 38000 })
+  expect(money?.payments[0]).toMatchObject({ method: 'card', amount: 38000 })
 })
 
 test('card shows on the job’s card once the sheet is shut', async ({
@@ -106,7 +109,7 @@ test('an invoice waits behind a tap, and is paid by transfer later', async ({
 
   await expect(payment.getByText('$380 owing')).toBeVisible()
   await expect(payment.getByText('Invoiced, waiting to be paid.')).toBeVisible()
-  await expect(tile(payment, 'Cash')).toHaveCount(0)
+  await expect(tile(payment, 'Card')).toHaveCount(0)
   expect(await statusOnServer(s)).toBe('invoiced')
 
   // Billed, so the question is about how the invoice is settled.
@@ -128,10 +131,10 @@ test('a part payment says what is left, and the rest closes it', async ({
   const s = await setupBusinessWithSub('pay-part')
   const { payment } = await openJob(page, s)
 
-  await tile(payment, 'Cash').click()
+  await tile(payment, 'Card').click()
   await payment.getByLabel('Amount (AUD)').fill('100')
   await expect(payment.getByText('Leaves $280 owing.')).toBeVisible()
-  await payment.getByRole('button', { name: 'Record $100 cash' }).click()
+  await payment.getByRole('button', { name: 'Record $100 card' }).click()
 
   await expect(payment.getByText('Paid $100')).toBeVisible()
   await expect(payment.getByText('$280 owing')).toBeVisible()
@@ -157,9 +160,9 @@ test('an amount over what is owing is refused where it was typed', async ({
   const s = await setupBusinessWithSub('pay-over')
   const { payment } = await openJob(page, s)
 
-  await tile(payment, 'Cash').click()
+  await tile(payment, 'Card').click()
   await payment.getByLabel('Amount (AUD)').fill('500')
-  await payment.getByRole('button', { name: 'Record $500 cash' }).click()
+  await payment.getByRole('button', { name: 'Record $500 card' }).click()
 
   await expect(
     payment.getByText('That’s more than the $380 owing.'),
@@ -173,13 +176,13 @@ test('Undo takes it straight back, and the question is asked again', async ({
   const s = await setupBusinessWithSub('pay-undo')
   const { sheet, payment } = await openJob(page, s)
 
-  await tile(payment, 'Cash').click()
-  await payment.getByRole('button', { name: 'Record $380 cash' }).click()
+  await tile(payment, 'Card').click()
+  await payment.getByRole('button', { name: 'Record $380 card' }).click()
   await expect(payment.getByText('Paid $380')).toBeVisible()
 
   await payment.getByRole('button', { name: 'Undo' }).click()
 
-  await expect(tile(payment, 'Cash')).toBeVisible()
+  await expect(tile(payment, 'Card')).toBeVisible()
   await expect(payment.getByText('Paid $380')).toHaveCount(0)
   await expect(
     sheet.getByText('Completed', { exact: true }).first(),
@@ -197,7 +200,7 @@ test('once the sheet has been shut, taking one back asks first', async ({
   await s.owner.client.mutation(api.payments.record, {
     businessId: s.businessId,
     jobId: s.ownerJobId,
-    method: 'cash',
+    method: 'card',
     complete: true,
     clientRequestId: crypto.randomUUID(),
   })
@@ -271,10 +274,10 @@ test('someone who cannot see prices records it in full, with no figure', async (
     has: page.getByRole('heading', { name: 'Payment', exact: true }),
   })
 
-  await tile(payment, 'Cash').click()
+  await tile(payment, 'Card').click()
   await expect(payment.getByLabel('Amount (AUD)')).toHaveCount(0)
   await payment
-    .getByRole('button', { name: 'Record cash, paid in full' })
+    .getByRole('button', { name: 'Record card, paid in full' })
     .click()
 
   await expect(payment.getByText('Paid', { exact: true })).toBeVisible()
@@ -362,14 +365,14 @@ test('a deposit on a booking ahead leaves it as it is', async ({ page }) => {
   await expect(
     section.getByRole('button', { name: 'Record a deposit' }),
   ).toBeEnabled()
-  await expect(tile(section, 'Cash')).toHaveCount(0)
+  await expect(tile(section, 'Card')).toHaveCount(0)
   await section.getByRole('button', { name: 'Record a deposit' }).click()
 
   await expect(section.getByText('How was the deposit paid?')).toBeVisible()
   await expect(tile(section, 'Invoice')).toHaveCount(0)
-  await tile(section, 'Cash').click()
+  await tile(section, 'Card').click()
   await section.getByLabel('Amount (AUD)').fill('100')
-  await section.getByRole('button', { name: 'Record $100 cash' }).click()
+  await section.getByRole('button', { name: 'Record $100 card' }).click()
 
   await expect(section.getByText('Deposit $100')).toBeVisible()
   const job = await s.owner.client.query(api.jobs.get, {
@@ -382,7 +385,7 @@ test('a deposit on a booking ahead leaves it as it is', async ({ page }) => {
     jobId,
   })
   expect(money?.payments[0]).toMatchObject({
-    method: 'cash',
+    method: 'card',
     amount: 10000,
     deposit: true,
   })
