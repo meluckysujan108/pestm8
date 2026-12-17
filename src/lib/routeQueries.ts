@@ -146,6 +146,9 @@ export const rq = {
    * is the schedule loader's `joinSince` wherever a page reads it. */
   teamJoins: (businessId: B, since = joinWindowStart()) =>
     convexQuery(api.teamJoins.recent, { businessId, since }),
+  /** Who is away, for the Schedule's notice and strip (R6). */
+  leaveBoard: (businessId: B, today: string) =>
+    convexQuery(api.leave.board, { businessId, today }),
   access: (businessId: B) => convexQuery(api.access.me, { businessId }),
   team: (businessId: B) => convexQuery(api.team.roster, { businessId }),
   invitations: (businessId: B) =>

@@ -82,6 +82,35 @@ function perthToday(h: number, m = 0): number {
   )
 }
 
+/** A day from today, `YYYY-MM-DD`: leave reads against the real day. */
+const leaveDay = (n: number) =>
+  new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+
+const LEAVE_KEVIN = {
+  leaveId: 'lv_kev',
+  membershipId: 'm_kev',
+  name: 'Kevin Doyle',
+  colour: '#FF3B30',
+  firstDay: leaveDay(5),
+  lastDay: leaveDay(16),
+  mine: false,
+  kind: 'holiday',
+  note: 'Back Monday',
+  jobs: 3,
+}
+
+const LEAVE_SAM = {
+  leaveId: 'lv_sam',
+  membershipId: 'm_sam',
+  name: 'Sam Nguyen',
+  colour: '#34C759',
+  firstDay: leaveDay(-1),
+  lastDay: leaveDay(1),
+  mine: false,
+  kind: 'sick',
+  jobs: 1,
+}
+
 export const MEMBERS = [
   { _id: 'm_owner', name: 'Terence Walsh', colour: '#0A84FF', role: 'owner' },
   {
@@ -1461,6 +1490,15 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
   'memberships:listForBusiness': () =>
     MEMBERS.map((m) => ({ ...m, displayName: m.name, status: 'active' })),
   'weather:forDays': () => [],
+  // Leave (R6): Kevin's holiday next week is news; Sam is off sick now.
+  'leave:board': () => ({
+    news: [LEAVE_KEVIN],
+    ahead: [LEAVE_KEVIN, LEAVE_SAM],
+  }),
+  'leave:list': () => [
+    { ...LEAVE_SAM, state: 'now' },
+    { ...LEAVE_KEVIN, state: 'ahead' },
+  ],
   'notes:unreadMentionCount': () => 2,
   'bin:list': () => ({ entries: BIN_ENTRIES, capped: false }),
   'reports:list': (args: { filter: string }) => ({

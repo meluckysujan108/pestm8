@@ -15,6 +15,7 @@ import {
   Info,
   ListChecks,
   PenLine,
+  CalendarOff,
   Plug,
   ScrollText,
   ShieldCheck,
@@ -358,6 +359,14 @@ function SettingsHub() {
             tint="orange"
             title="My signature"
             value={signature ? 'Saved' : undefined}
+          />
+          {/* Leave: one's own, or everyone's for the owner (R6). */}
+          <SettingsLinkRow
+            to="/$businessSlug/settings/leave"
+            params={{ businessSlug }}
+            icon={CalendarOff}
+            tint="amber"
+            title={canManageBusiness ? 'Leave' : 'My leave'}
           />
           <SettingsLinkRow
             to="/$businessSlug/settings/sign-in"

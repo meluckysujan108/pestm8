@@ -1361,6 +1361,40 @@ export default defineSchema({
     .index('by_business_date', ['businessId', 'scheduledAt']),
 
   /**
+   * Someone away (six changes plan, R6): whole days, first to last, as the
+   * business's own calendar has them (`YYYY-MM-DD` in its timezone, never
+   * UTC). Set by the person themselves, or by the owner for them (D8), with
+   * no approval. Ending early moves `lastDay`; cancelling keeps the row,
+   * marked, so who set what stays on record. Jobs never move on their own.
+   */
+  leave: defineTable({
+    businessId: v.id('businesses'),
+    membershipId: v.id('memberships'),
+    firstDay: v.string(),
+    lastDay: v.string(),
+    /** Seen by the person and the owner only (D11): sick leave is health
+     * information. Everyone else reads "On leave". */
+    kind: v.union(v.literal('holiday'), v.literal('sick'), v.literal('other')),
+    note: v.optional(v.string()),
+    setByMembershipId: v.id('memberships'),
+    createdAt: v.number(),
+    cancelledAt: v.optional(v.number()),
+  })
+    .index('by_business_lastDay', ['businessId', 'lastDay'])
+    .index('by_member_lastDay', ['membershipId', 'lastDay']),
+
+  /**
+   * Who has put away the "Kevin will be on leave" notice for a leave, so it
+   * is gone from every device they use (as `memberships.joinSeenAt` is for
+   * a join). Whoever sets a leave has seen it.
+   */
+  leaveSeen: defineTable({
+    leaveId: v.id('leave'),
+    membershipId: v.id('memberships'),
+    seenAt: v.number(),
+  }).index('by_member_leave', ['membershipId', 'leaveId']),
+
+  /**
    * Everyone a report names as having done the work, other than its author:
    * the technician its form names, and the people beside them
    * (`<key>__also`, src/lib/reportTemplates/technicians.ts). One row per
