@@ -341,6 +341,8 @@ A bar pinned to the bottom of a form is as wide as the column it acts on, never 
 
 A text box that shares a row with buttons is `min-w-0 flex-1`: an input is about 20 characters wide on its own, and a flex item won't shrink below that, so on a phone the buttons are pushed off the screen and the page scrolls sideways.
 
+Two more ways a line widens the page instead of being cut short: a `<fieldset>` is `min-width: min-content` until given `min-w-0`, and `truncate` does nothing on an inline `<span>` (inside a `<button>`, make it `block truncate`).
+
 Don't let a form stretch across 1280px.
 
 **Breakpoints** are mobile-first.
