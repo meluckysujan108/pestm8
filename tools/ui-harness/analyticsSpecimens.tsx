@@ -254,9 +254,8 @@ const PAID: AnalyticsPayments = {
   count: 109,
   value: 3142000,
   methods: [
-    { method: 'card', count: 61, value: 1687000 },
+    { method: 'card', count: 78, value: 1993000 },
     { method: 'bankTransfer', count: 29, value: 1104000 },
-    { method: 'cash', count: 17, value: 306000 },
     { method: 'cheque', count: 2, value: 45000 },
   ],
   more: false,

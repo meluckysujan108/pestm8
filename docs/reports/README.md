@@ -62,7 +62,8 @@ the difference matters on a document someone signs:
   treatment row from the job type. Not marked, because asking a technician to
   confirm what their own client record says is a tax on being helpful.
 - **Suggestion** — something the app worked out: the forecast weather, a booked
-  start time, answers copied from the last visit. Carries
+  start time, answers copied from the last visit, a service's usual treatment.
+  Carries
   `reports.prefill[key]`, renders as a dashed "Suggested" chip, blocks finalise
   until confirmed — and pressing `Next` on its section is the confirmation. A
   guess never prints under a signature.
@@ -184,6 +185,44 @@ and stays silent when it is about the DAY. Dates, times, weather, GPS,
 comments, photos and signatures are never carried, because a stale one under a
 signature is worse than a blank: a blank reads as unanswered, "Sunny, 9:15 am"
 reads as observed.
+
+**Several technicians** (six changes plan R5, 17 Dec 2026;
+`src/lib/reportTemplates/technicians.ts`, `convex/lib/reportPeople.ts`). A
+form's first `member` field names the technician, who signs, alone, as before
+(D3); the people who worked beside them are kept in the answers under
+`<key>__also`, a list of membership ids, so autosave, merging, the kept copy
+and amending carry them like any answer, and a phone on an older build leaves
+the list alone. A new report on a job starts with everyone on it (D2): the
+technician as before, everyone else beside them. A Service Report prints each
+with their licence under "Technician's Name"; a certificate or an inspection,
+legally its one licensed person's, prints them as "Assisted by" (D4,
+`assistsOnly`). Only the named technician is checked as a regulated
+document's holder. A writer may add anyone on the report's job or anyone they
+could book (`canDispatchTo`, the rule for "Also going"); anyone else is left
+off on save (`tidyAlso`), and the picker never offers them. Everyone a report
+names other than its author has a `reportPeople` row, kept in step on create,
+save, finalise, amend and form upgrade: they may open it, and their Reports
+list (or the owner's Technician filter for them) adds it, from
+`reports.listNamed`, merged into the pages in order (`src/lib/mergeNamed.ts`).
+Not yet: the list's counts and its search still count the author's reports
+only.
+
+**A service's usual treatment** (Settings → Job types → a service, or a
+finished report's "⋯ → Make this the usual for …"; `jobTypes.usualTreatment`,
+`lib/usualTreatment.ts`). Rows of the four lists a treatment table's columns
+choose from (`optionsFrom`: treatments, products, quantities, methods) — kept by
+list rather than by form or revision, so the Service Report and a business's
+own form with the same columns share one, and a republished form keeps it. At
+create, a job's services' usual rows (in the order the label lists them, shared
+rows once) fill the table as a `usual` suggestion, keeping only answers the form
+offers now; a treatment the job ticks that no usual row has gets its own row,
+blank beside it, as before. With no usual set, the table starts as it always
+did. Copying from the last visit _replaces_ an unconfirmed usual table rather
+than filling around it (`carryOverFrom`'s `replaceable`): the same house's
+treatment is the better guess than the job type's. Once confirmed it is the
+technician's, and the copy leaves it alone. Decided 17 Dec 2026 (the six
+changes plan, D5/D6): the usual fills every new report, last visit wins when
+asked for, and passing the section confirms it, as every other suggestion.
 
 Everything copied lands as a `lastVisit` suggestion, so it is still confirmed
 before it prints, and nothing is copied over an answer already given. The
@@ -360,7 +399,12 @@ two-thirds blank.
 `#FFF2F2`, dotted separators, each row `wrap={false}` so a label is never
 orphaned from its answer. A toggle or choice whose template declares a flagged
 answer gets a 5pt bar: green when it is not the flagged one, amber when it is,
-red for `semantic: 'safetyGate'`. A repeater is lifted out of the row flow into
+red for `semantic: 'safetyGate'`. A Yes/No (`toggle`) goes further: its answer
+itself is bold green (`greenInk`, 5.1:1) or red after a drawn ✓ or ✕
+(`answerVerdict`, by meaning, never by the word), and its flagged bar is red
+to match. The marks are `Svg` paths, as Helvetica's WinAnsi has no ✓ or ✕.
+Since 17 Dec 2026; `RENDER_VERSION` was not bumped, so files already drawn
+(and sent) keep the old look. A repeater is lifted out of the row flow into
 its own table with a red header row that repeats across a page break.
 
 **Evidence** — photos at their own aspect inside a 240pt height cap, three to a

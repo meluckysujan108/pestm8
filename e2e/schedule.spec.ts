@@ -197,12 +197,12 @@ async function seedOneJob(prefix: string) {
 }
 
 /**
- * Pins §2.3 as amended in Phase 4: the card shows the suburb alone. The street
- * address is not lost — the card's Map button takes it to the maps app, and
- * the detail sheet prints it in full — but it is no longer read off the card.
- * The day reads one way now, as cards: the Table view was retired.
+ * The card gives the street and suburb on one line (Lists and cards in the
+ * design guide, amended 17 Dec 2026: until then the suburb alone), and Map
+ * still takes both to the maps app. The day reads one way, as cards: the
+ * Table view was retired.
  */
-test('the job card shows the suburb alone, and the views are Job, Week and Recurring', async ({
+test('the job card shows the street and suburb, and the views are Job, Week and Recurring', async ({
   page,
 }) => {
   const { email, slug } = await seedOneJob('cardvariant')
@@ -224,9 +224,8 @@ test('the job card shows the suburb alone, and the views are Job, Week and Recur
   await expect(view.getByRole('tab', { name: 'Table' })).toHaveCount(0)
   await expect(view.getByRole('tab', { name: 'List' })).toHaveCount(0)
   await expect(page.getByRole('table')).toHaveCount(0)
-  await expect(card).toContainText('Bayswater')
-  await expect(page.getByText('12 Wattle Street')).toHaveCount(0)
-  // Not dropped: a hold away, in the maps app.
+  await expect(card).toContainText('12 Wattle Street, Bayswater')
+  // And a hold away, in the maps app.
   await expect(
     page.getByRole('button', { name: 'Map of 12 Wattle Street, Bayswater' }),
   ).toBeVisible()

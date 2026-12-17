@@ -904,6 +904,47 @@ const PLAN = {
       await p.waitForTimeout(200)
     },
   },
+  // A service with a usual treatment: what a new report for it starts with.
+  'jobtypes-usual': {
+    spec: 'jobtypes',
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p
+        .getByRole('button', { name: /^General Pest Control Pest/ })
+        .click()
+      await p.waitForTimeout(700)
+      await p
+        .getByRole('button', { name: 'Edit usual treatment' })
+        .scrollIntoViewIfNeeded()
+      await p.waitForTimeout(200)
+    },
+  },
+  // Its editor: the report's own rows, over the service's sheet.
+  'jobtypes-usual-edit': {
+    spec: 'jobtypes',
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p
+        .getByRole('button', { name: /^General Pest Control Pest/ })
+        .click()
+      await p.waitForTimeout(700)
+      await p.getByRole('button', { name: 'Edit usual treatment' }).click()
+      await p.waitForTimeout(800)
+    },
+  },
+  // A service with none yet, on a form with a treatment table.
+  'jobtypes-usual-none': {
+    spec: 'jobtypes',
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: /^Spiders/ }).click()
+      await p.waitForTimeout(700)
+      await p
+        .getByRole('button', { name: 'Set usual treatment' })
+        .scrollIntoViewIfNeeded()
+      await p.waitForTimeout(200)
+    },
+  },
   'jobtypes-new': {
     spec: 'jobtypes',
     before: async (p) => {
@@ -2483,6 +2524,21 @@ const PLAN = {
   'letterhead-nodark': { full: true },
   'letterhead-nologo': { full: true },
   'report-preview': {},
+  // Yes/No by meaning: green, red whichever word, ink with no problem answer.
+  'yes-no': {},
+  'usual-suggested': { full: true },
+  'leave-board': { full: true, before: async (p) => p.waitForTimeout(500) },
+  'settings-leave': { before: async (p) => p.waitForTimeout(500) },
+  'settings-leave-add': {
+    spec: 'settings-leave',
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: 'Add leave' }).click()
+      await p.waitForTimeout(800)
+    },
+  },
+  'report-technicians': { full: true },
+  'report-technicians-inspector': { full: true },
   send: { before: async (p) => p.waitForTimeout(700) },
   // Someone the client's record does not have: marked new, and sent like
   // anyone else.

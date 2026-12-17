@@ -21,6 +21,7 @@ import {
   rq,
 } from '#/lib/routeQueries'
 import type { ReportNarrowing } from '#/lib/routeQueries'
+import { mergeNamed } from '#/lib/mergeNamed'
 import { Segmented } from '#/components/primitives/Segmented'
 import { ConfirmDialog } from '#/components/settings/ConfirmDialog'
 import { FormAlert } from '#/components/forms/FormAlert'
@@ -164,14 +165,27 @@ export function ReportsLibrary({
     gcTime: 60_000,
   })
 
-  const rows: Array<Row> = searching ? (found ?? []) : paged.rows
+  // Reports someone else wrote that name this list's person (R5), placed
+  // among their own pages. Nothing for the business's whole list.
+  const { data: named } = useQuery({
+    ...(searching || inTrash
+      ? convexQuery(api.reports.listNamed, 'skip')
+      : convexQuery(
+          api.reports.listNamed,
+          reportsListArgs(businessId, segment, narrow),
+        )),
+  })
+
+  const rows: Array<Row> = searching
+    ? (found ?? [])
+    : mergeNamed(paged.rows, named ?? [], filters.sort, paged.canLoadMore)
   const failed = searching
     ? found === undefined && searchError != null
     : paged.error != null
   const loading = searching ? found === undefined && !failed : paged.loading
   const empty = searching
     ? found !== undefined && found.length === 0
-    : paged.empty
+    : paged.empty && rows.length === 0
 
   const count = segment === 'all' || inTrash ? undefined : counts[segment]
 

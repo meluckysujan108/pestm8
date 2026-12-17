@@ -2,14 +2,7 @@ import { useId, useRef, useState } from 'react'
 import type { ComponentType, RefObject } from 'react'
 import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
-import {
-  Banknote,
-  Check,
-  CreditCard,
-  Ellipsis,
-  Landmark,
-  Receipt,
-} from 'lucide-react'
+import { Check, CreditCard, Ellipsis, Landmark, Receipt } from 'lucide-react'
 import { api } from '../../../convex/_generated/api'
 import { LoadFailed } from '#/components/primitives/EmptyState'
 import { FormField } from '#/components/forms/FormField'
@@ -105,7 +98,6 @@ const TILE_GLYPH: Record<
     'aria-hidden'?: boolean
   }>
 > = {
-  cash: Banknote,
   card: CreditCard,
   invoice: Receipt,
   bankTransfer: Landmark,
@@ -549,7 +541,7 @@ function PaymentAskForm({
   const cents = amountRaw === null ? owing : parseAmount(amountRaw)
   const amountError = checkAmount ? amountProblem(cents, owing) : null
 
-  const others = otherMethods(billed, deposit, offered)
+  const others = otherMethods(deposit, offered)
 
   const choose = (next: PaymentTile) => {
     record.reset()

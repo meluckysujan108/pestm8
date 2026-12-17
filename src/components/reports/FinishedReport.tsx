@@ -3,12 +3,18 @@ import { useQuery } from '@tanstack/react-query'
 import { convexQuery } from '@convex-dev/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { DropdownMenu } from 'radix-ui'
-import { Ellipsis, FilePenLine, Trash2 } from 'lucide-react'
+import { Ellipsis, FilePenLine, Repeat, Trash2 } from 'lucide-react'
 import { DetailRow, DetailRows } from '#/components/primitives/DetailRow'
 import { BackLink } from '#/components/settings/ui'
 import { formatJobDate, formatWhen, todayKey } from '#/lib/format'
 import { resolveReportTemplate } from '#/lib/reportTemplates/resolve'
 import { documentIdentity } from '#/lib/reportTemplates/documentModel'
+import {
+  treatmentTableOf,
+  usualRowsFromReport,
+} from '#/lib/reportTemplates/usualTreatment'
+import { findJobType, splitJobTypes } from '../../../convex/lib/jobTypes'
+import { MakeUsualDialog } from './MakeUsual'
 import { useBusinessTimezone } from '#/lib/useBusinessTimezone'
 import { forgetReportSignatures } from '#/lib/signature/kept'
 import { dayKeyOf } from '../../../convex/lib/dates'
@@ -110,6 +116,7 @@ export function FinishedReport({
   }>({ open: false, chosen: [] })
   const [amending, setAmending] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [makingUsual, setMakingUsual] = useState<string | null>(null)
   const sendRef = useRef<HTMLButtonElement>(null)
 
   const template = resolveReportTemplate({
@@ -179,12 +186,40 @@ export function FinishedReport({
   // that already has a correction under way, would fork its number into two
   // live documents.
   const canCorrect = report.canAmend && !report.openAmendmentId
+
+  // The owner can make its treatment table the usual for each service it was
+  // for that is on the list (Settings → Job types). Not from a document a
+  // correction has replaced: the correction is the one that stands.
+  const table = treatmentTableOf(template)
+  const usualRows = table ? usualRowsFromReport(table, data[table.key]) : []
+  const asksUsual =
+    ownsRecords &&
+    !replaced &&
+    report.status === 'finalised' &&
+    usualRows.length > 0 &&
+    splitJobTypes(report.jobType).length > 0
+  const { data: jobTypes } = useQuery(
+    convexQuery(api.jobTypes.list, asksUsual ? { businessId } : 'skip'),
+  )
+  const usualServices = asksUsual
+    ? [
+        ...new Set(
+          splitJobTypes(report.jobType).flatMap((service) => {
+            const entry = findJobType(jobTypes ?? [], service)
+            return entry?.offered ? [entry.name] : []
+          }),
+        ),
+      ]
+    : []
+
   const menu =
     canCorrect || ownsRecords ? (
       <MoreMenu
         hydrated={hydrated}
         onCorrect={canCorrect ? () => setAmending(true) : undefined}
         onDelete={ownsRecords ? () => setDeleting(true) : undefined}
+        usualFor={usualServices}
+        onMakeUsual={setMakingUsual}
       />
     ) : undefined
 
@@ -408,6 +443,19 @@ export function FinishedReport({
         />
       )}
 
+      {usualServices.length > 0 && (
+        <MakeUsualDialog
+          businessId={businessId}
+          service={
+            makingUsual
+              ? (findJobType(jobTypes ?? [], makingUsual) ?? null)
+              : null
+          }
+          rows={usualRows}
+          onClose={() => setMakingUsual(null)}
+        />
+      )}
+
       {ownsRecords && (
         <DeleteReport
           businessId={businessId}
@@ -470,10 +518,15 @@ function MoreMenu({
   hydrated,
   onCorrect,
   onDelete,
+  usualFor = [],
+  onMakeUsual,
 }: {
   hydrated: boolean
   onCorrect?: () => void
   onDelete?: () => void
+  /** Services this report's treatment can be made the usual for. */
+  usualFor?: ReadonlyArray<string>
+  onMakeUsual?: (service: string) => void
 }) {
   return (
     <DropdownMenu.Root>
@@ -500,6 +553,16 @@ function MoreMenu({
               Issue a correction
             </MenuItem>
           )}
+          {onMakeUsual &&
+            usualFor.map((service) => (
+              <MenuItem
+                key={service}
+                icon={<Repeat size={17} strokeWidth={2} />}
+                onSelect={() => onMakeUsual(service)}
+              >
+                Make this the usual for {service}
+              </MenuItem>
+            ))}
           {onDelete && (
             <MenuItem
               icon={<Trash2 size={17} strokeWidth={2} />}

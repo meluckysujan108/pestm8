@@ -43,7 +43,7 @@ export function OptionsListEditor({
             value={option.label}
             onChange={(e) => updateLabel(index, e.target.value)}
             placeholder={`Option ${index + 1}`}
-            className={`${FIELD_COMPACT} flex-1`}
+            className={`${FIELD_COMPACT} min-w-0 flex-1`}
           />
           <button
             type="button"

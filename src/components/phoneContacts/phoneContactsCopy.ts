@@ -91,15 +91,24 @@ export function phoneRowCopy(
   }
 }
 
+/** What takes the clients off a phone: its profile, removed on the phone.
+ * Removing the phone here only signs it out, and a phone signed out with its
+ * profile still on it keeps the clients and asks for a password at every
+ * check (seen on an iPhone, Dec 2026). So the phone comes first. */
+const PROFILE_FIRST =
+  'remove the PestM8 contacts profile on the phone first, in its Settings → General → VPN & Device Management'
+
 /** The confirm a Remove opens, by what is being removed. */
-export function removeCopy(
-  state: Exclude<PhoneState, 'expired'>,
-  device?: string,
-): { title: string; body: string; confirm: string; cancel: string } {
+export function removeCopy(state: Exclude<PhoneState, 'expired'>): {
+  title: string
+  body: string
+  confirm: string
+  cancel: string
+} {
   if (state === 'installed') {
     return {
       title: 'Remove this phone?',
-      body: `PestM8 stops updating ${device ? `the contacts on ${device}` : 'its contacts'}. The clients stay on it until the PestM8 contacts profile is removed there: Settings → General → VPN & Device Management.`,
+      body: `To take the clients off it, ${PROFILE_FIRST}. If you only remove it here, the phone keeps the clients and asks for a password.`,
       confirm: 'Remove',
       cancel: 'Keep phone',
     }
@@ -113,8 +122,7 @@ export function removeCopy(
 }
 
 /** Under the list of phones. */
-export const PHONES_FOOTER =
-  'A removed phone keeps the contacts it has, but gets no more changes.'
+export const PHONES_FOOTER = `To take the clients off a phone, ${PROFILE_FIRST}, then remove it here.`
 
 /** The hub row's value: how many phones are set up. */
 export function phoneCount(installed: number): string | undefined {

@@ -1,3 +1,4 @@
+import { LeaveBoard } from '#/components/schedule/LeaveBoard'
 import {
   Suspense,
   useCallback,
@@ -52,10 +53,7 @@ import {
   sortParamOf,
   useScheduleFilters,
 } from '#/lib/scheduleFilters'
-import type {
-  RecurringSort,
-  ScheduleFilterSearch,
-} from '#/lib/scheduleFilters'
+import type { RecurringSort, ScheduleFilterSearch } from '#/lib/scheduleFilters'
 import { useWeather, weatherKeyOf } from '#/lib/weather'
 import { WeatherCredit } from '#/components/schedule/WeatherCredit'
 import { jobsAhead } from '#/lib/travel'
@@ -227,8 +225,9 @@ export const Route = createFileRoute('/$businessSlug/schedule')({
     // owner's only, read off the access the layout already holds — rather
     // than popping in afterwards and pushing the day down under a thumb.
     const owner =
-      queryClient.getQueryData<Access>(rq.access(business._id).queryKey)
-        ?.caps['business.manage'] === true
+      queryClient.getQueryData<Access>(rq.access(business._id).queryKey)?.caps[
+        'business.manage'
+      ] === true
 
     const essentials = warm(
       queryClient,
@@ -246,13 +245,14 @@ export const Route = createFileRoute('/$businessSlug/schedule')({
             searchParam(location, 'by') === 'date',
           )
         : Promise.resolve()
-    const news = owner
-      ? warm(
-          queryClient,
-          rq.setupGuide(business._id),
-          rq.teamJoins(business._id, joinSince),
-        )
-      : Promise.resolve()
+    // Who is away is everyone's news, above the day like the rest (R6).
+    const news = warm(
+      queryClient,
+      rq.leaveBoard(business._id, today),
+      ...(owner
+        ? [rq.setupGuide(business._id), rq.teamJoins(business._id, joinSince)]
+        : []),
+    )
     // Everything, on the server. In the browser the day is waited for only
     // so long (`loaderWaitMs`), and the owner's news for less: on a line
     // that slow, the day is worth more than keeping news from landing
@@ -920,6 +920,23 @@ function ScheduleBody({
           }}
         />
         <InstallCard />
+        {/* Who is away: news once, then a line while it is near (R6). */}
+        <LeaveBoard
+          businessId={business._id}
+          today={today}
+          onSeeJobs={(membershipId, fromDay) =>
+            void navigate({
+              search: (prev) => ({
+                date: fromDay,
+                view: 'week' as const,
+                staff: membershipId,
+                status: prev.status,
+                service: prev.service,
+                sort: prev.sort,
+              }),
+            })
+          }
+        />
       </div>
 
       {isDesktop ? (

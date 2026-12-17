@@ -172,6 +172,14 @@ export const paymentMethod = v.union(
   v.literal('noCharge'),
 )
 
+/** One row of a service's usual treatment (`lib/usualTreatment.ts`). */
+export const usualTreatmentRow = v.object({
+  treatments: v.array(v.string()),
+  products: v.array(v.string()),
+  quantities: v.array(v.string()),
+  methods: v.array(v.string()),
+})
+
 /** The ways of being paid a business may switch off (Settings → Payments). */
 export const offerablePaymentMethod = v.union(
   v.literal('cash'),
@@ -1420,6 +1428,58 @@ export default defineSchema({
     .index('by_business_date', ['businessId', 'scheduledAt']),
 
   /**
+   * Someone away (six changes plan, R6): whole days, first to last, as the
+   * business's own calendar has them (`YYYY-MM-DD` in its timezone, never
+   * UTC). Set by the person themselves, or by the owner for them (D8), with
+   * no approval. Ending early moves `lastDay`; cancelling keeps the row,
+   * marked, so who set what stays on record. Jobs never move on their own.
+   */
+  leave: defineTable({
+    businessId: v.id('businesses'),
+    membershipId: v.id('memberships'),
+    firstDay: v.string(),
+    lastDay: v.string(),
+    /** Seen by the person and the owner only (D11): sick leave is health
+     * information. Everyone else reads "On leave". */
+    kind: v.union(v.literal('holiday'), v.literal('sick'), v.literal('other')),
+    note: v.optional(v.string()),
+    setByMembershipId: v.id('memberships'),
+    createdAt: v.number(),
+    cancelledAt: v.optional(v.number()),
+  })
+    .index('by_business_lastDay', ['businessId', 'lastDay'])
+    .index('by_member_lastDay', ['membershipId', 'lastDay']),
+
+  /**
+   * Who has put away the "Kevin will be on leave" notice for a leave, so it
+   * is gone from every device they use (as `memberships.joinSeenAt` is for
+   * a join). Whoever sets a leave has seen it.
+   */
+  leaveSeen: defineTable({
+    leaveId: v.id('leave'),
+    membershipId: v.id('memberships'),
+    seenAt: v.number(),
+  }).index('by_member_leave', ['membershipId', 'leaveId']),
+
+  /**
+   * Everyone a report names as having done the work, other than its author:
+   * the technician its form names, and the people beside them
+   * (`<key>__also`, src/lib/reportTemplates/technicians.ts). One row per
+   * person, kept in step with the answers on every write that changes them
+   * (lib/reportPeople.ts), so a person's Reports list and what they may open
+   * find a report that names them by an index on them — a list in the
+   * answers cannot be indexed. The author's own index already lists theirs.
+   */
+  reportPeople: defineTable({
+    businessId: v.id('businesses'),
+    reportId: v.id('reports'),
+    membershipId: v.id('memberships'),
+  })
+    .index('by_report', ['reportId'])
+    .index('by_report_member', ['reportId', 'membershipId'])
+    .index('by_business_member', ['businessId', 'membershipId']),
+
+  /**
    * A job's history: every change made to it, by whom, from what to what —
    * the Activity at the foot of its sheet (`jobActivity.list`).
    *
@@ -1635,6 +1695,18 @@ export default defineSchema({
      * this one.
      */
     formerNames: v.array(v.string()),
+    /**
+     * The rows a new report for it starts with in its treatment table, as a
+     * suggestion (`lib/usualTreatment.ts`). By the lists the columns choose
+     * from, not by form, so a republished form keeps it.
+     */
+    usualTreatment: v.optional(
+      v.object({
+        rows: v.array(usualTreatmentRow),
+        updatedAt: v.number(),
+        updatedByMembershipId: v.id('memberships'),
+      }),
+    ),
     /** Deleted: no longer offered, and back with "Offer again". */
     archivedAt: v.optional(v.number()),
     createdAt: v.number(),
@@ -1714,6 +1786,7 @@ export default defineSchema({
             v.literal('scheduled'),
             v.literal('lastVisit'),
             v.literal('history'),
+            v.literal('usual'),
           ),
           confirmedAt: v.optional(v.number()),
         }),

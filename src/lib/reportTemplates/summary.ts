@@ -1,3 +1,4 @@
+import { assistsOnly, memberAnswer } from './technicians'
 import { isFlagged } from './choices'
 import { isDataField } from './index'
 import { present, isEmptyRow } from './present'
@@ -45,7 +46,14 @@ export function reportSummary(
         continue
       }
       if (!field.summary) continue
-      const line = lineFor(field, data[field.key], context)
+      // Every technician on it, as the document names them (R5).
+      const line = lineFor(
+        field,
+        field.kind === 'member' && !assistsOnly(field)
+          ? memberAnswer(data, field.key)
+          : data[field.key],
+        context,
+      )
       if (line) lines.push(line)
     }
   }
@@ -62,11 +70,18 @@ function lineFor(
   const shown = present(field, value, context ?? undefined)
   // Anything that is not one line of text belongs on the document, not in a
   // summary: an unanswered question, a signature image, a clause of prose.
-  if (shown.kind !== 'text' || shown.text === '') return null
+  // Several technicians are one line of names.
+  const text =
+    shown.kind === 'text'
+      ? shown.text
+      : shown.kind === 'lines' && field.kind === 'member'
+        ? shown.lines.join(', ')
+        : ''
+  if (text === '') return null
   return {
     key: `${keyPrefix}${field.key}`,
     label: field.label.replace(/:$/, ''),
-    text: shown.text,
+    text,
     tone: isFlagged(field, value) ? 'warn' : 'default',
   }
 }

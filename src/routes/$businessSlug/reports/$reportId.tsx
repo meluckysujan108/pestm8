@@ -231,6 +231,12 @@ function ReportPage() {
     )
   }
 
+  const templateName = resolveReportTemplate({
+    template: report.template,
+    templateVersion: report.templateVersion,
+    customTemplate: report.customTemplate,
+  }).name
+
   const licenceFix = licenceFixFor({
     template: report.template,
     author: report.author ?? null,
@@ -240,6 +246,21 @@ function ReportPage() {
 
   return (
     <>
+      {/* The same way out a finished report and someone else's draft have:
+          a draft is still a page under Reports, not a screen of its own. */}
+      <PageHeader
+        businessId={business._id}
+        businessSlug={business.slug}
+        title={templateName}
+        back={
+          <BackLink
+            to="/$businessSlug/reports"
+            params={{ businessSlug: business.slug }}
+          >
+            Reports
+          </BackLink>
+        }
+      />
       {/* A correction is filled in as a draft like any other report, so the
           reason it exists has to be on the screen where the work happens —
           not only on the document once it is locked. */}
@@ -310,11 +331,7 @@ function ReportPage() {
             reportId={report._id}
             report={{
               status: report.status,
-              templateName: resolveReportTemplate({
-                template: report.template,
-                templateVersion: report.templateVersion,
-                customTemplate: report.customTemplate,
-              }).name,
+              templateName,
               clientName: report.property?.client?.name ?? '',
               suburb: report.property?.suburb ?? '',
               reportNumber: report.reportNumber,

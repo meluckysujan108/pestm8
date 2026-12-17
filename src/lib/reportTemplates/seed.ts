@@ -1,9 +1,12 @@
+import { MAX_ALSO, alsoKey } from './technicians'
 import { fieldsOf } from './index'
 import { treatmentsForJobType } from './suggest'
 import type { JobTypeList } from './suggest'
 import { weatherAnswerFrom } from './weatherAnswer'
 import type { DayForecast } from './weatherAnswer'
-import type { CellDef, FieldDef, ReportTemplate } from './types'
+import { isTreatmentTable, usualRowsForTable } from './usualTreatment'
+import type { UsualRow } from '../../../convex/lib/usualTreatment'
+import type { CellDef, FieldDef, RepeaterRow, ReportTemplate } from './types'
 
 /**
  * What a report already knows before anyone types.
@@ -24,7 +27,7 @@ import type { CellDef, FieldDef, ReportTemplate } from './types'
 
 /** Where an answer the app guessed came from, so the builder can say so. */
 export type SuggestionSource =
-  'forecast' | 'scheduled' | 'lastVisit' | 'history'
+  'forecast' | 'scheduled' | 'lastVisit' | 'history' | 'usual'
 
 export type Suggestion = { source: SuggestionSource; confirmedAt?: number }
 
@@ -47,12 +50,22 @@ export type SeedFacts = {
    * still ticks the treatment of the name it had (`treatmentsForJobType`).
    */
   jobTypes?: JobTypeList
+  /**
+   * The usual treatment of the job's services (`usualForJobType`): the rows
+   * its treatment table starts with, as a suggestion.
+   */
+  usual?: ReadonlyArray<UsualRow>
   /** The client's email, when one is on file. Decides the send-a-copy toggle. */
   clientEmail?: string | null
   /** The membership the job is assigned to, for a `member` field. */
   jobAssigneeMembershipId?: string
   /** Whoever is starting the report, for a `member` field that defaults to them. */
   authorMembershipId?: string
+  /**
+   * Everyone on the job, lead first: the people beside the technician the
+   * form's first `member` field names (`<key>__also`, technicians.ts).
+   */
+  jobPeople?: ReadonlyArray<string>
   /** The forecast for the job's day and suburb, when it is known. */
   forecast?: DayForecast | null
 }
@@ -85,7 +98,31 @@ export function seedFromContext(
     return !(Array.isArray(value) && value.length === 0)
   }
 
+  let firstMember = true
   for (const field of fieldsOf(template)) {
+    if (field.kind === 'member') {
+      const first = firstMember
+      firstMember = false
+      // Everyone else on the job beside whoever it names (D2), once: an
+      // empty list is a choice too, of nobody else.
+      if (
+        first &&
+        field.defaultTo &&
+        existing[alsoKey(field.key)] === undefined
+      ) {
+        const named =
+          existing[field.key] ??
+          (field.defaultTo === 'jobAssignee'
+            ? facts.jobAssigneeMembershipId
+            : facts.authorMembershipId)
+        const others = (facts.jobPeople ?? [])
+          .filter((id) => id !== named)
+          .slice(0, MAX_ALSO)
+        if (typeof named === 'string' && others.length > 0) {
+          data[alsoKey(field.key)] = others
+        }
+      }
+    }
     if (answered(field.key)) continue
 
     switch (field.semantic) {
@@ -147,7 +184,11 @@ export function seedFromContext(
 
     if (field.kind === 'repeater') {
       const row = seedTreatmentRow(field, facts.jobType, facts.jobTypes)
-      if (row) data[field.key] = [row]
+      const usual = seedUsualRows(field, facts.usual, row)
+      if (usual) {
+        data[field.key] = usual
+        prefill[field.key] = { source: 'usual' }
+      } else if (row) data[field.key] = [row]
       continue
     }
   }
@@ -181,6 +222,37 @@ function seedTreatmentRow(
   // Rows carry an id so the grid can key and reorder them; `crypto.randomUUID`
   // is available in the browser and in Convex's runtime alike.
   return { _id: crypto.randomUUID(), [column.key]: treatments }
+}
+
+/**
+ * The service's usual rows, when it has any this table can show, then a row
+ * for each of the job's treatments none of them ticks: "General Pest Control,
+ * Rodents" with a usual only for the first still starts Rodents' row, blank
+ * beside it as it always was.
+ */
+function seedUsualRows(
+  field: Extract<FieldDef, { kind: 'repeater' }>,
+  usual: ReadonlyArray<UsualRow> | undefined,
+  jobRow: Record<string, unknown> | null,
+): Array<RepeaterRow> | null {
+  if (!usual || usual.length === 0 || !isTreatmentTable(field)) return null
+  const rows = usualRowsForTable(field, usual)
+  if (rows.length === 0) return null
+  const column = field.columns.find(
+    (cell) => 'optionsFrom' in cell && cell.optionsFrom === 'treatments',
+  )
+  if (column && jobRow) {
+    const ticked = new Set(rows.flatMap((row) => asList(row[column.key])))
+    const missing = asList(jobRow[column.key]).filter((t) => !ticked.has(t))
+    if (missing.length > 0) {
+      rows.push({ _id: crypto.randomUUID(), [column.key]: missing })
+    }
+  }
+  return rows
+}
+
+function asList(value: unknown): Array<string> {
+  return Array.isArray(value) ? (value as Array<string>) : []
 }
 
 function optionsOf(field: FieldDef | CellDef): Array<string> {

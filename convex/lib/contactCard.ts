@@ -238,14 +238,21 @@ function esc(s: string): string {
 }
 
 /** A line over 75 bytes goes on as continuation lines, each begun with a
- * space, never splitting a character. */
-function fold(line: string): string {
-  const enc = new TextEncoder()
+ * space, never splitting a character.
+ *
+ * Counts each character's UTF-8 bytes from its code point rather than with
+ * TextEncoder: a whole book is every line of every card, a million characters
+ * for 1,500 clients, and a TextEncoder call per character took the book past
+ * a query's one second on Convex (no contacts reached any phone, Dec 2026). */
+export function fold(line: string): string {
+  // Most lines are short, printable ASCII: one byte a character, nothing to
+  // fold. Anything else takes the long way, which gives the same answer.
+  if (line.length <= 75 && /^[ -~]*$/.test(line)) return line
   const out: Array<string> = []
   let cur = ''
   let bytes = 0
   for (const ch of line) {
-    const n = enc.encode(ch).length
+    const n = utf8Bytes(ch.codePointAt(0)!)
     if (bytes + n > (out.length ? 74 : 75)) {
       out.push(cur)
       cur = ''
@@ -256,4 +263,10 @@ function fold(line: string): string {
   }
   out.push(cur)
   return out.join('\r\n ')
+}
+
+/** A code point's length in UTF-8. A lone surrogate is 3, as TextEncoder
+ * writes it (U+FFFD). */
+function utf8Bytes(code: number): number {
+  return code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
 }

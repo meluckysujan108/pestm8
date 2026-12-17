@@ -9,12 +9,13 @@ import {
   networkLookupsAllowed,
   parsePhotonResponse,
   photonFeaturesOf,
-  photonUrl,
+  photonStreetsOf,
   postcodeStateHint,
   readPhotonStreet,
-  searchAddresses,
   splitHouseToken,
+  streetQueryOf,
 } from './addressLookup'
+import type { SuggestReply, SuggestStreets } from './addressService'
 import { PHOTON } from './addressLookup.fixtures'
 import type { PhotonFixture } from './addressLookup.fixtures'
 
@@ -24,8 +25,15 @@ function labels(fixture: PhotonFixture, biasState = fixture.biasState) {
   )
 }
 
-function paramsOf(url: string) {
-  return new URL(url).searchParams
+/** What the Convex action answers with a Photon fixture's streets in it. */
+function streetsReply(json: unknown): SuggestReply {
+  return { status: 'ok', streets: photonStreetsOf(json) }
+}
+
+/** An `ask` that answers what `respond` gives, and remembers what it was
+ * asked. */
+function asking(respond: () => Promise<SuggestReply | null>) {
+  return vi.fn<SuggestStreets>(respond)
 }
 
 /** One Photon feature, shaped like the real ones in the fixtures. */
@@ -55,31 +63,10 @@ function lines(json: unknown, typed: string) {
   return parsePhotonResponse(json, typed).map((s) => s.addressLine)
 }
 
-describe('the Photon request', () => {
-  test('asks for Australian houses and streets only', () => {
-    const params = paramsOf(photonUrl('Walcott Street Mount Lawley'))
-    expect(params.get('q')).toBe('Walcott Street Mount Lawley')
-    expect(params.get('bbox')).toBe('112,-44,154,-10')
-    expect(params.getAll('layer')).toEqual(['house', 'street'])
-    expect(params.has('lat')).toBe(false)
-  })
-
-  test("leans toward the business's capital when its state is known", () => {
-    const perth = paramsOf(photonUrl('Walcott St', 'WA'))
-    expect([perth.get('lat'), perth.get('lon')]).toEqual([
-      '-31.9523',
-      '115.8613',
-    ])
-    const darwin = paramsOf(photonUrl('Smith St', 'nt'))
-    expect([darwin.get('lat'), darwin.get('lon')]).toEqual([
-      '-12.4637',
-      '130.8444',
-    ])
-    expect(paramsOf(photonUrl('Smith St', 'XX')).has('lat')).toBe(false)
-  })
-
-  test('sends the street without the house, unit or lot number', () => {
-    const q = (typed: string) => paramsOf(photonUrl(typed)).get('q')
+describe('what is looked up', () => {
+  test('the street without the house, unit or lot number', () => {
+    const q = streetQueryOf
+    expect(q('Walcott Street Mount Lawley')).toBe('Walcott Street Mount Lawley')
     expect(q('12 Walcott St Mt Lawley')).toBe('Walcott St Mt Lawley')
     expect(q('3/12 Smith St Perth')).toBe('Smith St Perth')
     expect(q('Unit 3/12 Smith St')).toBe('Smith St')
@@ -91,6 +78,16 @@ describe('the Photon request', () => {
     expect(q('Unit 3, 12 Walcott St')).toBe('Walcott St')
     expect(q('Shop 2/45 Beaufort St')).toBe('Beaufort St')
     expect(q('5 3rd Avenue Mount Lawley')).toBe('3rd Avenue Mount Lawley')
+    expect(q('6 McCallum Parkway')).toBe('McCallum Parkway')
+  })
+
+  test('nothing, before three letters of street', () => {
+    expect(streetQueryOf('12 Wa')).toBeNull()
+    expect(streetQueryOf('Lot 50')).toBeNull()
+    expect(streetQueryOf('3/12')).toBeNull()
+    // Numbers it cannot read as a house: asking would find junk.
+    expect(streetQueryOf('3, 12 Walcott St')).toBeNull()
+    expect(streetQueryOf('12/ Walcott St')).toBeNull()
   })
 })
 
@@ -364,116 +361,79 @@ describe('whatever Photon sends back', () => {
   })
 })
 
-describe('searchAddresses', () => {
+describe('lookUpAddresses: the asking', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
 
-  function online(respond: () => Promise<Response>) {
-    const fetchFake = vi.fn(respond)
-    vi.stubGlobal('navigator', { onLine: true })
-    vi.stubGlobal('fetch', fetchFake)
-    return fetchFake
-  }
-
   const signal = new AbortController().signal
 
-  test('returns the suggestions from a reply', async () => {
-    const fetchFake = online(() =>
-      Promise.resolve(Response.json(PHOTON.walcottStMtLawley.json)),
+  test('sends the street alone, with the state to lean towards', async () => {
+    vi.stubGlobal('navigator', { onLine: true })
+    const ask = asking(() =>
+      Promise.resolve(streetsReply(PHOTON.walcottStMtLawley.json)),
     )
-    const found = await searchAddresses('12 Walcott St Mt Lawley', {
+    const found = await lookUpAddresses('12 Walcott St Mt Lawley', {
       signal,
       biasState: 'WA',
+      ask,
     })
-    expect(found.map((s) => s.label)).toEqual([
+    expect(found.suggestions.map((s) => s.label)).toEqual([
       '12 Walcott Street, Mount Lawley WA 6050',
     ])
-    const [url, init] = fetchFake.mock.calls[0] as unknown as [
-      string,
-      RequestInit,
-    ]
-    expect(paramsOf(url).get('lat')).toBe('-31.9523')
-    expect(init.signal?.aborted).toBe(false)
+    expect(ask).toHaveBeenCalledWith({
+      street: 'Walcott St Mt Lawley',
+      biasState: 'WA',
+    })
   })
 
-  /** A fetch that never answers, and fails the way fetch does once aborted. */
-  function hanging() {
-    let seen: AbortSignal | undefined
+  test('a newer keystroke leaves the reply in flight unread', async () => {
     vi.stubGlobal('navigator', { onLine: true })
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((_url: unknown, init?: RequestInit) => {
-        seen = init?.signal ?? undefined
-        return new Promise<Response>((_, reject) => {
-          seen?.addEventListener('abort', () =>
-            reject(new DOMException('Aborted', 'AbortError')),
-          )
-        })
-      }),
-    )
-    return () => seen
-  }
-
-  test('a newer keystroke cancels the request in flight', async () => {
-    const seen = hanging()
     const caller = new AbortController()
-    const found = searchAddresses('12 Walcott', { signal: caller.signal })
+    const found = lookUpAddresses('12 Walcott', {
+      signal: caller.signal,
+      ask: asking(() => new Promise(() => {})),
+    })
     await Promise.resolve()
     caller.abort()
-    expect(await found).toEqual([])
-    expect(seen()?.aborted).toBe(true)
+    expect(await found).toEqual({ status: 'failed', suggestions: [] })
   })
 
-  test('a request that stalls is given up after a few seconds', async () => {
+  test('a lookup that stalls is given up after a few seconds', async () => {
     vi.useFakeTimers()
     try {
-      const seen = hanging()
-      const found = searchAddresses('12 Walcott', { signal })
+      vi.stubGlobal('navigator', { onLine: true })
+      let settled = false
+      const found = lookUpAddresses('12 Walcott', {
+        signal,
+        ask: asking(() => new Promise(() => {})),
+      }).then((answer) => {
+        settled = true
+        return answer
+      })
       await vi.advanceTimersByTimeAsync(5_999)
-      expect(seen()?.aborted).toBe(false)
+      expect(settled).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
-      expect(await found).toEqual([])
-      expect(seen()?.aborted).toBe(true)
+      expect(await found).toEqual({ status: 'failed', suggestions: [] })
     } finally {
       vi.useRealTimers()
     }
   })
 
-  test('never throws: a failed, refused or garbled reply is no suggestions', async () => {
-    online(() => Promise.reject(new TypeError('Failed to fetch')))
-    expect(await searchAddresses('12 Walcott', { signal })).toEqual([])
-
-    online(() =>
-      Promise.reject(
-        new DOMException('The user aborted a request.', 'AbortError'),
-      ),
-    )
-    expect(await searchAddresses('12 Walcott', { signal })).toEqual([])
-
-    online(() =>
-      Promise.resolve(new Response('Too Many Requests', { status: 429 })),
-    )
-    expect(await searchAddresses('12 Walcott', { signal })).toEqual([])
-
-    online(() => Promise.resolve(new Response('<html>', { status: 200 })))
-    expect(await searchAddresses('12 Walcott', { signal })).toEqual([])
-  })
-
   test('does not ask while offline, or before a street is typed', async () => {
-    const fetchFake = vi.fn()
-    vi.stubGlobal('fetch', fetchFake)
+    const ask = asking(() => Promise.resolve(null))
     vi.stubGlobal('navigator', { onLine: false })
-    expect(await searchAddresses('12 Walcott', { signal })).toEqual([])
-
+    expect((await lookUpAddresses('12 Walcott', { signal, ask })).status).toBe(
+      'failed',
+    )
     vi.stubGlobal('navigator', { onLine: true })
-    expect(await searchAddresses('12 Wa', { signal })).toEqual([])
-    expect(await searchAddresses('Lot 50', { signal })).toEqual([])
-    expect(await searchAddresses('3/12', { signal })).toEqual([])
-    // Numbers it cannot read as a house: asking would find junk.
-    expect(await searchAddresses('3, 12 Walcott St', { signal })).toEqual([])
-    expect(await searchAddresses('12/ Walcott St', { signal })).toEqual([])
-    expect(fetchFake).not.toHaveBeenCalled()
+    expect((await lookUpAddresses('12 Wa', { signal, ask })).status).toBe(
+      'skipped',
+    )
+    expect(
+      (await lookUpAddresses('3, 12 Walcott St', { signal, ask })).status,
+    ).toBe('skipped')
+    expect(ask).not.toHaveBeenCalled()
   })
 })
 
@@ -693,66 +653,68 @@ describe('lookUpAddresses: what the line under the field says', () => {
 
   const signal = new AbortController().signal
 
-  function answer(respond: () => Promise<Response>) {
+  async function statusOf(
+    typed: string,
+    respond: () => Promise<SuggestReply | null>,
+  ) {
     vi.stubGlobal('navigator', { onLine: true })
-    vi.stubGlobal('fetch', vi.fn(respond))
+    return (await lookUpAddresses(typed, { signal, ask: asking(respond) }))
+      .status
   }
 
-  test('found, none, failed', async () => {
-    answer(() => Promise.resolve(Response.json(PHOTON.walcottStMtLawley.json)))
+  test('found, none', async () => {
     expect(
-      (await lookUpAddresses('12 Walcott St Mt Lawley', { signal })).status,
+      await statusOf('12 Walcott St Mt Lawley', () =>
+        Promise.resolve(streetsReply(PHOTON.walcottStMtLawley.json)),
+      ),
     ).toBe('found')
-
-    answer(() => Promise.resolve(Response.json(PHOTON.nothing.json)))
-    expect(await lookUpAddresses('12 Zyxwv St', { signal })).toEqual({
-      status: 'none',
-      suggestions: [],
-    })
-
+    expect(
+      await statusOf('12 Zyxwv St', () =>
+        Promise.resolve(streetsReply(PHOTON.nothing.json)),
+      ),
+    ).toBe('none')
     // Streets came back, none of them the one typed: also none.
-    answer(() => Promise.resolve(Response.json(PHOTON.walcottStreet.json)))
-    expect((await lookUpAddresses('12 Zyxwv St', { signal })).status).toBe(
-      'none',
-    )
-
-    answer(() => Promise.reject(new TypeError('Failed to fetch')))
-    expect((await lookUpAddresses('12 Walcott', { signal })).status).toBe(
-      'failed',
-    )
-
-    // Not a FeatureCollection at all: a captive portal, say.
-    answer(() => Promise.resolve(Response.json({ message: 'odd' })))
-    expect((await lookUpAddresses('12 Walcott', { signal })).status).toBe(
-      'failed',
-    )
+    expect(
+      await statusOf('12 Zyxwv St', () =>
+        Promise.resolve(streetsReply(PHOTON.walcottStreet.json)),
+      ),
+    ).toBe('none')
   })
 
-  test('failed while offline, without asking', async () => {
-    const fetchFake = vi.fn()
-    vi.stubGlobal('fetch', fetchFake)
-    vi.stubGlobal('navigator', { onLine: false })
-    expect((await lookUpAddresses('12 Walcott', { signal })).status).toBe(
-      'failed',
-    )
-    expect(fetchFake).not.toHaveBeenCalled()
+  test('unavailable, not "no signal", when an answer came and it was no', async () => {
+    // Photon refused every request from *.vercel.app with a 403, and the
+    // field told Terence "No signal" with full bars (17 Dec 2026). The
+    // action says 'unavailable' for no key, a refusal or a garbled reply.
+    expect(
+      await statusOf('6 McCallum Parkway', () =>
+        Promise.resolve({ status: 'unavailable' }),
+      ),
+    ).toBe('unavailable')
+    // The call itself failed on the server: unauthenticated, say.
+    expect(
+      await statusOf('6 McCallum Parkway', () =>
+        Promise.reject(new Error('Server Error')),
+      ),
+    ).toBe('unavailable')
+    // The harness's stand-in client answers null.
+    expect(
+      await statusOf('6 McCallum Parkway', () => Promise.resolve(null)),
+    ).toBe('unavailable')
   })
 
   test('skipped before three letters of street, or under a test runner', async () => {
-    const fetchFake = vi.fn()
-    vi.stubGlobal('fetch', fetchFake)
+    const ask = asking(() => Promise.resolve(null))
     vi.stubGlobal('navigator', { onLine: true })
     expect(addressLookupWanted('12 Wa')).toBe(false)
-    expect((await lookUpAddresses('12 Wa', { signal })).status).toBe('skipped')
     expect(addressLookupWanted('12 Wal')).toBe(true)
 
     vi.stubGlobal('navigator', { onLine: false, webdriver: true })
     vi.stubGlobal('localStorage', { getItem: () => null })
     expect(addressLookupWanted('12 Walcott')).toBe(false)
-    expect((await lookUpAddresses('12 Walcott', { signal })).status).toBe(
+    expect((await lookUpAddresses('12 Walcott', { signal, ask })).status).toBe(
       'skipped',
     )
-    expect(fetchFake).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
   })
 })
 

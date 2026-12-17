@@ -453,7 +453,7 @@ function RemoveConfirm({
   }, [open, reset])
 
   if (removing === null) return null
-  const words = removeCopy(removing.state, removing.phone.device)
+  const words = removeCopy(removing.state)
   return (
     <ConfirmDialog
       open={open}

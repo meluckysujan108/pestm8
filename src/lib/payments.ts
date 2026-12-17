@@ -57,19 +57,20 @@ export function paymentAsk(
 }
 
 /** The four big choices. `invoice` records no money, so it is not a method. */
-export type PaymentTile = 'cash' | 'card' | 'invoice' | 'bankTransfer' | 'other'
+export type PaymentTile = 'card' | 'invoice' | 'bankTransfer' | 'other'
 
 export type OtherMethod = Extract<
   PaymentMethod,
-  'bankTransfer' | 'cheque' | 'other' | 'noCharge'
+  'cheque' | 'other' | 'noCharge'
 >
 
 /**
- * Once it has been billed, Invoice has been answered, and what is most likely
- * still to come is the transfer it asked for. A deposit is money taken before
- * the work, so it has no Invoice either, and nothing to give away for free.
- * Only the ways the owner offers (Settings → Payments) have a tile, and Card
- * names their machine where they have said what it is.
+ * Card, Invoice, Transfer, Other. Once it has been billed, Invoice has been
+ * answered, and a deposit is money taken before the work, so neither has an
+ * Invoice, nor (a deposit) anything to give away for free. Only the ways the
+ * owner offers (Settings → Payments) have a tile, and Card names their
+ * machine where they have said what it is. There is no Cash tile: a payment
+ * recorded as cash before 17 Dec 2026 keeps it, but none is asked for.
  */
 export function paymentTiles(
   billed: boolean,
@@ -82,11 +83,8 @@ export function paymentTiles(
 }> {
   const on = new Set(offered.methods)
   const later = billed || deposit
-  const others = otherMethods(billed, deposit, offered)
+  const others = otherMethods(deposit, offered)
   return [
-    ...(on.has('cash')
-      ? [{ tile: 'cash' as const, title: 'Cash', line: 'Paid now' }]
-      : []),
     ...(on.has('card')
       ? [
           {
@@ -96,17 +94,18 @@ export function paymentTiles(
           },
         ]
       : []),
-    ...(!later
-      ? [{ tile: 'invoice' as const, title: 'Invoice', line: 'Pays later' }]
-      : on.has('bankTransfer')
-        ? [
-            {
-              tile: 'bankTransfer' as const,
-              title: 'Transfer',
-              line: 'Bank transfer',
-            },
-          ]
-        : []),
+    ...(later
+      ? []
+      : [{ tile: 'invoice' as const, title: 'Invoice', line: 'Pays later' }]),
+    ...(on.has('bankTransfer')
+      ? [
+          {
+            tile: 'bankTransfer' as const,
+            title: 'Transfer',
+            line: 'Bank transfer',
+          },
+        ]
+      : []),
     ...(others.length > 0
       ? [
           {
@@ -138,22 +137,17 @@ function otherLine(held: ReadonlyArray<OtherMethod>, deposit: boolean) {
 }
 
 const OTHER_WORD: Record<Exclude<OtherMethod, 'other'>, string> = {
-  bankTransfer: 'transfer',
   cheque: 'cheque',
   noCharge: 'no charge',
 }
 
 /** Under Other, the ways offered that have no tile of their own. */
 export function otherMethods(
-  billed: boolean,
   deposit = false,
   offered: PaymentsOffered = EVERY_METHOD,
 ): Array<{ value: OtherMethod; label: string }> {
   const on = new Set(offered.methods)
   return [
-    ...(billed || deposit || !on.has('bankTransfer')
-      ? []
-      : [{ value: 'bankTransfer' as const, label: 'Transfer' }]),
     ...(on.has('cheque')
       ? [{ value: 'cheque' as const, label: 'Cheque' }]
       : []),
@@ -180,7 +174,8 @@ export function lastTimeLine(
   timezone: string,
   today: string,
 ): string | null {
-  if (!last) return null
+  // Cash is never asked for now, so it isn't offered as a reminder either.
+  if (!last || last.method === 'cash') return null
   const day = formatJobDate(dayKeyOf(last.receivedAt, timezone), today)
   return `Last time: ${PAYMENT_METHOD[last.method].label} · ${day}`
 }
@@ -230,7 +225,7 @@ export function amountHint(
 
 /**
  * The button, saying exactly what it will save: "Record $220 cash". Someone
- * who can't see the price still records "Record cash, paid in full".
+ * who can't see the price still records "Record card, paid in full".
  */
 export function recordLabel(
   method: PaymentMethod,

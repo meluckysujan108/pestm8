@@ -87,6 +87,35 @@ function perthToday(h: number, m = 0): number {
   )
 }
 
+/** A day from today, `YYYY-MM-DD`: leave reads against the real day. */
+const leaveDay = (n: number) =>
+  new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+
+const LEAVE_KEVIN = {
+  leaveId: 'lv_kev',
+  membershipId: 'm_kev',
+  name: 'Kevin Doyle',
+  colour: '#FF3B30',
+  firstDay: leaveDay(5),
+  lastDay: leaveDay(16),
+  mine: false,
+  kind: 'holiday',
+  note: 'Back Monday',
+  jobs: 3,
+}
+
+const LEAVE_SAM = {
+  leaveId: 'lv_sam',
+  membershipId: 'm_sam',
+  name: 'Sam Nguyen',
+  colour: '#34C759',
+  firstDay: leaveDay(-1),
+  lastDay: leaveDay(1),
+  mine: false,
+  kind: 'sick',
+  jobs: 1,
+}
+
 export const MEMBERS = [
   { _id: 'm_owner', name: 'Terence Walsh', colour: '#0A84FF', role: 'owner' },
   {
@@ -179,7 +208,8 @@ export const JOBS = [
     scheduledAt: perthToday(15, 30),
     durationMinutes: 60,
     status: 'recurring',
-    addressLine: '31 Railway Pde',
+    // Long, so the card's "…" on the street (never the suburb) is seen.
+    addressLine: 'Unit 12, 1450 Great Eastern Highway',
     suburb: 'Mount Lawley',
     postcode: '6050',
     propertyState: 'WA',
@@ -498,7 +528,7 @@ export const PAYMENT_JOBS = [
   {
     _id: 'jp1',
     status: 'paid',
-    payment: { methods: ['cash'], paid: 22000, owing: 0 },
+    payment: { methods: ['card'], paid: 22000, owing: 0 },
   },
   {
     _id: 'jp2',
@@ -986,7 +1016,9 @@ export function finishedReport(
     _creationTime: at - 3_600_000,
     businessId: BIZ,
     template: 'serviceReport',
-    templateVersion: undefined,
+    // The form every Service Report since the verbatim rewrite is on, which
+    // says which answer of each safety check is the problem one.
+    templateVersion: 2,
     customTemplate: null,
     templateSnapshot: null,
     legalBasis: 'APVMA · AEPMA',
@@ -1031,7 +1063,8 @@ export function finishedReport(
       sendCopy: true,
       spillKit: true,
       msds: true,
-      ppe: true,
+      // One No, so the finished report shows a problem answer in red.
+      ppe: false,
       chemicalsSecured: true,
       firstAid: true,
       signage: true,
@@ -1273,9 +1306,9 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
   // way left, whose switch is locked.
   'payments:methodSettings': () =>
     state.oneMethodLeft
-      ? { methods: ['cash'], cardMachine: null }
+      ? { methods: ['card'], cardMachine: null }
       : {
-          methods: ['cash', 'card', 'bankTransfer', 'other'],
+          methods: ['card', 'bankTransfer', 'other'],
           cardMachine: 'Square',
         },
   // Settings → Reviews: the standard message and the Business Profile's
@@ -1611,6 +1644,15 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
   'memberships:listForBusiness': () =>
     MEMBERS.map((m) => ({ ...m, displayName: m.name, status: 'active' })),
   'weather:forDays': () => [],
+  // Leave (R6): Kevin's holiday next week is news; Sam is off sick now.
+  'leave:board': () => ({
+    news: [LEAVE_KEVIN],
+    ahead: [LEAVE_KEVIN, LEAVE_SAM],
+  }),
+  'leave:list': () => [
+    { ...LEAVE_SAM, state: 'now' },
+    { ...LEAVE_KEVIN, state: 'ahead' },
+  ],
   'notes:unreadMentionCount': () => 2,
   'bin:list': () => ({ entries: BIN_ENTRIES, capped: false }),
   'reports:list': (args: { filter: string }) => ({
@@ -1653,6 +1695,9 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
     },
   ],
   'jobTypes:manage': () => JOB_TYPES_MANAGE,
+  // The built-in lists: a business that has not changed its products.
+  'optionSets:list': () => ({}),
+  'optionSets:usual': () => ({}),
   'jobTypes:list': () => JOB_TYPES_LIST,
   'jobs:listDay': (args: { dayKey: string }) => scheduleDay(args.dayKey),
   'jobs:listWeek': (args: { startKey: string }) => scheduleWeek(args.startKey),

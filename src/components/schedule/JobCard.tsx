@@ -250,6 +250,9 @@ export function JobCard({
   // Never beside the "Overdue" chip: that marks a projection, and a
   // projection has no Map. So the corner can sit at a fixed height below.
   const offersMap = buttons.map && mapsUrl(job) !== null
+  // Blank on a property saved without a street, and on a backend older than
+  // the line: then the card shows the suburb alone, as it once always did.
+  const street = job.addressLine?.trim() ?? ''
   const paymentLine = paymentCardLine(
     job.status,
     job.payment,
@@ -333,11 +336,34 @@ export function JobCard({
             <span className="block truncate text-sheet-title text-ink">
               {job.clientName}
             </span>
-            {/* The suburb alone: a day is scanned for where. The street
-                address rides with the Map, and the detail sheet prints it in
-                full. */}
-            <span className="mt-0.5 block truncate text-caption text-muted">
-              {job.suburb}
+            {/* Street and suburb, one line. A long street gives way with "…"
+                and the suburb, what a day is scanned for, always shows
+                whole; it never wraps, so the card keeps its height and the
+                Map stays level. The detail sheet prints it in full. */}
+            <span
+              className="mt-0.5 flex min-w-0 text-caption text-muted"
+              title={street ? `${street}, ${job.suburb}` : undefined}
+            >
+              {/* The comma ends the street, so a cut takes it with it: the
+                  "…" leaves room after itself, and a comma of the suburb's
+                  own would float there ("Hig… , Midvale"). */}
+              {street && (
+                <span className="truncate">
+                  {job.suburb ? `${street},` : street}
+                </span>
+              )}
+              {job.suburb && (
+                <span
+                  className={
+                    street ? 'max-w-full shrink-0 truncate pl-1' : 'truncate'
+                  }
+                >
+                  {/* Read, not drawn (a flex item drops a leading space; the
+                      padding draws it), so the line is read as one. */}
+                  {street && ' '}
+                  {job.suburb}
+                </span>
+              )}
             </span>
             {/* Wraps rather than cuts: beside the Map, "Terence leads ·
                 Kevin’s going too" is wider than a phone leaves it. It breaks

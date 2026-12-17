@@ -1,3 +1,5 @@
+import { LeaveBoard } from '#/components/schedule/LeaveBoard'
+import { LeaveSettings } from '#/components/settings/LeaveSettings'
 import { Profiler, useEffect, useId, useRef, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import { ErrorComponent, useRouteContext } from '@tanstack/react-router'
@@ -67,6 +69,7 @@ import { ReportPreview } from '#/components/onboarding/ReportPreview'
 import { ConfirmDialog } from '#/components/settings/ConfirmDialog'
 import { EmailInput } from '#/components/forms/EmailInput'
 import { JobCard } from '#/components/schedule/JobCard'
+import { ToggleControl } from '#/components/reports/fields/controls'
 import type { WeatherCell } from '#/lib/weather'
 import { RecurringServices } from '#/components/schedule/RecurringServices'
 import {
@@ -194,7 +197,13 @@ import type {
   ReportFilters,
   Segment,
 } from '#/components/reports/ReportsLibrary'
-import { getTemplate } from '#/lib/reportTemplates'
+import { fieldsOf, getTemplate } from '#/lib/reportTemplates'
+import {
+  treatmentTableOf,
+  usualRowsForTable,
+} from '#/lib/reportTemplates/usualTreatment'
+import { FieldRenderer } from '#/components/reports/fields/FieldRenderer'
+import { JOB_TYPES_MANAGE } from './jobTypeFixtures'
 import { resolveReportTemplate } from '#/lib/reportTemplates/resolve'
 import { SHEET_BODY, Sheet, SheetShell } from '#/components/primitives/Sheet'
 import { Segmented } from '#/components/primitives/Segmented'
@@ -717,9 +726,9 @@ function FiguresScopeNoSignal() {
 }
 
 const PaymentAskSpecimen = payment('pay_ask')
-const PaymentCash = payment('pay_ask', { press: ['Cash'] })
+const PaymentCard = payment('pay_ask', { press: ['Card'] })
 const PaymentInvoice = payment('pay_ask', { press: ['Invoice'] })
-const PaymentOther = payment('pay_ask', { press: ['Other', 'Transfer'] })
+const PaymentOther = payment('pay_ask', { press: ['Other', 'Cheque'] })
 const PaymentNoCharge = payment('pay_ask', { press: ['Other', 'No charge'] })
 const PaymentBusiness = payment('pay_ask', { kind: 'business' })
 const PaymentRecorded = payment('pay_recorded', { status: 'paid', ask: 'none' })
@@ -740,7 +749,7 @@ const PaymentPart = payment('pay_part', { status: 'invoiced', ask: 'onTap' })
 const PaymentPartOpen = payment('pay_part', {
   status: 'invoiced',
   ask: 'onTap',
-  press: ['Record a payment', 'Cash'],
+  press: ['Record a payment', 'Card'],
 })
 const PaymentHandOver = payment('pay_handover', { status: 'paid', ask: 'none' })
 const PaymentHanded = payment('pay_handed', { status: 'paid', ask: 'none' })
@@ -751,7 +760,7 @@ const PaymentHandOverSheet = payment('pay_recorded', {
 })
 const PaymentTwo = payment('pay_two', { status: 'paid', ask: 'none' })
 const PaymentOver = payment('pay_over', { status: 'paid', ask: 'none' })
-const PaymentHidden = payment('pay_hidden', { press: ['Cash'] })
+const PaymentHidden = payment('pay_hidden', { press: ['Card'] })
 const PaymentHiddenDone = payment('pay_hidden_done', {
   status: 'paid',
   ask: 'none',
@@ -789,7 +798,7 @@ function PaymentStillSaving() {
 function PaymentNoSignal() {
   return (
     <NoSignal>
-      <PaymentCash />
+      <PaymentCard />
     </NoSignal>
   )
 }
@@ -4764,6 +4773,157 @@ function ReportPreviewSpecimen() {
   )
 }
 
+/**
+ * Yes/No on the form, in every state: unanswered, the fine answer (green),
+ * the problem answer (red) whichever word it is, and a question that names
+ * no problem answer (ink).
+ */
+function YesNoSpecimen() {
+  const rows: Array<[string, boolean | undefined, boolean | undefined]> = [
+    ['Spill Kit Available', true, false],
+    ['MSDS on site', true, false],
+    ['PPE (for Technicians)', false, false],
+    ['First Aid Kit on site', undefined, false],
+    ['Termite activity found', true, true],
+    ['Termite activity found', false, true],
+    ['Client home during the visit', true, undefined],
+  ]
+  return (
+    <Phone>
+      <div className="flex flex-col gap-1 p-4">
+        {rows.map(([label, value, flaggedValue], i) => (
+          <div
+            key={i}
+            className="flex items-center justify-between gap-3 border-b border-hairline-2 py-2"
+          >
+            <span className="text-body text-ink">{label}</span>
+            <ToggleControl
+              field={{
+                kind: 'toggle',
+                key: `t${i}`,
+                label,
+                ...(flaggedValue === undefined ? {} : { flaggedValue }),
+              }}
+              value={value}
+              onChange={() => {}}
+              ctx={{} as never}
+            />
+          </div>
+        ))}
+      </div>
+    </Phone>
+  )
+}
+
+/**
+ * A new General Pest Control report's treatment table, started from the
+ * service's usual treatment: marked as a suggestion until it is passed.
+ */
+function UsualSuggestedSpecimen() {
+  const table = treatmentTableOf(getTemplate('serviceReport'))!
+  const gpc = JOB_TYPES_MANAGE.types.find(
+    (type) => type.name === 'General Pest Control',
+  )
+  const usual = gpc && 'usual' in gpc ? gpc.usual : []
+  const [rows, setRows] = useState<unknown>(() =>
+    usualRowsForTable(table, usual),
+  )
+  return (
+    <Phone>
+      <div className="p-4">
+        <FieldRenderer
+          field={table}
+          value={rows}
+          onChange={setRows}
+          photoContext={{ businessId: 'b' as never, reportId: 'r' as never }}
+          suggestion="usual"
+        />
+      </div>
+    </Phone>
+  )
+}
+
+/** A report's technician, and the people beside them (R5): Terence names
+ * himself and Kevin, who went too; Sam is on the team but not the job. */
+function technicianSpecimen(form: 'serviceReport' | 'timberPestInspection') {
+  return function TechniciansSpecimen() {
+    const field = fieldsOf(getTemplate(form)).find(
+      (candidate) => candidate.kind === 'member',
+    )!
+    const [named, setNamed] = useState<unknown>('m_ter')
+    const [also, setAlso] = useState<Array<string>>(['m_kev'])
+    return (
+      <Phone>
+        <div className="p-4">
+          <FieldRenderer
+            field={field}
+            value={named}
+            onChange={setNamed}
+            photoContext={{
+              businessId: 'b' as never,
+              reportId: 'r' as never,
+              roster: [
+                {
+                  id: 'm_ter',
+                  name: 'Terence Van Der Walt (Licence 00000)',
+                  addable: true,
+                },
+                {
+                  id: 'm_kev',
+                  name: 'Kevin Edgar (Licence 00000)',
+                  addable: true,
+                },
+                { id: 'm_sam', name: 'Sam Nguyen', addable: true },
+              ],
+              also: { value: also, set: setAlso },
+            }}
+          />
+        </div>
+      </Phone>
+    )
+  }
+}
+
+/** The Schedule's leave notice and strip (R6). */
+function LeaveBoardSpecimen() {
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <LeaveBoard
+          businessId={bizId}
+          today={new Date().toISOString().slice(0, 10)}
+          onSeeJobs={() => {}}
+        />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+/** Settings → Leave, as the owner sees it (R6). */
+function LeaveSettingsSpecimen() {
+  return (
+    <Phone>
+      <header className="chrome-blur sticky top-0 z-30 border-b border-hairline px-4 pb-3 pt-3">
+        <BackLink
+          to="/$businessSlug/settings"
+          params={{ businessSlug: 'demo' }}
+        >
+          Settings
+        </BackLink>
+        <h1 className="truncate text-page-title text-ink">Leave</h1>
+      </header>
+      <AccessProvider businessId={bizId}>
+        <SettingsBody>
+          <LeaveSettings
+            businessId={bizId}
+            today={new Date().toISOString().slice(0, 10)}
+          />
+        </SettingsBody>
+      </AccessProvider>
+    </Phone>
+  )
+}
+
 /** Settings → Job types, with the real client's services and typed-in ones. */
 function JobTypes() {
   return (
@@ -5563,6 +5723,12 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'letterhead-nodark': () => <Letterhead slug="nodark" />,
   'letterhead-nologo': () => <Letterhead slug="nologo" />,
   'report-preview': ReportPreviewSpecimen,
+  'yes-no': YesNoSpecimen,
+  'usual-suggested': UsualSuggestedSpecimen,
+  'leave-board': LeaveBoardSpecimen,
+  'settings-leave': LeaveSettingsSpecimen,
+  'report-technicians': technicianSpecimen('serviceReport'),
+  'report-technicians-inspector': technicianSpecimen('timberPestInspection'),
   dock: Dock,
   jobcards: JobCards,
   'jobcard-weather': JobCardWeather,
@@ -5603,7 +5769,7 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'payment-ask': PaymentAskSpecimen,
   'payment-offered': PaymentOffered,
   'payment-offered-other': PaymentOfferedOther,
-  'payment-cash': PaymentCash,
+  'payment-card': PaymentCard,
   'payment-invoice': PaymentInvoice,
   'payment-other': PaymentOther,
   'payment-nocharge': PaymentNoCharge,

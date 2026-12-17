@@ -1,3 +1,6 @@
+import { factsFromMembership } from './membershipFacts'
+import type { MembershipFacts } from './capabilities'
+import { alsoNamed } from '../../src/lib/reportTemplates/technicians'
 import { authComponent } from '../auth'
 import { withClient } from '../properties'
 import { fieldsOf, templateFor } from '../../src/lib/reportTemplates'
@@ -18,6 +21,9 @@ export type RosterEntry = {
   status: Doc<'memberships'>['status']
   licence?: string
   phone?: string
+  /** Who they are to the access model, for whether the writer may add them
+   * beside the technician (`canDispatchTo`). Never sent to a phone. */
+  access: MembershipFacts
 }
 
 export const MAX_MEMBERS = 100
@@ -56,7 +62,9 @@ async function fieldsForReport(
   }
   if (!report.customTemplateId) return []
   const custom = await ctx.db.get(report.customTemplateId)
-  const sections = (custom?.sections ?? []) as Array<{ fields: Array<FieldDef> }>
+  const sections = (custom?.sections ?? []) as Array<{
+    fields: Array<FieldDef>
+  }>
   return sections.flatMap((section) => section.fields)
 }
 
@@ -169,11 +177,13 @@ export async function buildReportContext(
 
   // Only a form that can name a team member pays for identity lookups.
   let roster: Array<RosterEntry> = []
-  const chosen = new Set(
-    memberKeys
+  // The people beside the first one's technician print too (R5).
+  const chosen = new Set([
+    ...memberKeys
       .map((key) => data[key])
       .filter((value): value is string => typeof value === 'string'),
-  )
+    ...(memberKeys.length === 0 ? [] : alsoNamed(data, memberKeys[0])),
+  ])
   if (memberKeys.length > 0) {
     const memberships = await ctx.db
       .query('memberships')
@@ -192,6 +202,7 @@ export async function buildReportContext(
             status: m.status,
             licence: m.licenceNumber,
             phone: m.phone,
+            access: factsFromMembership(m),
           }
         }),
     )
@@ -203,7 +214,9 @@ export async function buildReportContext(
     data,
     memberKeys,
   )
-  const technicianEntry = roster.find((m) => m._id === technicianMembership?._id)
+  const technicianEntry = roster.find(
+    (m) => m._id === technicianMembership?._id,
+  )
 
   const businessAddress = business
     ? joined(

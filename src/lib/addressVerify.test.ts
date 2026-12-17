@@ -13,13 +13,14 @@ import {
   readStreetCheck,
   readStreetName,
   stillAsPicked,
-  streetCheckUrl,
+  streetCheckArgs,
   suburbKey,
   suburbWords,
   withinDistance,
 } from './addressVerify'
-import { LOOKUP_UNDER_AUTOMATION_KEY } from './addressLookup'
+import { LOOKUP_UNDER_AUTOMATION_KEY, photonStreetsOf } from './addressLookup'
 import { STRUCTURED } from './addressVerify.fixtures'
+import type { CheckReply, CheckStreet } from './addressService'
 import type { AddressValue, Locality, LocalityTable } from './addressVerify'
 
 function address(
@@ -621,18 +622,22 @@ describe('addressSignature', () => {
 })
 
 describe('the street check request', () => {
-  test('sends the street and suburb, never the house number', () => {
-    const url = new URL(
-      streetCheckUrl(address('12 Walcott St', 'Mt Lawley', 'WA', '6050'))!,
-    )
-    expect(url.origin + url.pathname).toBe(
-      'https://photon.komoot.io/structured',
-    )
-    expect(url.searchParams.get('street')).toBe('walcott st')
-    expect(url.searchParams.get('city')).toBe('Mt Lawley')
-    expect(url.searchParams.get('countrycode')).toBe('AU')
-    expect(url.searchParams.get('layer')).toBe('street')
-    expect(url.search).not.toMatch(/12/)
+  test('sends the street, suburb and state, never the house number', () => {
+    expect(
+      streetCheckArgs(address('12 Walcott St', 'Mt Lawley', 'WA', '6050')),
+    ).toEqual({ street: 'walcott st', suburb: 'Mt Lawley', state: 'WA' })
+  })
+
+  test('the state from the postcode, else where the business works', () => {
+    expect(
+      streetCheckArgs(address('12 Walcott St', 'Mt Lawley', '', '6050'))?.state,
+    ).toBe('WA')
+    expect(
+      streetCheckArgs(address('12 Smith St', 'Darwin', '', ''), 'NT')?.state,
+    ).toBe('NT')
+    expect(
+      streetCheckArgs(address('12 Smith St', 'Darwin', '', '')),
+    ).not.toHaveProperty('state')
   })
 
   test.each([
@@ -648,8 +653,9 @@ describe('the street check request', () => {
     ['#12 Walcott St', 'walcott st'],
     ['12 Felicia Crt Dianella', 'felicia crt'],
   ])('"%s" sends "%s"', (line, street) => {
-    const url = streetCheckUrl(address(line, 'Mount Lawley', 'WA', '6050'))!
-    expect(new URL(url).searchParams.get('street')).toBe(street)
+    expect(
+      streetCheckArgs(address(line, 'Mount Lawley', 'WA', '6050'))?.street,
+    ).toBe(street)
   })
 
   test('never sends a number it could not read as the house', () => {
@@ -659,19 +665,19 @@ describe('the street check request', () => {
       'Unit 3 3rd Ave',
     ]) {
       expect(
-        streetCheckUrl(address(line, 'Mount Lawley', 'WA', '6050')),
+        streetCheckArgs(address(line, 'Mount Lawley', 'WA', '6050')),
       ).toBeNull()
     }
   })
 
   test('asks nothing without a street or a suburb', () => {
-    expect(streetCheckUrl(address('12', 'Mount Lawley', 'WA', ''))).toBeNull()
+    expect(streetCheckArgs(address('12', 'Mount Lawley', 'WA', ''))).toBeNull()
     expect(
-      streetCheckUrl(address('12 Wa', 'Mount Lawley', 'WA', '')),
+      streetCheckArgs(address('12 Wa', 'Mount Lawley', 'WA', '')),
     ).toBeNull()
-    expect(streetCheckUrl(address('12 Walcott St', '', 'WA', ''))).toBeNull()
+    expect(streetCheckArgs(address('12 Walcott St', '', 'WA', ''))).toBeNull()
     expect(
-      streetCheckUrl(address('3, 12', 'Mount Lawley', 'WA', '')),
+      streetCheckArgs(address('3, 12', 'Mount Lawley', 'WA', '')),
     ).toBeNull()
   })
 })
@@ -831,6 +837,16 @@ describe('the street check, from real replies', () => {
   })
 })
 
+/** An `ask` answering with a Photon fixture's streets, as the action would
+ * with Geoapify's. */
+function answering(json: unknown, areas: Array<string> = []) {
+  return vi.fn<CheckStreet>(async (): Promise<CheckReply> => ({
+    status: 'ok',
+    streets: photonStreetsOf(json),
+    areas,
+  }))
+}
+
 describe('checkStreetOnline', () => {
   const value = STRUCTURED.walcotTypo.value
 
@@ -839,75 +855,70 @@ describe('checkStreetOnline', () => {
     vi.useRealTimers()
   })
 
-  function answer(json: unknown) {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(json)))
-    vi.stubGlobal('fetch', fetchMock)
-    return fetchMock
-  }
-
-  test('asks Photon and reads the reply', async () => {
-    const fetchMock = answer(STRUCTURED.walcotTypo.json)
-    const result = await checkStreetOnline(value, { workState: 'WA' })
+  test('asks the lookup and reads the reply', async () => {
+    const ask = answering(STRUCTURED.walcotTypo.json)
+    const result = await checkStreetOnline(value, { workState: 'WA', ask })
     expect(result.status).toBe('not-found')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    const [url] = fetchMock.mock.calls[0] as unknown as [string]
-    expect(url).toContain('photon.komoot.io/structured')
-    expect(url).not.toMatch(/street=12/)
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(ask.mock.calls[0][0].street).not.toMatch(/12/)
   })
 
-  test('offline, refused or garbled is unchecked, never thrown', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => Promise.reject(new TypeError())),
-    )
-    expect(await checkStreetOnline(value, {})).toEqual({ status: 'unchecked' })
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('', { status: 500 })),
-    )
-    expect(await checkStreetOnline(value, {})).toEqual({ status: 'unchecked' })
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('<html>')),
-    )
-    expect(await checkStreetOnline(value, {})).toEqual({ status: 'unchecked' })
+  test('the suburb matched with no street is enough to say not found', async () => {
+    const result = await checkStreetOnline(value, {
+      workState: 'WA',
+      ask: answering({ features: [] }, [value.suburb]),
+    })
+    expect(result.status).toBe('not-found')
+    // Another suburb matched on its own says nothing about this one.
+    expect(
+      await checkStreetOnline(value, {
+        workState: 'WA',
+        ask: answering({ features: [] }, ['Somewhere Else']),
+      }),
+    ).toEqual({ status: 'unchecked' })
+  })
 
-    const fetchMock = answer(STRUCTURED.walcotTypo.json)
+  test('offline, refused or failed is unchecked, never thrown', async () => {
+    const no: CheckStreet = async () => ({ status: 'unavailable' })
+    expect(await checkStreetOnline(value, { ask: no })).toEqual({
+      status: 'unchecked',
+    })
+    const thrown: CheckStreet = () => Promise.reject(new TypeError())
+    expect(await checkStreetOnline(value, { ask: thrown })).toEqual({
+      status: 'unchecked',
+    })
+
+    const ask = answering(STRUCTURED.walcotTypo.json)
     vi.stubGlobal('navigator', { onLine: false })
-    expect(await checkStreetOnline(value, {})).toEqual({ status: 'unchecked' })
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(await checkStreetOnline(value, { ask })).toEqual({
+      status: 'unchecked',
+    })
+    expect(ask).not.toHaveBeenCalled()
   })
 
   test('gives up after 3 seconds', async () => {
     vi.useFakeTimers()
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        (_url: string, init: RequestInit) =>
-          new Promise((_resolve, reject) => {
-            init.signal?.addEventListener('abort', () =>
-              reject(new DOMException('aborted', 'AbortError')),
-            )
-          }),
-      ),
-    )
-    const pending = checkStreetOnline(value, {})
+    const pending = checkStreetOnline(value, {
+      ask: () => new Promise(() => {}),
+    })
     await vi.advanceTimersByTimeAsync(3000)
     expect(await pending).toEqual({ status: 'unchecked' })
   })
 
   test('asks nothing while a test runner drives the browser, unless let', async () => {
-    const fetchMock = answer(STRUCTURED.walcotTypo.json)
+    const ask = answering(STRUCTURED.walcotTypo.json)
     const store = new Map<string, string>()
     vi.stubGlobal('navigator', { webdriver: true, onLine: true })
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => store.get(key) ?? null,
     })
-    expect(await checkStreetOnline(value, {})).toEqual({ status: 'unchecked' })
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(await checkStreetOnline(value, { ask })).toEqual({
+      status: 'unchecked',
+    })
+    expect(ask).not.toHaveBeenCalled()
 
     store.set(LOOKUP_UNDER_AUTOMATION_KEY, 'on')
-    expect((await checkStreetOnline(value, {})).status).toBe('not-found')
+    expect((await checkStreetOnline(value, { ask })).status).toBe('not-found')
   })
 })
 
@@ -915,25 +926,21 @@ describe('checkAddressAtSave', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   test('checks the street when the address was typed by hand', async () => {
-    const fetchMock = vi.fn(
-      async () => new Response(JSON.stringify(STRUCTURED.walcotTypo.json)),
-    )
-    vi.stubGlobal('fetch', fetchMock)
     const issues = await checkAddressAtSave(STRUCTURED.walcotTypo.value, {
       workState: 'WA',
       picked: null,
+      ask: answering(STRUCTURED.walcotTypo.json),
     })
     expect(issues.map((i) => i.field)).toEqual(['addressLine'])
   })
 
   test('skips the street for a picked suggestion, but not the offline checks', async () => {
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
+    const ask = answering(STRUCTURED.walcotTypo.json)
     const picked = address('12 Walcott Street', 'Mount Lawley', 'WA', '6050')
     expect(
       await checkAddressAtSave(
         { ...picked, addressLine: '14 Walcott Street' },
-        { workState: 'NT', picked },
+        { workState: 'NT', picked, ask },
       ),
     ).toEqual([
       expect.objectContaining({
@@ -941,20 +948,17 @@ describe('checkAddressAtSave', () => {
         message: 'This address is in WA — outside NT, where you work.',
       }),
     ])
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
   })
 
   test('autofill after the pick: the street is checked again', async () => {
-    const fetchMock = vi.fn(
-      async () => new Response(JSON.stringify(STRUCTURED.walcottStreet.json)),
-    )
-    vi.stubGlobal('fetch', fetchMock)
+    const ask = answering(STRUCTURED.walcottStreet.json)
     const picked = address('12 Walcott Street', 'Mount Lawley', 'WA', '6050')
     const issues = await checkAddressAtSave(
       { ...picked, postcode: '6000' },
-      { workState: 'WA', picked },
+      { workState: 'WA', picked, ask },
     )
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(ask).toHaveBeenCalledTimes(1)
     expect(issues).toEqual([
       expect.objectContaining({
         field: 'postcode',

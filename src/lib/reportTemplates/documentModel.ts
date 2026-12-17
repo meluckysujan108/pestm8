@@ -1,4 +1,6 @@
-import { isFlagged } from './choices'
+import { alsoNamed, assistsOnly, memberAnswer } from './technicians'
+import { answerVerdict, isFlagged } from './choices'
+import type { AnswerVerdict } from './choices'
 import {
   coverFieldKeys,
   coverPhotoOf,
@@ -64,6 +66,9 @@ export type DocRow = {
   label: string
   shown: Presented
   bar?: DocBar
+  /** A Yes/No answer's meaning, which colours and marks the answer itself
+   * (`answerVerdict`). Absent for anything else. */
+  verdict?: AnswerVerdict
 }
 
 export type DocBlock =
@@ -454,7 +459,20 @@ function blocksForFields(
   const blocks: Array<DocBlock> = []
 
   for (const field of fields) {
-    const shown = present(field, data[field.key], context)
+    // Several technicians print together under the form's own label; beside
+    // a certificate's or an inspection's one licensed person they print as
+    // "Assisted by" instead (D4).
+    const assisting =
+      field.kind === 'member' && assistsOnly(field)
+        ? alsoNamed(data, field.key)
+        : []
+    const shown = present(
+      field,
+      field.kind === 'member' && !assistsOnly(field)
+        ? memberAnswer(data, field.key)
+        : data[field.key],
+      context,
+    )
     if (shown.kind === 'omit') continue
     // Rule 8: the signed document omits what was never answered; a draft shows
     // the em dash so the technician can see what is still open.
@@ -476,6 +494,7 @@ function blocksForFields(
       label: field.label,
       shown,
       bar: barFor(field, data[field.key]),
+      verdict: answerVerdict(field, data[field.key]),
     }
     const last = blocks.at(-1)
     if (last?.type === 'rows') last.rows.push(row)
@@ -485,6 +504,24 @@ function blocksForFields(
         key: `${keyPrefix}-${field.key}`,
         rows: [row],
       })
+
+    const helpers = assisting.flatMap((id) => {
+      const name = context?.members?.[id]?.name
+      return name ? [name] : []
+    })
+    if (helpers.length > 0) {
+      const after = blocks.at(-1)
+      if (after?.type === 'rows') {
+        after.rows.push({
+          key: `${field.key}-assisted`,
+          label: 'Assisted by',
+          shown:
+            helpers.length === 1
+              ? { kind: 'text', text: helpers[0] }
+              : { kind: 'lines', lines: helpers },
+        })
+      }
+    }
   }
 
   return blocks
@@ -533,7 +570,11 @@ function barFor(field: FieldDef, value: unknown): DocBar | undefined {
   if (!isFlagged(field, value)) return 'good'
   // The one question the form makes a gate reads differently from the rest: a
   // missing spill kit is a note, "not safe to commence work" is the headline.
-  return field.semantic === 'safetyGate' ? 'danger' : 'warn'
+  // A Yes/No's problem answer is printed in red (`answerVerdict`), so its bar
+  // is red too: an amber bar beside a red "No" would say two things.
+  return field.semantic === 'safetyGate' || field.kind === 'toggle'
+    ? 'danger'
+    : 'warn'
 }
 
 function photosOf(

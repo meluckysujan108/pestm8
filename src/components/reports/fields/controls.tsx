@@ -3,6 +3,7 @@ import { MapPin } from 'lucide-react'
 import { PhotoSlots } from './PhotoSlots'
 import { SignatureRow } from './SignatureRow'
 import {
+  answerVerdict,
   retainedOptions,
   toggleCheck,
   withLocked,
@@ -10,6 +11,7 @@ import {
 import { PickerSheet, PickerTrigger } from './PickerSheet'
 import { PhrasesSheet } from './PhrasesSheet'
 import { withSnippet } from '#/lib/reportTemplates/snippets'
+import type { AnswerVerdict } from '#/lib/reportTemplates/choices'
 import type { EditorCtx, EditorProps } from './registry'
 import type {
   AreaResult,
@@ -19,7 +21,11 @@ import type {
   SignatureValue,
 } from '#/lib/reportTemplates'
 import { SECONDARY_BUTTON } from '#/components/primitives/buttons'
-import { FIELD, FIELD_COMPACT, FIELD_SURFACE } from '#/components/forms/FormField'
+import {
+  FIELD,
+  FIELD_COMPACT,
+  FIELD_SURFACE,
+} from '#/components/forms/FormField'
 import { formatTime } from '#/lib/format'
 import { deviceTimezone } from '#/lib/useBusinessTimezone'
 
@@ -292,6 +298,13 @@ export function ToggleControl({ field, value, onChange }: Of<'toggle'>) {
     { on: true, label: field.yes ?? 'Yes' },
     { on: false, label: field.no ?? 'No' },
   ]
+  // Chosen, the answer takes its meaning's colour: green for the fine one,
+  // red for the problem one, ink where the form names no problem answer.
+  const chosen: Record<AnswerVerdict | 'none', string> = {
+    good: 'bg-green-bg text-green-ink shadow-elevation',
+    problem: 'bg-red-bg text-red-ink shadow-elevation',
+    none: 'bg-surface text-ink shadow-elevation',
+  }
   return (
     <span className="flex w-fit rounded-lg bg-fill-track p-0.5">
       {options.map((option) => (
@@ -302,7 +315,7 @@ export function ToggleControl({ field, value, onChange }: Of<'toggle'>) {
           onClick={() => onChange(option.on)}
           className={`relative tap-target rounded-md px-4 py-1.5 text-caption font-semibold transition ${
             value === option.on
-              ? 'bg-surface text-ink shadow-elevation'
+              ? chosen[answerVerdict(field, option.on) ?? 'none']
               : 'text-muted'
           }`}
         >
@@ -337,9 +350,13 @@ export function RadioControl({ field, value, onChange }: Of<'radio'>) {
             name={field.key}
             value={option.value}
             checked={
-              option.value === '' ? value === undefined || value === '' : value === option.value
+              option.value === ''
+                ? value === undefined || value === ''
+                : value === option.value
             }
-            onChange={() => onChange(option.value === '' ? undefined : option.value)}
+            onChange={() =>
+              onChange(option.value === '' ? undefined : option.value)
+            }
             className="size-4 accent-red"
           />
           <span className="text-body text-ink">{option.label}</span>
@@ -444,7 +461,11 @@ export function ChecksControl({ field, value, onChange, ctx }: Of<'checks'>) {
           onClose={() => {
             setPicking(false)
             // What was chosen, not what the form keeps ticked on its own.
-            remember(field, ctx, selected.filter((v) => !locked.has(v)))
+            remember(
+              field,
+              ctx,
+              selected.filter((v) => !locked.has(v)),
+            )
           }}
           title={field.label}
           options={all}
@@ -626,7 +647,12 @@ export function GpsControl({ field, value, onChange }: Of<'gps'>) {
   )
 }
 
-export function SignatureControl({ field, value, onChange, ctx }: Of<'signature'>) {
+export function SignatureControl({
+  field,
+  value,
+  onChange,
+  ctx,
+}: Of<'signature'>) {
   const signed = value as SignatureValue | undefined
   return (
     <SignatureRow

@@ -573,7 +573,7 @@ function CustomRow({
           onClick={() => setDefaultOpen(true)}
           className={`${LINK_BUTTON_COMPACT} mt-3 w-full px-3`}
         >
-          <span className="truncate">
+          <span className="block truncate">
             {services.length > 0
               ? `Default for ${serviceList(services)}`
               : 'Make default for a job type'}

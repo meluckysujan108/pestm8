@@ -1,7 +1,9 @@
 import { AU_STATES } from '#/lib/au'
 import { normaliseForSearch } from '#/lib/searchMatch'
 import { stateOfPostcode } from '../../convex/lib/postcodes'
+import { askWithin } from './addressService'
 import { isOffline } from './online'
+import type { MapStreet, SuggestStreets } from './addressService'
 
 // Re-exported for the address and email checks that have always asked here.
 export { isOffline }
@@ -9,19 +11,20 @@ export { isOffline }
 /**
  * Street address suggestions for the client and site forms (Prompt 6.2).
  *
- * The provider is Photon, the free keyless OpenStreetMap geocoder, called from
- * the browser and never through Convex: Convex sends every app's requests from
- * shared addresses, and Open-Meteo's per-IP allowance is already used up there
- * by other apps some days (convex/weather.ts). From the browser, each phone is
- * its own allowance.
+ * The streets come from Geoapify, asked by Convex with the deployment's key
+ * (convex/addressLookup.ts, convex/lib/geoapify.ts). Until Dec 2026 the
+ * browser asked Photon, the keyless OpenStreetMap geocoder, itself; Photon
+ * then began refusing every request referred from *.vercel.app, and the
+ * field said "No signal" to Terence with full bars.
  *
- * Photon returns the street, suburb, state and postcode correctly for Perth
- * and Darwin, but it matches streets, not houses. So only the street part of
- * what was typed is sent, every result is taken as its street, and the house
- * number typed is carried onto it: "12 Walcott St Mt Lawley" becomes
- * "12 Walcott Street, Mount Lawley WA 6050". A number from Photon is never
- * offered in place of the one typed. The rules below were worked out against
- * real replies, kept in `addressLookup.fixtures.ts`.
+ * Both are OpenStreetMap, which matches streets, not houses. So only the
+ * street part of what was typed is sent, every result is taken as its
+ * street, and the house number typed is carried onto it: "12 Walcott St Mt
+ * Lawley" becomes "12 Walcott Street, Mount Lawley WA 6050". A number from
+ * the map is never offered in place of the one typed. The rules below were
+ * worked out against real Photon replies, kept in `addressLookup.fixtures.ts`
+ * and still read through `readPhotonStreet` by the tests: a street is a
+ * street whichever service named it.
  */
 
 export type AddressSuggestion = {
@@ -39,36 +42,9 @@ export type AddressSuggestion = {
   postcode: string
 }
 
-const PHOTON_API = 'https://photon.komoot.io/api/'
-
-/** How long a request may take before the person is left to type. */
+/** How long a lookup may take before the person is left to type. */
 const REQUEST_TIMEOUT_MS = 6000
 
-/** Mainland Australia and Tasmania, west, south, east, north. Keeps a
- * "Smith St" search out of Trinidad, Ontario and Taupō. */
-const AUSTRALIA_BBOX = '112,-44,154,-10'
-
-/**
- * Where to lean the results when the business's state is known: its capital.
- * The bias is weak, so the results are also put in the business's state first
- * after they come back.
- */
-const CAPITALS: Record<string, { lat: number; lon: number }> = {
-  ACT: { lat: -35.2809, lon: 149.13 },
-  NSW: { lat: -33.8688, lon: 151.2093 },
-  NT: { lat: -12.4637, lon: 130.8444 },
-  QLD: { lat: -27.4698, lon: 153.0251 },
-  SA: { lat: -34.9285, lon: 138.6007 },
-  TAS: { lat: -42.8821, lon: 147.3272 },
-  VIC: { lat: -37.8136, lon: 144.9631 },
-  WA: { lat: -31.9523, lon: 115.8613 },
-}
-
-/** Photon's own bias radius (zoom 16) is a few streets; 8 spans a metro area. */
-const BIAS_ZOOM = '8'
-
-/** Headroom for the results thrown away below, so five can still be shown. */
-const FETCH_LIMIT = '10'
 const MAX_SUGGESTIONS = 5
 
 /** Fewer letters of street than this matches half of Australia. */
@@ -272,15 +248,15 @@ export function splitHouseToken(typed: string): {
 }
 
 /**
- * What is sent to Photon for what was typed: the street part alone, or null
- * when too little of it has been typed to be worth asking.
+ * What is sent to be looked up for what was typed: the street part alone, or
+ * null when too little of it has been typed to be worth asking.
  *
- * Never the number. With one in the query Photon stops tolerating any word
- * it cannot match: "12 Walcott St Mt Lawley", "12 East Pt Rd Fannie Bay" and
- * "Lot 50 Whitewood Road Howard Springs" all find nothing, and the same
- * without the number find the street. Its matches are streets either way.
+ * Never the number. With one in the query Photon stopped tolerating any word
+ * it could not match: "12 Walcott St Mt Lawley", "12 East Pt Rd Fannie Bay"
+ * and "Lot 50 Whitewood Road Howard Springs" all found nothing, and the same
+ * without the number found the street. The matches are streets either way.
  */
-function photonQueryOf(typed: string): string | null {
+export function streetQueryOf(typed: string): string | null {
   const { street } = splitHouseToken(typed)
   // A street part that still starts with a number was not read as a house
   // ("3, 12 …", "12/ …"): sent, the numbers find junk, and a pick would put
@@ -289,24 +265,6 @@ function photonQueryOf(typed: string): string | null {
   if (/^\d/.test(street) && !ORDINAL_START.test(street)) return null
   const letters = street.replace(/[^\p{L}\p{N}]/gu, '')
   return letters.length < MIN_STREET_CHARS ? null : street
-}
-
-export function photonUrl(query: string, biasState?: string): string {
-  const params = new URLSearchParams({
-    q: photonQueryOf(query) ?? query.trim(),
-    limit: FETCH_LIMIT,
-    bbox: AUSTRALIA_BBOX,
-  })
-  // Houses and streets only: no suburbs, towns or states on their own.
-  params.append('layer', 'house')
-  params.append('layer', 'street')
-  const centre = biasState ? CAPITALS[biasState.toUpperCase()] : undefined
-  if (centre) {
-    params.set('lat', String(centre.lat))
-    params.set('lon', String(centre.lon))
-    params.set('zoom', BIAS_ZOOM)
-  }
-  return `${PHOTON_API}?${params}`
 }
 
 function text(value: unknown): string {
@@ -357,25 +315,9 @@ function stateCodeOf(raw: string, postcode: string): string {
   return match?.code ?? stateOfPostcode(postcode) ?? ''
 }
 
-/** One Photon result read as a street in a place. */
-export type PhotonStreet = {
-  /** "Walcott Street": the street itself, or the street a shop is on. */
-  street: string
-  /** The suburb as it goes into the form: see `readPhotonStreet`. */
-  suburb: string
-  /** The names a suburb typed by hand is matched against: the suburb, and
-   * the estate inside it ("Treeby", "Calleya"). The city only when there is
-   * no suburb: every street in metro Perth has the city "Perth", and every
-   * one in Darwin "Darwin", so a street found through the city could be in
-   * any suburb of it. */
-  places: Array<string>
-  /** The city Photon puts the place in ("Perth"), or ''. */
-  city: string
-  /** A state code from AU_STATES. */
-  state: string
-  /** Four digits, or ''. */
-  postcode: string
-}
+/** One Photon result read as a street in a place: the same shape as a
+ * street from Geoapify (convex/lib/geoapify.ts). */
+export type PhotonStreet = MapStreet
 
 /** Photon's features, or [] for a reply that is not a FeatureCollection. */
 export function photonFeaturesOf(json: unknown): Array<unknown> {
@@ -422,6 +364,13 @@ export function readPhotonStreet(feature: unknown): PhotonStreet | null {
   return { street, suburb, places, city, state, postcode }
 }
 
+/** A Photon reply read as the streets in it, for the fixtures' tests. */
+export function photonStreetsOf(json: unknown): Array<MapStreet> {
+  return photonFeaturesOf(json)
+    .map(readPhotonStreet)
+    .filter((place): place is MapStreet => place !== null)
+}
+
 /**
  * Photon's reply as the suggestions to show for what was typed, best first.
  * Anything that is not the expected shape is skipped, never thrown on.
@@ -431,13 +380,22 @@ export function parsePhotonResponse(
   typed: string,
   biasState?: string,
 ): Array<AddressSuggestion> {
+  return suggestionsFrom(photonStreetsOf(json), typed, biasState)
+}
+
+/** The streets the map sent, as the suggestions to show for what was
+ * typed, best first. */
+export function suggestionsFrom(
+  streets: Array<MapStreet>,
+  typed: string,
+  biasState?: string,
+): Array<AddressSuggestion> {
   const { token, street: typedStreet } = splitHouseToken(typed)
   const typedWords = wordsOf(typedStreet)
   const found: Array<AddressSuggestion> = []
 
-  for (const feature of photonFeaturesOf(json)) {
-    const place = readPhotonStreet(feature)
-    if (!place || !isStreetTyped(place.street, typedWords)) continue
+  for (const place of streets) {
+    if (!isStreetTyped(place.street, typedWords)) continue
     const { street, suburb, state, postcode } = place
 
     const addressLine = token ? `${token} ${street}` : street
@@ -470,7 +428,7 @@ export function parsePhotonResponse(
 }
 
 /**
- * Set to 'on' in localStorage to let a browser under automation reach Photon
+ * Set to 'on' in localStorage to let a browser under automation reach the map
  * and the other services the forms check against. See
  * `networkLookupsAllowed`.
  */
@@ -483,10 +441,9 @@ export const LOOKUP_UNDER_AUTOMATION_KEY = 'pestm8:address-lookup'
  * Playwright sets it), unless the test opts in.
  *
  * The e2e suite types dozens of street addresses a run. Left on, every one of
- * them would reach a free public service that asks to be used fairly, and the
- * suite's results would hang on that service being up. With it off, only the
- * offline checks run there. A spec that is ABOUT the lookup opts in and
- * answers the requests itself (`page.route`).
+ * them would spend the day's lookups, and the suite's results would hang on
+ * the service being up. With it off, only the offline checks run there. A
+ * spec that is ABOUT the lookup opts in.
  */
 export function networkLookupsAllowed(): boolean {
   if (typeof navigator === 'undefined' || !navigator.webdriver) return true
@@ -534,11 +491,15 @@ export async function getJsonWithin(
 export type AddressLookup = {
   /**
    * 'found': suggestions to show. 'none': Photon answered and nothing fits.
-   * 'failed': offline, refused, timed out, aborted or garbled. 'skipped':
+   * 'failed': offline, or no answer in time — on one bar of signal.
+   * 'unavailable': an answer came, and it was no: the deployment has no
+   * Geoapify key, or Geoapify refused or garbled its reply. The phone has
+   * signal, and "No signal" would send the person looking for a bar they
+   * already have. 'skipped':
    * never asked, because too little of a street has been typed or a test
    * runner is driving the browser; the field says nothing then.
    */
-  status: 'found' | 'none' | 'failed' | 'skipped'
+  status: 'found' | 'none' | 'failed' | 'unavailable' | 'skipped'
   suggestions: Array<AddressSuggestion>
 }
 
@@ -557,48 +518,33 @@ export function lookupStatusAfterCancel<T extends { status: string }>(
 /** Whether what was typed would be looked up at all: enough of a street,
  * and lookups allowed. Lets the field say "Searching…" only when it is. */
 export function addressLookupWanted(typed: string): boolean {
-  return networkLookupsAllowed() && photonQueryOf(typed) !== null
+  return networkLookupsAllowed() && streetQueryOf(typed) !== null
 }
 
 /**
  * Suggestions for what was typed, and how the asking went. Never throws.
+ * `ask` is `useSuggestStreets()` (src/lib/addressService.ts).
  */
 export async function lookUpAddresses(
   query: string,
-  opts: { signal: AbortSignal; biasState?: string },
+  opts: { signal?: AbortSignal; biasState?: string; ask: SuggestStreets },
 ): Promise<AddressLookup> {
-  if (!addressLookupWanted(query)) return { status: 'skipped', suggestions: [] }
+  const street = streetQueryOf(query)
+  if (street === null || !networkLookupsAllowed()) {
+    return { status: 'skipped', suggestions: [] }
+  }
   if (isOffline()) return { status: 'failed', suggestions: [] }
   // Given up on after a few seconds: on a site with one bar, a stalled
   // request would otherwise leave the person waiting on a list that is never
   // coming, when typing the rest by hand is quicker.
-  const reply = await getJsonWithin(photonUrl(query, opts.biasState), {
-    signal: opts.signal,
-    timeoutMs: REQUEST_TIMEOUT_MS,
-  })
-  // A reply that is not a FeatureCollection at all (a proxy's error page, a
-  // captive portal's JSON) is a failure, not "no matching street".
-  const features =
-    reply.ok && typeof reply.json === 'object' && reply.json !== null
-      ? (reply.json as { features?: unknown }).features
-      : undefined
-  if (!reply.ok || !Array.isArray(features)) {
-    return { status: 'failed', suggestions: [] }
-  }
-  const suggestions = parsePhotonResponse(reply.json, query, opts.biasState)
+  const reply = await askWithin(
+    () => opts.ask({ street, biasState: opts.biasState }),
+    { timeoutMs: REQUEST_TIMEOUT_MS, signal: opts.signal },
+  )
+  if (reply === 'no-answer') return { status: 'failed', suggestions: [] }
+  if (reply.status !== 'ok') return { status: 'unavailable', suggestions: [] }
+  const suggestions = suggestionsFrom(reply.streets, query, opts.biasState)
   return { status: suggestions.length > 0 ? 'found' : 'none', suggestions }
-}
-
-/**
- * Suggestions for what was typed, or [] for any failure at all: offline, a
- * refused or broken reply, or the request being aborted because more was
- * typed. The field works exactly as a plain input without them.
- */
-export async function searchAddresses(
-  query: string,
-  opts: { signal: AbortSignal; biasState?: string },
-): Promise<Array<AddressSuggestion>> {
-  return (await lookUpAddresses(query, opts)).suggestions
 }
 
 /** The indefinite article for a state code as it is read aloud: "an NT",

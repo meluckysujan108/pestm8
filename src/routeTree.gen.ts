@@ -45,6 +45,7 @@ import { Route as BusinessSlugSettingsBusinessRouteImport } from './routes/$busi
 import { Route as BusinessSlugSettingsDetailsRouteImport } from './routes/$businessSlug/settings/details'
 import { Route as BusinessSlugSettingsInstallRouteImport } from './routes/$businessSlug/settings/install'
 import { Route as BusinessSlugSettingsJobTypesRouteImport } from './routes/$businessSlug/settings/job-types'
+import { Route as BusinessSlugSettingsLeaveRouteImport } from './routes/$businessSlug/settings/leave'
 import { Route as BusinessSlugSettingsPaymentsRouteImport } from './routes/$businessSlug/settings/payments'
 import { Route as BusinessSlugSettingsPhoneContactsRouteImport } from './routes/$businessSlug/settings/phone-contacts'
 import { Route as BusinessSlugSettingsSignInRouteImport } from './routes/$businessSlug/settings/sign-in'
@@ -260,6 +261,12 @@ const BusinessSlugSettingsJobTypesRoute =
     path: '/settings/job-types',
     getParentRoute: () => BusinessSlugRouteRoute,
   } as any)
+const BusinessSlugSettingsLeaveRoute =
+  BusinessSlugSettingsLeaveRouteImport.update({
+    id: '/settings/leave',
+    path: '/settings/leave',
+    getParentRoute: () => BusinessSlugRouteRoute,
+  } as any)
 const BusinessSlugSettingsPaymentsRoute =
   BusinessSlugSettingsPaymentsRouteImport.update({
     id: '/settings/payments',
@@ -412,6 +419,7 @@ export interface FileRoutesByFullPath {
   '/$businessSlug/settings/details': typeof BusinessSlugSettingsDetailsRoute
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
+  '/$businessSlug/settings/leave': typeof BusinessSlugSettingsLeaveRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
   '/$businessSlug/settings/phone-contacts': typeof BusinessSlugSettingsPhoneContactsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
@@ -469,6 +477,7 @@ export interface FileRoutesByTo {
   '/$businessSlug/settings/details': typeof BusinessSlugSettingsDetailsRoute
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
+  '/$businessSlug/settings/leave': typeof BusinessSlugSettingsLeaveRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
   '/$businessSlug/settings/phone-contacts': typeof BusinessSlugSettingsPhoneContactsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
@@ -528,6 +537,7 @@ export interface FileRoutesById {
   '/$businessSlug/settings/details': typeof BusinessSlugSettingsDetailsRoute
   '/$businessSlug/settings/install': typeof BusinessSlugSettingsInstallRoute
   '/$businessSlug/settings/job-types': typeof BusinessSlugSettingsJobTypesRoute
+  '/$businessSlug/settings/leave': typeof BusinessSlugSettingsLeaveRoute
   '/$businessSlug/settings/payments': typeof BusinessSlugSettingsPaymentsRoute
   '/$businessSlug/settings/phone-contacts': typeof BusinessSlugSettingsPhoneContactsRoute
   '/$businessSlug/settings/sign-in': typeof BusinessSlugSettingsSignInRoute
@@ -588,6 +598,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/details'
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
+    | '/$businessSlug/settings/leave'
     | '/$businessSlug/settings/payments'
     | '/$businessSlug/settings/phone-contacts'
     | '/$businessSlug/settings/sign-in'
@@ -645,6 +656,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/details'
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
+    | '/$businessSlug/settings/leave'
     | '/$businessSlug/settings/payments'
     | '/$businessSlug/settings/phone-contacts'
     | '/$businessSlug/settings/sign-in'
@@ -703,6 +715,7 @@ export interface FileRouteTypes {
     | '/$businessSlug/settings/details'
     | '/$businessSlug/settings/install'
     | '/$businessSlug/settings/job-types'
+    | '/$businessSlug/settings/leave'
     | '/$businessSlug/settings/payments'
     | '/$businessSlug/settings/phone-contacts'
     | '/$businessSlug/settings/sign-in'
@@ -1001,6 +1014,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BusinessSlugSettingsJobTypesRouteImport
       parentRoute: typeof BusinessSlugRouteRoute
     }
+    '/$businessSlug/settings/leave': {
+      id: '/$businessSlug/settings/leave'
+      path: '/settings/leave'
+      fullPath: '/$businessSlug/settings/leave'
+      preLoaderRoute: typeof BusinessSlugSettingsLeaveRouteImport
+      parentRoute: typeof BusinessSlugRouteRoute
+    }
     '/$businessSlug/settings/payments': {
       id: '/$businessSlug/settings/payments'
       path: '/settings/payments'
@@ -1175,6 +1195,7 @@ interface BusinessSlugRouteRouteChildren {
   BusinessSlugSettingsDetailsRoute: typeof BusinessSlugSettingsDetailsRoute
   BusinessSlugSettingsInstallRoute: typeof BusinessSlugSettingsInstallRoute
   BusinessSlugSettingsJobTypesRoute: typeof BusinessSlugSettingsJobTypesRoute
+  BusinessSlugSettingsLeaveRoute: typeof BusinessSlugSettingsLeaveRoute
   BusinessSlugSettingsPaymentsRoute: typeof BusinessSlugSettingsPaymentsRoute
   BusinessSlugSettingsPhoneContactsRoute: typeof BusinessSlugSettingsPhoneContactsRoute
   BusinessSlugSettingsSignInRoute: typeof BusinessSlugSettingsSignInRoute
@@ -1218,6 +1239,7 @@ const BusinessSlugRouteRouteChildren: BusinessSlugRouteRouteChildren = {
   BusinessSlugSettingsDetailsRoute: BusinessSlugSettingsDetailsRoute,
   BusinessSlugSettingsInstallRoute: BusinessSlugSettingsInstallRoute,
   BusinessSlugSettingsJobTypesRoute: BusinessSlugSettingsJobTypesRoute,
+  BusinessSlugSettingsLeaveRoute: BusinessSlugSettingsLeaveRoute,
   BusinessSlugSettingsPaymentsRoute: BusinessSlugSettingsPaymentsRoute,
   BusinessSlugSettingsPhoneContactsRoute:
     BusinessSlugSettingsPhoneContactsRoute,
@@ -1270,3 +1292,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+
+import type { getRouter } from './router.tsx'
+import type { createStart } from '@tanstack/react-start'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+  }
+}

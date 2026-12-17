@@ -47,20 +47,20 @@ Compliance boundaries are product decisions:
 
 ## 2. Stack
 
-| Layer       | Choice                                                                                                |
-| ----------- | ----------------------------------------------------------------------------------------------------- |
-| Frontend    | TanStack Start (Vite 8, Nitro 3 beta), React 19, TanStack Router/Query/Form, Zod 4                    |
-| Backend     | Convex 1.32, with components `betterAuth` and `prosemirrorSync`                                       |
-| Auth        | Better Auth 1.6.30 via `@convex-dev/better-auth`: email+password, optional TOTP 2FA, invite-only mode |
-| UI          | Tailwind 4 with tokens in `src/styles.css`, Radix/shadcn copied in, Vaul sheets, Lucide, Recharts     |
-| Rich text   | Tiptap 3 (Field Notes), synced through prosemirror-sync                                               |
-| PDF         | `@react-pdf/renderer` renders server-side; `pdfjs-dist` is the in-app viewer (markup, search, zoom)   |
-| PWA         | Serwist (`src/sw.ts`, built by `scripts/build-sw.ts`, checked by `scripts/check-sw.mjs`)              |
-| Email       | Resend over `fetch` (`convex/email.ts`), Svix-verified webhook                                        |
-| Weather     | Open-Meteo, falling back to MET Norway. Address lookup is Photon plus offline G-NAF locality tables   |
-| Tests       | Vitest + convex-test (edge-runtime) for units and the permission matrix; Playwright for journeys      |
-| Hosting     | Vercel builds the frontend from `main`; Convex is deployed separately                                 |
-| Package mgr | pnpm 10.33 (`packageManager` pinned). Import alias `#/*` → `src/*`                                    |
+| Layer       | Choice                                                                                                                                  |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend    | TanStack Start (Vite 8, Nitro 3 beta), React 19, TanStack Router/Query/Form, Zod 4                                                      |
+| Backend     | Convex 1.32, with components `betterAuth` and `prosemirrorSync`                                                                         |
+| Auth        | Better Auth 1.6.30 via `@convex-dev/better-auth`: email+password, optional TOTP 2FA, invite-only mode                                   |
+| UI          | Tailwind 4 with tokens in `src/styles.css`, Radix/shadcn copied in, Vaul sheets, Lucide, Recharts                                       |
+| Rich text   | Tiptap 3 (Field Notes), synced through prosemirror-sync                                                                                 |
+| PDF         | `@react-pdf/renderer` renders server-side; `pdfjs-dist` is the in-app viewer (markup, search, zoom)                                     |
+| PWA         | Serwist (`src/sw.ts`, built by `scripts/build-sw.ts`, checked by `scripts/check-sw.mjs`)                                                |
+| Email       | Resend over `fetch` (`convex/email.ts`), Svix-verified webhook                                                                          |
+| Weather     | Open-Meteo, falling back to MET Norway. Address lookup is Geoapify (via Convex, `docs/addresses.md`) plus offline G-NAF locality tables |
+| Tests       | Vitest + convex-test (edge-runtime) for units and the permission matrix; Playwright for journeys                                        |
+| Hosting     | Vercel builds the frontend from `main`; Convex is deployed separately                                                                   |
+| Package mgr | pnpm 10.33 (`packageManager` pinned). Import alias `#/*` → `src/*`                                                                      |
 
 Not built yet: Xero, Stripe billing, Twilio SMS, Sentry and invoices. The
 `stripeCustomerId` field exists, and the invoice/Xero rows of the access
