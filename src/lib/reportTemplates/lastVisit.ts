@@ -139,10 +139,16 @@ export type CarriedOver = {
   labels: Array<string>
 }
 
+/**
+ * `replaceable`: answers still standing as an unconfirmed guess of another
+ * kind — a service's usual treatment — which last visit replaces rather than
+ * fills around. The same site's own treatment is the better guess.
+ */
 export function carryOverFrom(
   template: ReportTemplate,
   previous: Record<string, unknown>,
   current: Record<string, unknown>,
+  replaceable: ReadonlySet<string> = new Set(),
 ): CarriedOver {
   const data: Record<string, unknown> = {}
   const prefill: PrefillMap = {}
@@ -157,7 +163,7 @@ export function carryOverFrom(
     if (field.kind === 'repeater') {
       const merged = mergeRows(
         asRows(value),
-        asRows(current[field.key]),
+        replaceable.has(field.key) ? [] : asRows(current[field.key]),
         field.columns.map((column) => column.key),
       )
       if (merged === null) continue
@@ -165,7 +171,7 @@ export function carryOverFrom(
     } else {
       // An answer already given this time is the technician's — a suggestion
       // never overwrites one.
-      if (!isEmpty(current[field.key])) continue
+      if (!replaceable.has(field.key) && !isEmpty(current[field.key])) continue
       data[field.key] = value
     }
 

@@ -41,6 +41,7 @@ export function entriesOf(
             }),
           offered: row.archivedAt === undefined,
           formerNames: row.formerNames,
+          ...(row.usualTreatment && { usual: row.usualTreatment.rows }),
         }))
   return entries.sort((a, b) =>
     jobTypeKey(a.name).localeCompare(jobTypeKey(b.name)),

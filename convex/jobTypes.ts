@@ -17,7 +17,8 @@ import {
   splitJobTypes,
   tidyJobTypeName,
 } from './lib/jobTypes'
-import { bookedJobStatus } from './schema'
+import { bookedJobStatus, usualTreatmentRow } from './schema'
+import { tidyUsualRows } from './lib/usualTreatment'
 import type { Doc, Id } from './_generated/dataModel'
 import type { MutationCtx } from './_generated/server'
 
@@ -355,6 +356,50 @@ export const update = mutation({
       },
     })
     return { merged: false }
+  },
+})
+
+/**
+ * A service's usual treatment: what a new report for it starts with in its
+ * treatment table, as a suggestion the technician confirms. Set from Settings
+ * → Job types, or from a finished report ("Make this the usual"); no rows
+ * clears it. Reports already started keep what they have.
+ */
+export const setUsualTreatment = mutation({
+  args: {
+    businessId: v.id('businesses'),
+    /** Its name now. */
+    name: v.string(),
+    rows: v.array(usualTreatmentRow),
+  },
+  handler: async (ctx, { businessId, name, rows }) => {
+    const owner = await requireOwner(ctx, businessId)
+    const kept = tidyUsualRows(rows)
+    if (kept === null) throw new ConvexError('USUAL_TOO_LONG')
+    const row = findRow(await ensureRows(ctx, businessId), name)
+
+    await ctx.db.patch(row._id, {
+      usualTreatment:
+        kept.length === 0
+          ? undefined
+          : {
+              rows: kept.map((usual) => ({
+                treatments: [...usual.treatments],
+                products: [...usual.products],
+                quantities: [...usual.quantities],
+                methods: [...usual.methods],
+              })),
+              updatedAt: Date.now(),
+              updatedByMembershipId: owner,
+            },
+    })
+    await recordAudit(ctx, forSelf(owner), {
+      businessId,
+      action: 'jobType.update',
+      entityType: 'jobTypes',
+      entityId: row._id,
+      meta: { usualTreatmentRows: kept.length },
+    })
   },
 })
 
