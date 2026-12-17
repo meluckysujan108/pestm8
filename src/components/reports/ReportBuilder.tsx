@@ -790,413 +790,424 @@ export function ReportBuilder({
   }
 
   return (
-    // One column on a phone; on a desktop a standing section list beside a
-    // readable measure — the page had been stretching every field across the
-    // full 1280px shell, which is not a form so much as a wall.
-    <div className="px-4 pb-[calc(120px+env(safe-area-inset-bottom))] pt-2 lg:grid lg:grid-cols-[minmax(200px,240px)_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-6">
-      <div className="sticky top-4 hidden lg:block">
-        <SectionNav
-          progress={progress}
-          currentId={current?.id ?? null}
-          onOpen={(section) => goToSection(section)}
-          onOverview={() => goToSection(null)}
-        />
-      </div>
-
-      <div className="lg:max-w-[720px]">
-        <p className="section-label">{template.legalBasis}</p>
-        <h1 className="mt-1 text-page-title text-ink">{template.name}</h1>
-        {property && (
-          <p className="mt-1 text-body text-muted">
-            {property.addressLine}, {property.suburb}
-          </p>
-        )}
-
-        {upgrade && (
-          <UpgradeBanner
-            businessId={businessId}
-            reportId={reportId}
-            upgrade={upgrade}
-            beforeSwitch={() => autosave.flush()}
-            onRestarted={(id) => onRestarted?.(id)}
-          />
-        )}
-
-        {!current && (
-          <ReportOverview
+    // One column on a phone; where there is room, a standing section list
+    // beside a readable measure — the page had been stretching every field
+    // across the full 1280px shell, which is not a form so much as a wall.
+    //
+    // "Room" is the panel's own width, not the screen's: a 12.9-inch iPad
+    // upright is 1024px, but beside the open sidebar its panel is ~750px, and
+    // the list beside the form left the form ~450px — narrower than a phone.
+    // Collapse the sidebar there and the list comes back.
+    <div className="@container">
+      <div className="px-4 pb-[calc(120px+env(safe-area-inset-bottom))] pt-2 @4xl:grid @4xl:grid-cols-[minmax(200px,240px)_minmax(0,1fr)] @4xl:items-start @4xl:gap-8 lg:px-6">
+        <div className="sticky top-4 hidden @4xl:block">
+          <SectionNav
             progress={progress}
+            currentId={current?.id ?? null}
             onOpen={(section) => goToSection(section)}
-            onFinalise={() => void onFinaliseClick()}
-            disabled={finalise.isPending || !ready}
-            lastVisit={
-              lastVisit
-                ? {
-                    finalisedAt: lastVisit.finalisedAt,
-                    labels: lastVisit.labels,
-                    onCopy: () => copyLast.mutate(lastVisit.reportId),
-                    pending: copyLast.isPending,
-                  }
-                : undefined
-            }
+            onOverview={() => goToSection(null)}
           />
-        )}
+        </div>
 
-        {/* The overview lists the sections; a section screen shows exactly one.
+        <div className="lg:max-w-[720px]">
+          <p className="section-label">{template.legalBasis}</p>
+          <h1 className="mt-1 text-page-title text-ink">{template.name}</h1>
+          {property && (
+            <p className="mt-1 text-body text-muted">
+              {property.addressLine}, {property.suburb}
+            </p>
+          )}
+
+          {upgrade && (
+            <UpgradeBanner
+              businessId={businessId}
+              reportId={reportId}
+              upgrade={upgrade}
+              beforeSwitch={() => autosave.flush()}
+              onRestarted={(id) => onRestarted?.(id)}
+            />
+          )}
+
+          {!current && (
+            <ReportOverview
+              progress={progress}
+              onOpen={(section) => goToSection(section)}
+              onFinalise={() => void onFinaliseClick()}
+              disabled={finalise.isPending || !ready}
+              lastVisit={
+                lastVisit
+                  ? {
+                      finalisedAt: lastVisit.finalisedAt,
+                      labels: lastVisit.labels,
+                      onCopy: () => copyLast.mutate(lastVisit.reportId),
+                      pending: copyLast.isPending,
+                    }
+                  : undefined
+              }
+            />
+          )}
+
+          {/* The overview lists the sections; a section screen shows exactly one.
           Rendering every field on both would make the overview the long scroll
           this flow exists to replace. */}
-        {visibleSections(sectionsOf(template), data)
-          .filter(
-            (section, index) =>
-              current && sectionKey(section, index) === current.id,
-          )
-          .map((section) => (
-            <section key={section.title}>
-              {/* An implicit section is this file's own wrapper around a legacy
+          {visibleSections(sectionsOf(template), data)
+            .filter(
+              (section, index) =>
+                current && sectionKey(section, index) === current.id,
+            )
+            .map((section) => (
+              <section key={section.title}>
+                {/* An implicit section is this file's own wrapper around a legacy
               flat field list, not something the template asked for — printing
               a heading for it would invent UI the builder never had. */}
-              {current && (
-                <p className="mt-6 section-label">
-                  Section {current.index + 1} of {progress.sections.length}
-                </p>
-              )}
-              {!section.implicit && (
-                <>
-                  <h2 className="mt-7 text-row-title text-ink">
-                    {section.number ? `${section.number}. ` : ''}
-                    {section.title}
-                  </h2>
-                  {section.preamble && (
-                    <p className="mt-1 text-caption text-muted">
-                      {section.preamble}
-                    </p>
-                  )}
-                </>
-              )}
-
-              {section.quick && (
-                <QuickAnswer
-                  mode={section.quick}
-                  fields={section.fields}
-                  data={data}
-                  onAnswer={(patch) =>
-                    setData((prev) => ({ ...prev, ...patch }))
-                  }
-                />
-              )}
-
-              {section.fields.map((field, index) =>
-                askedAtLock(field, section.fields) ? null : (
-                  <FieldRenderer
-                    key={field.key}
-                    field={field}
-                    value={data[field.key]}
-                    error={errors[field.key]}
-                    onChange={(next) =>
-                      setData((prev) => ({
-                        ...prev,
-                        [field.key]: applyUpdate(next, prev[field.key]),
-                      }))
-                    }
-                    suggestion={
-                      (pending as Partial<PrefillMap>)[field.key]?.source
-                    }
-                    captionHidden={
-                      // Only where the heading really is directly above: a rendered
-                      // heading, nothing between it and the grid, and no required
-                      // marker that would vanish with the caption.
-                      field.kind === 'repeater' &&
-                      !section.implicit &&
-                      !section.preamble &&
-                      index === 0 &&
-                      !field.required &&
-                      sameWords(field.label, section.title)
-                    }
-                    after={
-                      field.kind === 'heading' && field.quick ? (
-                        <QuickAnswer
-                          mode={field.quick}
-                          fields={groupAfter(section.fields, index)}
-                          data={data}
-                          onAnswer={(patch) =>
-                            setData((prev) => ({ ...prev, ...patch }))
-                          }
-                        />
-                      ) : undefined
-                    }
-                    photoContext={{
-                      businessId,
-                      reportId,
-                      templateVersion: template.version,
-                      roster,
-                      // The people beside the technician, on the form's
-                      // first member field only (R5).
-                      also:
-                        field.key === alsoFor
-                          ? {
-                              value: alsoNamed(data, field.key),
-                              set: (ids) =>
-                                setData((prev) => ({
-                                  ...prev,
-                                  [alsoKey(field.key)]: ids,
-                                })),
-                            }
-                          : undefined,
-                      usual,
-                      remember,
-                      phrases,
-                      // Live answers, so a licence row follows the technician picked
-                      // a moment ago rather than the one last saved.
-                      context: context
-                        ? { ...context, answers: data }
-                        : undefined,
-                    }}
-                  />
-                ),
-              )}
-            </section>
-          ))}
-
-        {blocked && (
-          <div
-            ref={blockedRef}
-            role="alert"
-            className="mt-4 rounded-xl border border-amber-line bg-amber-bg px-3 py-3 text-caption text-amber-ink"
-          >
-            <p className="font-semibold">
-              {blocked.length === 1
-                ? '1 thing to finish'
-                : `${blocked.length} things to finish`}
-            </p>
-            <ul className="mt-1.5 flex flex-col gap-1">
-              {blocked.map((item) => (
-                <li key={item.key}>
-                  <button
-                    type="button"
-                    onClick={() => goToSection(item.section)}
-                    className="text-left underline underline-offset-2"
-                  >
-                    {item.message}
-                    {item.section && (
-                      <span className="text-muted">
-                        {' '}
-                        — {item.section.title}
-                      </span>
+                {current && (
+                  <p className="mt-6 section-label">
+                    Section {current.index + 1} of {progress.sections.length}
+                  </p>
+                )}
+                {!section.implicit && (
+                  <>
+                    <h2 className="mt-7 text-row-title text-ink">
+                      {section.number ? `${section.number}. ` : ''}
+                      {section.title}
+                    </h2>
+                    {section.preamble && (
+                      <p className="mt-1 text-caption text-muted">
+                        {section.preamble}
+                      </p>
                     )}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+                  </>
+                )}
 
-        {!current && noticeText && <DurableNoticePreview text={noticeText} />}
+                {section.quick && (
+                  <QuickAnswer
+                    mode={section.quick}
+                    fields={section.fields}
+                    data={data}
+                    onAnswer={(patch) =>
+                      setData((prev) => ({ ...prev, ...patch }))
+                    }
+                  />
+                )}
 
-        {!current && (
-          <BoilerplateBlock
-            text={template.boilerplate}
-            terms={template.terms}
-            heading={template.print?.termsHeading}
-          />
-        )}
+                {section.fields.map((field, index) =>
+                  askedAtLock(field, section.fields) ? null : (
+                    <FieldRenderer
+                      key={field.key}
+                      field={field}
+                      value={data[field.key]}
+                      error={errors[field.key]}
+                      onChange={(next) =>
+                        setData((prev) => ({
+                          ...prev,
+                          [field.key]: applyUpdate(next, prev[field.key]),
+                        }))
+                      }
+                      suggestion={
+                        (pending as Partial<PrefillMap>)[field.key]?.source
+                      }
+                      captionHidden={
+                        // Only where the heading really is directly above: a rendered
+                        // heading, nothing between it and the grid, and no required
+                        // marker that would vanish with the caption.
+                        field.kind === 'repeater' &&
+                        !section.implicit &&
+                        !section.preamble &&
+                        index === 0 &&
+                        !field.required &&
+                        sameWords(field.label, section.title)
+                      }
+                      after={
+                        field.kind === 'heading' && field.quick ? (
+                          <QuickAnswer
+                            mode={field.quick}
+                            fields={groupAfter(section.fields, index)}
+                            data={data}
+                            onAnswer={(patch) =>
+                              setData((prev) => ({ ...prev, ...patch }))
+                            }
+                          />
+                        ) : undefined
+                      }
+                      photoContext={{
+                        businessId,
+                        reportId,
+                        templateVersion: template.version,
+                        roster,
+                        // The people beside the technician, on the form's
+                        // first member field only (R5).
+                        also:
+                          field.key === alsoFor
+                            ? {
+                                value: alsoNamed(data, field.key),
+                                set: (ids) =>
+                                  setData((prev) => ({
+                                    ...prev,
+                                    [alsoKey(field.key)]: ids,
+                                  })),
+                              }
+                            : undefined,
+                        usual,
+                        remember,
+                        phrases,
+                        // Live answers, so a licence row follows the technician picked
+                        // a moment ago rather than the one last saved.
+                        context: context
+                          ? { ...context, answers: data }
+                          : undefined,
+                      }}
+                    />
+                  ),
+                )}
+              </section>
+            ))}
 
-        {/* Last on the overview, after the terms: the one destructive act,
+          {blocked && (
+            <div
+              ref={blockedRef}
+              role="alert"
+              className="mt-4 rounded-xl border border-amber-line bg-amber-bg px-3 py-3 text-caption text-amber-ink"
+            >
+              <p className="font-semibold">
+                {blocked.length === 1
+                  ? '1 thing to finish'
+                  : `${blocked.length} things to finish`}
+              </p>
+              <ul className="mt-1.5 flex flex-col gap-1">
+                {blocked.map((item) => (
+                  <li key={item.key}>
+                    <button
+                      type="button"
+                      onClick={() => goToSection(item.section)}
+                      className="text-left underline underline-offset-2"
+                    >
+                      {item.message}
+                      {item.section && (
+                        <span className="text-muted">
+                          {' '}
+                          — {item.section.title}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {!current && noticeText && <DurableNoticePreview text={noticeText} />}
+
+          {!current && (
+            <BoilerplateBlock
+              text={template.boilerplate}
+              terms={template.terms}
+              heading={template.print?.termsHeading}
+            />
+          )}
+
+          {/* Last on the overview, after the terms: the one destructive act,
             as far from Finalise as the page allows. */}
-        {!current && overviewFooter}
+          {!current && overviewFooter}
 
-        {autosave.status === 'error' && (
-          <FormAlert className="mt-4">
-            {clashed
-              ? 'Not saved — someone else changed the same answer while you were editing. Reload to see what they wrote; this device keeps your answers and offers them back.'
-              : 'Not saved — check your connection, then tap Retry. Your answers are still on this device until you leave the page.'}
-          </FormAlert>
-        )}
+          {autosave.status === 'error' && (
+            <FormAlert className="mt-4">
+              {clashed
+                ? 'Not saved — someone else changed the same answer while you were editing. Reload to see what they wrote; this device keeps your answers and offers them back.'
+                : 'Not saved — check your connection, then tap Retry. Your answers are still on this device until you leave the page.'}
+            </FormAlert>
+          )}
 
-        {/* Not for an incomplete report: that refusal names its questions, and
+          {/* Not for an incomplete report: that refusal names its questions, and
           `onError` has already turned them into the list of things to finish.
           A generic "could not finalise" above a precise list of why is the
           same news twice, the vaguer one first. */}
-        {finalise.isError && !incompleteIssues(finalise.error) && (
-          <FormAlert className="mt-4">
-            {finaliseError(finalise.error, { isCorrection, licenceFix })}
-          </FormAlert>
-        )}
-        {Object.keys(errors).length > 0 && !blocked && (
-          <FormAlert className="mt-4">
-            Some required details are missing. Check the fields marked above.
-          </FormAlert>
-        )}
+          {finalise.isError && !incompleteIssues(finalise.error) && (
+            <FormAlert className="mt-4">
+              {finaliseError(finalise.error, { isCorrection, licenceFix })}
+            </FormAlert>
+          )}
+          {Object.keys(errors).length > 0 && !blocked && (
+            <FormAlert className="mt-4">
+              Some required details are missing. Check the fields marked above.
+            </FormAlert>
+          )}
 
-        {/* Offered, never applied on its own: these answers may be older than
+          {/* Offered, never applied on its own: these answers may be older than
           what another device has since saved, and only the person who typed
           them can tell. */}
-        <Sheet
-          open={stranded !== null}
-          onClose={() => setStranded(null)}
-          title="Unsaved answers on this phone"
-          description={
-            stranded
-              ? `Typed here ${whenRoughly(stranded.savedAt)}, and never saved to the server.`
-              : undefined
-          }
-          footer={
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  void forgetDraft(reportId)
-                  setStranded(null)
-                }}
-                className={`${SECONDARY_BUTTON} flex-1`}
-              >
-                Discard
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (stranded) {
-                    setData((prev) => ({ ...prev, ...stranded.data }))
-                  }
-                  setStranded(null)
-                }}
-                className={`${NEUTRAL_BUTTON} flex-1`}
-              >
-                Restore them
-              </button>
-            </div>
-          }
-        >
-          <p className="text-body text-ink-2">
-            This phone still holds answers from a session that ended before they
-            reached the server — a tab closed, or a connection that dropped.
-            Restoring them puts them back on top of what is here now.
-          </p>
-        </Sheet>
+          <Sheet
+            open={stranded !== null}
+            onClose={() => setStranded(null)}
+            title="Unsaved answers on this phone"
+            description={
+              stranded
+                ? `Typed here ${whenRoughly(stranded.savedAt)}, and never saved to the server.`
+                : undefined
+            }
+            footer={
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void forgetDraft(reportId)
+                    setStranded(null)
+                  }}
+                  className={`${SECONDARY_BUTTON} flex-1`}
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (stranded) {
+                      setData((prev) => ({ ...prev, ...stranded.data }))
+                    }
+                    setStranded(null)
+                  }}
+                  className={`${NEUTRAL_BUTTON} flex-1`}
+                >
+                  Restore them
+                </button>
+              </div>
+            }
+          >
+            <p className="text-body text-ink-2">
+              This phone still holds answers from a session that ended before
+              they reached the server — a tab closed, or a connection that
+              dropped. Restoring them puts them back on top of what is here now.
+            </p>
+          </Sheet>
 
-        <FinaliseSheet
-          businessId={businessId}
-          reportId={reportId}
-          open={confirming}
-          onClose={() => {
-            setConfirming(false)
-            setPreviewTrouble(null)
-          }}
-          onConfirm={onConfirmFinalise}
-          pending={finalise.isPending}
-          template={template}
-          data={data}
-          context={context}
-          signedSlots={signedSlots ?? []}
-          photoCount={Object.values(photoCounts ?? {}).reduce(
-            (total, n) => total + n,
-            0,
-          )}
-          onAnswer={(key, value) =>
-            setData((prev) => ({ ...prev, [key]: value }))
-          }
-          onPreview={openPreview}
-          previewTrouble={previewTrouble}
-          session={lockSession}
-          refused={deliveryRefusal}
-        />
-
-        {hydrated && previewing !== null && (
-          <DraftPreviewViewer
-            key={previewing}
-            nonce={previewing}
+          <FinaliseSheet
             businessId={businessId}
             reportId={reportId}
-            title={identity.title}
-            fileName={identity.fileName}
-            flush={autosave.flush}
-            onClose={closePreview}
-            onRefused={previewRefused}
+            open={confirming}
+            onClose={() => {
+              setConfirming(false)
+              setPreviewTrouble(null)
+            }}
+            onConfirm={onConfirmFinalise}
+            pending={finalise.isPending}
+            template={template}
+            data={data}
+            context={context}
+            signedSlots={signedSlots ?? []}
+            photoCount={Object.values(photoCounts ?? {}).reduce(
+              (total, n) => total + n,
+              0,
+            )}
+            onAnswer={(key, value) =>
+              setData((prev) => ({ ...prev, [key]: value }))
+            }
+            onPreview={openPreview}
+            previewTrouble={previewTrouble}
+            session={lockSession}
+            refused={deliveryRefusal}
           />
-        )}
 
-        {/* `data-ready` is the readiness signal the e2e suite waits on: the
+          {hydrated && previewing !== null && (
+            <DraftPreviewViewer
+              key={previewing}
+              nonce={previewing}
+              businessId={businessId}
+              reportId={reportId}
+              title={identity.title}
+              fileName={identity.fileName}
+              flush={autosave.flush}
+              onClose={closePreview}
+              onRefused={previewRefused}
+            />
+          )}
+
+          {/* `data-ready` is the readiness signal the e2e suite waits on: the
           footer's buttons change label per screen, so waiting on any one of
           them by name was a wait on the layout rather than on hydration. */}
-        <div
-          data-report-footer
-          data-ready={ready ? 'true' : 'false'}
-          /* Typing a comment must not hide the way to the next section: iOS does
+          <div
+            data-report-footer
+            data-ready={ready ? 'true' : 'false'}
+            /* Typing a comment must not hide the way to the next section: iOS does
            not shrink the layout viewport for the keyboard, so a fixed bar sits
            under it unless it is offset by what the keyboard actually covers. */
-          style={keyboardInset > 0 ? { bottom: keyboardInset } : undefined}
-          // Fixed above the dock on a phone, where it must stay under the thumb;
-          // on a desktop it belongs at the end of the form it acts on, rather
-          // than floating across the middle of the screen.
-          className={`chrome-blur fixed inset-x-0 ${ABOVE_DOCK} z-30 mx-auto flex max-w-[460px] gap-2 border-t border-hairline p-3 lg:static lg:mt-8 lg:max-w-none lg:rounded-2xl lg:border lg:border-hairline lg:p-3`}
-        >
-          {current ? (
-            <>
-              <button
-                type="button"
-                disabled={!hydrated}
-                onClick={() => goToSection(previousSection)}
-                className={`${SECONDARY_BUTTON} flex items-center justify-center gap-2 px-4`}
-              >
-                <ChevronLeft size={17} strokeWidth={2.2} />
-                {previousSection ? 'Back' : 'Overview'}
-              </button>
-              {nextSection ? (
+            style={keyboardInset > 0 ? { bottom: keyboardInset } : undefined}
+            // Fixed above the dock on a phone or tablet, where it must stay under
+            // the thumb, and as wide as the column above it (460px, then 760px
+            // from `md:`, the shell's own clamps) — a phone-width island in the
+            // middle of a tablet covered the fields either side of it. On a
+            // desktop it belongs at the end of the form it acts on, rather than
+            // floating across the middle of the screen.
+            className={`chrome-blur fixed inset-x-0 ${ABOVE_DOCK} z-30 mx-auto flex max-w-[460px] gap-2 border-t border-hairline p-3 md:max-w-[760px] lg:static lg:mt-8 lg:max-w-none lg:rounded-2xl lg:border lg:border-hairline lg:p-3`}
+          >
+            {current ? (
+              <>
                 <button
                   type="button"
                   disabled={!hydrated}
-                  onClick={() => goToSection(nextSection)}
-                  className={`${NEUTRAL_BUTTON} flex min-w-0 flex-1 items-center justify-center gap-2`}
+                  onClick={() => goToSection(previousSection)}
+                  className={`${SECONDARY_BUTTON} flex items-center justify-center gap-2 px-4`}
                 >
-                  <span className="truncate">
-                    Next: {nextSection.number ? `${nextSection.number}. ` : ''}
-                    {nextSection.title}
-                  </span>
-                  <ChevronRight
-                    size={17}
-                    strokeWidth={2.2}
-                    className="shrink-0"
-                  />
+                  <ChevronLeft size={17} strokeWidth={2.2} />
+                  {previousSection ? 'Back' : 'Overview'}
                 </button>
-              ) : (
-                <FinaliseButton
-                  disabled={finalise.isPending || !ready}
-                  pending={finalise.isPending}
-                  onClick={() => void onFinaliseClick()}
-                />
-              )}
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                disabled={!hydrated || autosave.status === 'saving'}
-                onClick={() => void autosave.flush()}
-                className={`${SECONDARY_BUTTON} flex flex-1 items-center justify-center gap-2`}
-              >
-                <Save size={17} strokeWidth={2} />
-                {SAVE_LABELS[autosave.status]}
-              </button>
-              {/* Never greyed out: a technician who believes they are finished
+                {nextSection ? (
+                  <button
+                    type="button"
+                    disabled={!hydrated}
+                    onClick={() => goToSection(nextSection)}
+                    className={`${NEUTRAL_BUTTON} flex min-w-0 flex-1 items-center justify-center gap-2`}
+                  >
+                    <span className="truncate">
+                      Next:{' '}
+                      {nextSection.number ? `${nextSection.number}. ` : ''}
+                      {nextSection.title}
+                    </span>
+                    <ChevronRight
+                      size={17}
+                      strokeWidth={2.2}
+                      className="shrink-0"
+                    />
+                  </button>
+                ) : (
+                  <FinaliseButton
+                    disabled={finalise.isPending || !ready}
+                    pending={finalise.isPending}
+                    onClick={() => void onFinaliseClick()}
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={!hydrated || autosave.status === 'saving'}
+                  onClick={() => void autosave.flush()}
+                  className={`${SECONDARY_BUTTON} flex flex-1 items-center justify-center gap-2`}
+                >
+                  <Save size={17} strokeWidth={2} />
+                  {SAVE_LABELS[autosave.status]}
+                </button>
+                {/* Never greyed out: a technician who believes they are finished
                 must be able to press it and be told what is missing, rather
                 than left guessing at a dead button. */}
-              {progress.complete || !progress.firstIncomplete ? (
-                <FinaliseButton
-                  disabled={finalise.isPending || !ready}
-                  pending={finalise.isPending}
-                  onClick={() => void onFinaliseClick()}
-                />
-              ) : (
-                <button
-                  type="button"
-                  disabled={!hydrated}
-                  onClick={() => goToSection(progress.firstIncomplete)}
-                  className={`${NEUTRAL_BUTTON} flex flex-1 items-center justify-center gap-2`}
-                >
-                  Continue
-                  <ChevronRight size={17} strokeWidth={2.2} />
-                </button>
-              )}
-            </>
-          )}
+                {progress.complete || !progress.firstIncomplete ? (
+                  <FinaliseButton
+                    disabled={finalise.isPending || !ready}
+                    pending={finalise.isPending}
+                    onClick={() => void onFinaliseClick()}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!hydrated}
+                    onClick={() => goToSection(progress.firstIncomplete)}
+                    className={`${NEUTRAL_BUTTON} flex flex-1 items-center justify-center gap-2`}
+                  >
+                    Continue
+                    <ChevronRight size={17} strokeWidth={2.2} />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>

@@ -83,7 +83,11 @@ export function FieldRenderer({
   return (
     <div className="mt-4">
       {editor.group ? (
-        <fieldset className="flex flex-col gap-1.5">
+        // `min-w-0`: a fieldset is `min-width: min-content` by default, so a
+        // line meant to be cut short ("Stardust Pro (20 g/kg Permethrin…")
+        // set the width of the whole form instead, and the page scrolled
+        // sideways as soon as a long product was picked.
+        <fieldset className="flex min-w-0 flex-col gap-1.5">
           <legend
             className={captionHidden ? 'sr-only' : 'section-label mb-1.5'}
           >

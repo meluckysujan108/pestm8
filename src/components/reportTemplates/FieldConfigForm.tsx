@@ -623,7 +623,7 @@ function StringListEditor({
             onChange={(e) =>
               onChange(values.map((v, i) => (i === index ? e.target.value : v)))
             }
-            className={`${FIELD_COMPACT} flex-1`}
+            className={`${FIELD_COMPACT} min-w-0 flex-1`}
           />
           <button
             type="button"
