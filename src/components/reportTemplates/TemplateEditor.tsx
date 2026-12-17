@@ -195,7 +195,7 @@ export function TemplateEditor({
   }
 
   return (
-    <div className="px-4 pb-[calc(120px+env(safe-area-inset-bottom))] pt-2">
+    <div className="px-4 pb-6 pt-2">
       {/* Authoring a compliance document without seeing it is how a section
           ends up with a heading and nothing under it. */}
       <div className="mb-3">
@@ -328,8 +328,12 @@ export function TemplateEditor({
         }}
       />
 
+      {/* Pinned to the bottom of the column, not of the window: as wide as
+          the form at every size, and beside the sidebar on a desktop rather
+          than centred across it. Fixed and 460px wide, it was a phone's bar
+          floating over the middle of a tablet or desktop form. */}
       <div
-        className={`chrome-blur fixed inset-x-0 ${ABOVE_DOCK} z-30 mx-auto flex max-w-[460px] flex-col gap-2 border-t border-hairline p-3 lg:bottom-0`}
+        className={`chrome-blur sticky ${ABOVE_DOCK} z-30 -mx-4 mt-4 flex flex-col gap-2 border-t border-hairline px-4 py-3 lg:bottom-0`}
       >
         {/* Said plainly, because the whole point of the split is that saving
             and issuing are now different acts. */}

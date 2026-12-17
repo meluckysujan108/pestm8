@@ -335,7 +335,11 @@ Motion is quiet and quick.
 
 - a sheet: `max-w-[460px]`;
 - a Settings page: `max-w-[640px]` (`SettingsBody`);
-- the report builder's section: `lg:max-w-[720px]` beside its rail.
+- the report builder's section: `lg:max-w-[720px]`, beside its rail only when its own panel has room (`@container`, then `@4xl:`) — a 12.9-inch iPad upright is `lg:`, but beside the open sidebar the rail left the form narrower than a phone.
+
+A bar pinned to the bottom of a form is as wide as the column it acts on, never a 460px island in the middle of a tablet or desktop: the builder's fixed bar takes the shell's clamps (`max-w-[460px] md:max-w-[760px]`), and the template editor's is `sticky` in its column, like `SaveBar`.
+
+A text box that shares a row with buttons is `min-w-0 flex-1`: an input is about 20 characters wide on its own, and a flex item won't shrink below that, so on a phone the buttons are pushed off the screen and the page scrolls sideways.
 
 Don't let a form stretch across 1280px.
 

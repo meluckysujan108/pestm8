@@ -93,7 +93,11 @@ export function SectionEditor({
           value={section.title}
           onChange={(e) => onChange({ ...section, title: e.target.value })}
           placeholder="Section title"
-          className={`${FIELD_COMPACT} flex-1 font-semibold`}
+          // `min-w-0`: an input's own width is about 20 characters, and a
+          // flex item won't shrink below its own width unless told to — on a
+          // phone that pushed the section's Remove button off the screen and
+          // the whole page scrolled sideways.
+          className={`${FIELD_COMPACT} min-w-0 flex-1 font-semibold`}
         />
         <button
           type="button"
