@@ -45,6 +45,7 @@ import {
   EVERY_METHOD,
   MAX_CARD_MACHINE_LENGTH,
   OFFERABLE_METHODS,
+  isOfferable,
   paymentsOffered,
 } from './lib/paymentLimits'
 import { checkClientRequestId } from './lib/clientRequest'
@@ -727,7 +728,10 @@ export const setMethodOffered = mutation({
     const business = await ctx.db.get(businessId)
     if (!business) throw new ConvexError('NOT_FOUND')
 
-    const off = new Set(business.paymentMethodsOff ?? [])
+    // Cash is offered by no one now: a switch from a page loaded before that
+    // changes nothing, and a stored 'cash' is dropped on the next save.
+    if (!isOfferable(method)) return
+    const off = new Set(business.paymentMethodsOff?.filter(isOfferable))
     if (offered !== off.has(method)) return
     if (offered) off.delete(method)
     else off.add(method)

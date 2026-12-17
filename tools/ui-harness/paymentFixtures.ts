@@ -5,7 +5,7 @@ const NOW = Date.now()
 function row(over: Record<string, unknown> = {}) {
   return {
     _id: 'pay_1',
-    method: 'cash',
+    method: 'card',
     amount: 22000,
     receivedAt: NOW - 90_000,
     recordedAt: NOW - 90_000,
@@ -50,7 +50,7 @@ const STATES: Record<string, typeof base & { offered?: Offered }> = {
   pay_square: {
     ...base,
     offered: {
-      methods: ['cash', 'card', 'bankTransfer'],
+      methods: ['card', 'bankTransfer'],
       cardMachine: 'Square',
     },
   },
@@ -363,7 +363,7 @@ function paid(over: Record<string, unknown>) {
     jobId: 'jp1',
     jobNumber: 2418,
     clientName: 'Jan Morris',
-    method: 'cash',
+    method: 'card',
     amount: 22000,
     receivedAt: NOW - 3_600_000,
     dayKey: '',
@@ -444,8 +444,7 @@ export function paymentsPaidIn(args: {
     ...shared,
     total: 85500,
     byMethod: [
-      { method: 'cash', value: 44000, count: 2 },
-      { method: 'card', value: 26500, count: 1 },
+      { method: 'card', value: 70500, count: 3 },
       { method: 'bankTransfer', value: 15000, count: 1 },
     ],
     byPerson: [
