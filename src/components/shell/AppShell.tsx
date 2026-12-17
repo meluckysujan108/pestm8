@@ -165,7 +165,14 @@ export function AppShell({
         <SidebarRail />
       </Sidebar>
 
-      <SidebarInset>
+      {/* `min-w-0`: the inset is a flex item, so by default it will not
+          shrink below the one-line width of its content — and a line cut
+          short with "…" still counts at full length. A long field title in a
+          template ("Due to the degree of risk of subterranean termite
+          infestation…", 1830px) held the panel at the whole window's width,
+          the sidebar's 240px sat beside it, and every desktop page that had
+          such a line scrolled sideways under the sidebar. */}
+      <SidebarInset className="min-w-0">
         {/* The clamp goes on an inner wrapper, not the inset: the inset is the
             white panel and should reach the window edge, while the content
             column inside it stays readable (§2.4). */}

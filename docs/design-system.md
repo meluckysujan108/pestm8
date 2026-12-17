@@ -343,6 +343,8 @@ A text box that shares a row with buttons is `min-w-0 flex-1`: an input is about
 
 Two more ways a line widens the page instead of being cut short: a `<fieldset>` is `min-width: min-content` until given `min-w-0`, and `truncate` does nothing on an inline `<span>` (inside a `<button>`, make it `block truncate`).
 
+A line cut short with `truncate` still counts at its full length when a flex item is sized. That is why the shell's panel (`SidebarInset` in `AppShell`) is `min-w-0`: without it, one long field title held the whole panel at the window's width and every desktop page scrolled sideways under the sidebar. Keep it.
+
 Don't let a form stretch across 1280px.
 
 **Breakpoints** are mobile-first.
