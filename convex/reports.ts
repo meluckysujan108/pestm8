@@ -20,6 +20,8 @@ import { unbinned } from './lib/bin'
 import { freezeTemplate } from './lib/templateSnapshot'
 import type { CustomSource } from './lib/templateSnapshot'
 import { seedFromContext } from '../src/lib/reportTemplates/seed'
+import type { PrefillMap } from '../src/lib/reportTemplates/seed'
+import { usualForJobType } from '../src/lib/reportTemplates/usualTreatment'
 import { loadJobTypes } from './lib/jobTypeList'
 import { validateReport } from '../src/lib/reportTemplates/validate'
 import { dayKeyOf, timeKeyOf, todayKeyInZone } from './lib/dates'
@@ -45,14 +47,14 @@ import {
   toPresentContext,
   withoutLogoFile,
 } from './lib/reportContext'
-import type {
-  ReportContextSnapshot,
-  RosterEntry,
-} from './lib/reportContext'
+import type { ReportContextSnapshot, RosterEntry } from './lib/reportContext'
 import type { ActorEnvelope, WriteEnvelope } from './lib/actor'
 import { printedMemberName } from '../src/lib/reportTemplates/memberName'
 import { applyBusinessRenames, loadOverrides } from './lib/optionSets'
-import { canCarryFrom, carryOverFrom } from '../src/lib/reportTemplates/lastVisit'
+import {
+  canCarryFrom,
+  carryOverFrom,
+} from '../src/lib/reportTemplates/lastVisit'
 import { migrateServiceReportV1 } from '../src/lib/reportTemplates/legacy/serviceReport.migrate'
 import type { DataModel, Doc, Id } from './_generated/dataModel'
 import {
@@ -239,7 +241,9 @@ export const listForBusiness = query({
       .collect()
 
     const visible = reports.filter(
-      (r) => r.deletedAt === undefined && reportReadable(listScope, actor.real._id, r),
+      (r) =>
+        r.deletedAt === undefined &&
+        reportReadable(listScope, actor.real._id, r),
     )
 
     // Resolved BEFORE the fan-out, not lazily inside it. Snapshots dedupe by
@@ -269,7 +273,8 @@ export const listForBusiness = query({
         const frozen = r.status === 'finalised' ? r.contextSnapshot : undefined
         return {
           ...summarise(r),
-          clientName: frozen?.client?.name ?? (await clientNameOf(ctx, property)),
+          clientName:
+            frozen?.client?.name ?? (await clientNameOf(ctx, property)),
           suburb: frozen?.property?.suburb ?? property?.suburb ?? '',
           templateName,
         }
@@ -283,7 +288,10 @@ export const listForBusiness = query({
  * at. Cheap — three reads — and called only where a report's identity can
  * actually change: when it is created, when it gains a job, and when it locks.
  */
-export async function refreshSearchText(ctx: MutationCtx, reportId: Id<'reports'>) {
+export async function refreshSearchText(
+  ctx: MutationCtx,
+  reportId: Id<'reports'>,
+) {
   const report = await ctx.db.get(reportId)
   if (!report) return
   const { templateName } = await templateDisplay(ctx, report)
@@ -360,11 +368,7 @@ type LibraryNarrowing = {
  * report can match it. */
 function narrowLibrary(
   ctx: QueryCtx,
-  {
-    form,
-    staffId,
-    since,
-  }: { form?: string; staffId?: string; since?: number },
+  { form, staffId, since }: { form?: string; staffId?: string; since?: number },
 ): LibraryNarrowing | null {
   const narrowed: LibraryNarrowing = { any: false }
   // A number that is no instant (a hand-edited link) narrows nothing.
@@ -456,15 +460,13 @@ function libraryRows(
   if (sort === 'updated') {
     if (author) {
       return reports
-        .withIndex(
-          'by_businessId_and_authorMembershipId_and_updatedAt',
-          (q) =>
-            since === undefined
-              ? q.eq('businessId', businessId).eq('authorMembershipId', author)
-              : q
-                  .eq('businessId', businessId)
-                  .eq('authorMembershipId', author)
-                  .gte('updatedAt', since),
+        .withIndex('by_businessId_and_authorMembershipId_and_updatedAt', (q) =>
+          since === undefined
+            ? q.eq('businessId', businessId).eq('authorMembershipId', author)
+            : q
+                .eq('businessId', businessId)
+                .eq('authorMembershipId', author)
+                .gte('updatedAt', since),
         )
         .order(order)
     }
@@ -609,7 +611,9 @@ export const list = query({
     // Visibility is applied after the page is drawn, as it is for notes: a
     // subcontractor's page can come back short, which the paginator handles,
     // and the alternative is an index per membership.
-    const visible = page.page.filter((r) => reportReadable(listScope, actor.real._id, r))
+    const visible = page.page.filter((r) =>
+      reportReadable(listScope, actor.real._id, r),
+    )
 
     return { ...page, page: await decorate(ctx, visible) }
   },
@@ -775,10 +779,7 @@ export async function decorate(ctx: QueryCtx, rows: Array<Doc<'reports'>>) {
  * Leaner than `decorate` — no property or client read per row — for a caller
  * that already knows whose reports these are (the client sheet).
  */
-export async function reportChips(
-  ctx: QueryCtx,
-  rows: Array<Doc<'reports'>>,
-) {
+export async function reportChips(ctx: QueryCtx, rows: Array<Doc<'reports'>>) {
   const snapshotIds = [
     ...new Set(
       rows
@@ -797,8 +798,7 @@ export async function reportChips(
   return Promise.all(
     rows.map(async (r) => ({
       ...summarise(r),
-      templateName: (await templateDisplay(ctx, r, snapshotNames))
-        .templateName,
+      templateName: (await templateDisplay(ctx, r, snapshotNames)).templateName,
       superseded:
         r.supersededByReportId !== undefined &&
         listed.has(r.supersededByReportId),
@@ -869,7 +869,8 @@ export const counts = query({
         else counted.finalised += 1
       }
     }
-    const limit = authors === null ? COUNT_LIMIT : perAuthorLimit(authors.length)
+    const limit =
+      authors === null ? COUNT_LIMIT : perAuthorLimit(authors.length)
     return {
       ...counted,
       capped: batches.some((rows) => rows.length === limit),
@@ -948,7 +949,9 @@ export const staleDrafts = query({
             )
           ).flat()
 
-    const mine = rows.filter((r) => reportReadable(listScope, actor.real._id, r))
+    const mine = rows.filter((r) =>
+      reportReadable(listScope, actor.real._id, r),
+    )
     return {
       count: mine.length,
       /** The one to open, which is the oldest — it is the most forgotten. */
@@ -1050,7 +1053,9 @@ async function templateDisplay(
  * secret from the person writing it. Everyone else is a name. The frozen
  * snapshot `finalise` writes is built separately and is untouched by this.
  */
-function rosterFor<T extends RosterEntry & { facts?: Record<string, string | undefined> }>(
+function rosterFor<
+  T extends RosterEntry & { facts?: Record<string, string | undefined> },
+>(
   env: ActorEnvelope,
   snapshot: ReportContextSnapshot,
   roster: Array<T>,
@@ -1089,7 +1094,9 @@ export const get = query({
     // way is linked instead of offered twice.
     const correctable =
       report.status === 'finalised' && report.supersededByReportId === undefined
-    const openAmendment = correctable ? await openAmendmentOf(ctx, report) : null
+    const openAmendment = correctable
+      ? await openAmendmentOf(ctx, report)
+      : null
 
     return {
       ...(await projectReport(ctx, report, env)),
@@ -1110,6 +1117,11 @@ export const get = query({
       // to attribute an audit-log entry, and cannot resolve an actor
       // themselves (actions have no `ctx.db`).
       callerMembershipId: env.actor.real._id,
+      // The services it was for, so a finished one can be made the usual
+      // treatment of each (Settings → Job types).
+      jobType: report.jobId
+        ? ((await ctx.db.get(report.jobId))?.jobType ?? null)
+        : null,
     }
   },
 })
@@ -1145,184 +1157,184 @@ async function projectReport(
    * needs every detail the document can print. */
   viewer?: ActorEnvelope,
 ) {
-    const businessId = report.businessId
+  const businessId = report.businessId
 
-    const rawProperty = await ctx.db.get(report.propertyId)
-    const liveProperty = rawProperty && (await withClient(ctx, rawProperty))
-    const author = await ctx.db.get(report.authorMembershipId)
-    const business = await ctx.db.get(businessId)
-    // Only a file the CURRENT painter drew.
-    //
-    // Every caller treats a non-null `pdfUrl` as "no render needed" and skips
-    // the pipeline entirely, so returning a stale one here made
-    // `RENDER_VERSION` dead on arrival: a report that already had a file could
-    // never be redrawn, and a report finalised before the document was
-    // rewritten would show the new document on screen while its PDF tab,
-    // download and email attachment all served the old one — permanently.
-    // Withholding the URL is what sends the caller through `claimPdf`.
-    const pdfUrl =
-      report.pdfStorageId !== undefined &&
-      (report.pdfRenderVersion ?? 0) >= RENDER_VERSION
-        ? await ctx.storage.getUrl(report.pdfStorageId)
-        : null
+  const rawProperty = await ctx.db.get(report.propertyId)
+  const liveProperty = rawProperty && (await withClient(ctx, rawProperty))
+  const author = await ctx.db.get(report.authorMembershipId)
+  const business = await ctx.db.get(businessId)
+  // Only a file the CURRENT painter drew.
+  //
+  // Every caller treats a non-null `pdfUrl` as "no render needed" and skips
+  // the pipeline entirely, so returning a stale one here made
+  // `RENDER_VERSION` dead on arrival: a report that already had a file could
+  // never be redrawn, and a report finalised before the document was
+  // rewritten would show the new document on screen while its PDF tab,
+  // download and email attachment all served the old one — permanently.
+  // Withholding the URL is what sends the caller through `claimPdf`.
+  const pdfUrl =
+    report.pdfStorageId !== undefined &&
+    (report.pdfRenderVersion ?? 0) >= RENDER_VERSION
+      ? await ctx.storage.getUrl(report.pdfStorageId)
+      : null
 
-    const finalised = report.status === 'finalised'
+  const finalised = report.status === 'finalised'
 
-    // The wording this report was signed against — for EVERY kind, not just
-    // custom. A missing snapshot falls back to the revision the report was
-    // written against rather than failing: a row finalised before the backfill
-    // ran must still open.
-    const templateSnapshot =
-      finalised && report.templateSnapshotId
-        ? await ctx.db.get(report.templateSnapshotId)
-        : null
+  // The wording this report was signed against — for EVERY kind, not just
+  // custom. A missing snapshot falls back to the revision the report was
+  // written against rather than failing: a row finalised before the backfill
+  // ran must still open.
+  const templateSnapshot =
+    finalised && report.templateSnapshotId
+      ? await ctx.db.get(report.templateSnapshotId)
+      : null
 
-    // `null` for a built-in template. For a custom one, the **live** published
-    // doc while still a draft — nothing is legally binding yet, and picking up
-    // a concurrent edit to the template is fine — and nothing once finalised,
-    // because the frozen `templateSnapshot` above is what a signed document
-    // prints. Finalise refuses a custom report it cannot freeze, so the live
-    // fallback for a finalised one is only ever reached by a row finalised
-    // before snapshots existed, which would otherwise not open at all.
-    const customTemplate =
-      report.template !== 'custom' || templateSnapshot
-        ? null
-        : report.customTemplateId
-          ? publishedOnly(await ctx.db.get(report.customTemplateId))
-          : null
-
-    // What the document prints from records. Frozen once signed, when the
-    // freeze exists; live otherwise — which is what a report finalised before
-    // snapshots existed has always done.
-    const frozen = finalised ? report.contextSnapshot : undefined
-    const live = frozen
+  // `null` for a built-in template. For a custom one, the **live** published
+  // doc while still a draft — nothing is legally binding yet, and picking up
+  // a concurrent edit to the template is fine — and nothing once finalised,
+  // because the frozen `templateSnapshot` above is what a signed document
+  // prints. Finalise refuses a custom report it cannot freeze, so the live
+  // fallback for a finalised one is only ever reached by a row finalised
+  // before snapshots existed, which would otherwise not open at all.
+  const customTemplate =
+    report.template !== 'custom' || templateSnapshot
       ? null
-      : await buildReportContext(
-          ctx,
-          report,
-          (report.data ?? {}) as Record<string, unknown>,
-        )
-    const contextSnapshot = frozen ?? live!.snapshot
-    const roster = viewer
-      ? rosterFor(viewer, contextSnapshot, live?.roster ?? [])
-      : (live?.roster ?? [])
+      : report.customTemplateId
+        ? publishedOnly(await ctx.db.get(report.customTemplateId))
+        : null
 
-    // The painter-facing record fields are overlaid from the freeze too: the
-    // document's property block, header and filename read these, and freezing
-    // only `context` would still let a renamed client rewrite a signed PDF's
-    // header.
-    const property =
-      liveProperty &&
-      (frozen?.property
-        ? {
-            ...liveProperty,
-            addressLine: frozen.property.addressLine,
-            suburb: frozen.property.suburb,
-            state: frozen.property.state,
-            postcode: frozen.property.postcode,
-            client: liveProperty.client && {
-              ...liveProperty.client,
-              name: frozen.client?.name ?? liveProperty.client.name,
-            },
-          }
-        : liveProperty)
-    const businessFacts = frozen?.business ?? contextSnapshot.business
-    const logoStorageId = frozen
-      ? frozen.business?.logoStorageId
-      : business?.logoStorageId
-    const logoUrl = logoStorageId ? await ctx.storage.getUrl(logoStorageId) : null
+  // What the document prints from records. Frozen once signed, when the
+  // freeze exists; live otherwise — which is what a report finalised before
+  // snapshots existed has always done.
+  const frozen = finalised ? report.contextSnapshot : undefined
+  const live = frozen
+    ? null
+    : await buildReportContext(
+        ctx,
+        report,
+        (report.data ?? {}) as Record<string, unknown>,
+      )
+  const contextSnapshot = frozen ?? live!.snapshot
+  const roster = viewer
+    ? rosterFor(viewer, contextSnapshot, live?.roster ?? [])
+    : (live?.roster ?? [])
 
-    return {
-      ...report,
-      // Without its logo's file id, which every reader would otherwise hold
-      // (`withoutLogoFile`); the document has the logo as `logoUrl` below.
-      ...(report.contextSnapshot
-        ? {
-            contextSnapshot: {
-              ...report.contextSnapshot,
-              business:
-                report.contextSnapshot.business &&
-                withoutLogoFile(report.contextSnapshot.business),
-            },
-          }
-        : {}),
-      signatureSlots: withoutImages(report.signatureSlots),
-      property,
-      customTemplate,
-      templateSnapshot,
-      /** The records this document prints from and never asks about. */
-      context: {
-        ...toPresentContext(contextSnapshot, finalised ? undefined : roster),
-        // The images themselves, so the document draws the signature rather
-        // than describing it. Resolved here rather than in a second query
-        // because both painters read this one context.
-        signatureUrls: await resolveSignatureUrls(ctx, report),
-      },
-      /**
-       * The team a `member` field can name, for the picker. Active members
-       * only; empty for a form that names nobody, and for a signed report.
-       */
-      roster: finalised
-        ? []
-        : roster
-            .filter((m) => m.status === 'active')
-            .map((m) => ({ id: m._id, name: m.printed })),
-      /**
-       * The business's own option lists, for a report still being filled in.
-       * `null` once signed: its lists were frozen with its wording.
-       */
-      optionSets: finalised ? null : await loadOverrides(ctx, businessId),
-      /**
-       * The business's own cover wording and signing rule. `null` once
-       * signed: a finalised report's chrome was frozen with its wording, and
-       * an owner renaming the form next year must not relabel a document
-       * someone already received.
-       */
-      settings: finalised
-        ? null
-        : await settingsFor(ctx, businessId, templateRefOf(report)),
-      /**
-       * Whether this draft was written against a superseded form, and what the
-       * technician can do about it: carry the answers across, or start again
-       * where the questions no longer correspond.
-       */
-      upgrade: finalised ? null : upgradeFor(report),
-      // Present only while the stored file is one the current painter drew;
-      // null sends the caller to `reportPdf.generate`, which claims the work
-      // and redraws it. See `RENDER_VERSION`.
-      pdfUrl,
-      author: author && {
-        _id: author._id,
-        // The name the document's footer prints, frozen at finalise.
-        name: contextSnapshot.author.name,
-        licenceNumber: frozen
-          ? frozen.author.licenceNumber
-          : author.licenceNumber,
-        colour: author.colour,
-      },
-      businessName: businessFacts?.name ?? business?.name ?? '',
-      /**
-       * Who an email about this report comes from and where replies go —
-       * always the business as it is NOW. The frozen block above is what the
-       * document printed; a reply to a mailbox the business closed is not.
-       */
-      sender: business && { name: business.name, email: business.email },
-      business: businessFacts && {
-        name: businessFacts.name,
-        // Frozen with the rest of the context: a business that rebrands next
-        // year must not rewrite the header of a document it issued this one.
-        tradingName: businessFacts.tradingName,
-        brandName: businessFacts.brandName,
-        website: businessFacts.website,
-        logoUrl,
-        addressLine: businessFacts.addressLine,
-        suburb: businessFacts.suburb,
-        postcode: businessFacts.postcode,
-        phone: businessFacts.phone,
-        email: businessFacts.email,
-        licenceNumber: businessFacts.licenceNumber,
-      },
-    }
+  // The painter-facing record fields are overlaid from the freeze too: the
+  // document's property block, header and filename read these, and freezing
+  // only `context` would still let a renamed client rewrite a signed PDF's
+  // header.
+  const property =
+    liveProperty &&
+    (frozen?.property
+      ? {
+          ...liveProperty,
+          addressLine: frozen.property.addressLine,
+          suburb: frozen.property.suburb,
+          state: frozen.property.state,
+          postcode: frozen.property.postcode,
+          client: liveProperty.client && {
+            ...liveProperty.client,
+            name: frozen.client?.name ?? liveProperty.client.name,
+          },
+        }
+      : liveProperty)
+  const businessFacts = frozen?.business ?? contextSnapshot.business
+  const logoStorageId = frozen
+    ? frozen.business?.logoStorageId
+    : business?.logoStorageId
+  const logoUrl = logoStorageId ? await ctx.storage.getUrl(logoStorageId) : null
+
+  return {
+    ...report,
+    // Without its logo's file id, which every reader would otherwise hold
+    // (`withoutLogoFile`); the document has the logo as `logoUrl` below.
+    ...(report.contextSnapshot
+      ? {
+          contextSnapshot: {
+            ...report.contextSnapshot,
+            business:
+              report.contextSnapshot.business &&
+              withoutLogoFile(report.contextSnapshot.business),
+          },
+        }
+      : {}),
+    signatureSlots: withoutImages(report.signatureSlots),
+    property,
+    customTemplate,
+    templateSnapshot,
+    /** The records this document prints from and never asks about. */
+    context: {
+      ...toPresentContext(contextSnapshot, finalised ? undefined : roster),
+      // The images themselves, so the document draws the signature rather
+      // than describing it. Resolved here rather than in a second query
+      // because both painters read this one context.
+      signatureUrls: await resolveSignatureUrls(ctx, report),
+    },
+    /**
+     * The team a `member` field can name, for the picker. Active members
+     * only; empty for a form that names nobody, and for a signed report.
+     */
+    roster: finalised
+      ? []
+      : roster
+          .filter((m) => m.status === 'active')
+          .map((m) => ({ id: m._id, name: m.printed })),
+    /**
+     * The business's own option lists, for a report still being filled in.
+     * `null` once signed: its lists were frozen with its wording.
+     */
+    optionSets: finalised ? null : await loadOverrides(ctx, businessId),
+    /**
+     * The business's own cover wording and signing rule. `null` once
+     * signed: a finalised report's chrome was frozen with its wording, and
+     * an owner renaming the form next year must not relabel a document
+     * someone already received.
+     */
+    settings: finalised
+      ? null
+      : await settingsFor(ctx, businessId, templateRefOf(report)),
+    /**
+     * Whether this draft was written against a superseded form, and what the
+     * technician can do about it: carry the answers across, or start again
+     * where the questions no longer correspond.
+     */
+    upgrade: finalised ? null : upgradeFor(report),
+    // Present only while the stored file is one the current painter drew;
+    // null sends the caller to `reportPdf.generate`, which claims the work
+    // and redraws it. See `RENDER_VERSION`.
+    pdfUrl,
+    author: author && {
+      _id: author._id,
+      // The name the document's footer prints, frozen at finalise.
+      name: contextSnapshot.author.name,
+      licenceNumber: frozen
+        ? frozen.author.licenceNumber
+        : author.licenceNumber,
+      colour: author.colour,
+    },
+    businessName: businessFacts?.name ?? business?.name ?? '',
+    /**
+     * Who an email about this report comes from and where replies go —
+     * always the business as it is NOW. The frozen block above is what the
+     * document printed; a reply to a mailbox the business closed is not.
+     */
+    sender: business && { name: business.name, email: business.email },
+    business: businessFacts && {
+      name: businessFacts.name,
+      // Frozen with the rest of the context: a business that rebrands next
+      // year must not rewrite the header of a document it issued this one.
+      tradingName: businessFacts.tradingName,
+      brandName: businessFacts.brandName,
+      website: businessFacts.website,
+      logoUrl,
+      addressLine: businessFacts.addressLine,
+      suburb: businessFacts.suburb,
+      postcode: businessFacts.postcode,
+      phone: businessFacts.phone,
+      email: businessFacts.email,
+      licenceNumber: businessFacts.licenceNumber,
+    },
+  }
 }
 
 /**
@@ -1397,7 +1409,9 @@ export const photosForRender = internalQuery({
     return {
       gallery,
       slots: Object.fromEntries(
-        slotEntries.filter((entry): entry is [string, string] => entry[1] !== null),
+        slotEntries.filter(
+          (entry): entry is [string, string] => entry[1] !== null,
+        ),
       ),
     }
   },
@@ -1411,7 +1425,10 @@ export const photosForRender = internalQuery({
 const SWITCHABLE: ReadonlySet<TemplateId> = new Set(['serviceReport'])
 
 export function upgradeFor(
-  report: Pick<Doc<'reports'>, 'template' | 'templateVersion' | 'supersedesReportId'>,
+  report: Pick<
+    Doc<'reports'>,
+    'template' | 'templateVersion' | 'supersedesReportId'
+  >,
 ): 'switch' | 'restart' | null {
   if (report.template === 'custom') return null
   // A correction stays on the form its original was signed on: it says the
@@ -1514,7 +1531,11 @@ export const attachSignature = mutation({
   ) => {
     // A signature attests to a document's contents at a moment in time. Once
     // locked, it must not be possible to attach a different one.
-    const { env, report } = await requireEditableReport(ctx, businessId, reportId)
+    const { env, report } = await requireEditableReport(
+      ctx,
+      businessId,
+      reportId,
+    )
     if (templateVersion !== undefined) {
       requireSameVersion(report, templateVersion)
     }
@@ -1762,7 +1783,16 @@ export const addGalleryPhoto = mutation({
   },
   handler: async (
     ctx,
-    { businessId, reportId, fieldKey, storageId, caption, width, height, bytes },
+    {
+      businessId,
+      reportId,
+      fieldKey,
+      storageId,
+      caption,
+      width,
+      height,
+      bytes,
+    },
   ) => {
     await requireEditableReport(ctx, businessId, reportId)
 
@@ -2005,8 +2035,13 @@ async function seedNewReport(
   },
 ): Promise<{
   data: Record<string, unknown>
-  prefill: Record<string, { source: 'forecast' | 'scheduled' | 'lastVisit' | 'history' }>
-  fetchWeather: { state: string; suburb: string; postcode: string; dayKey: string } | null
+  prefill: PrefillMap
+  fetchWeather: {
+    state: string
+    suburb: string
+    postcode: string
+    dayKey: string
+  } | null
 }> {
   const business = await ctx.db.get(args.businessId)
   if (!business) return { data: args.given, prefill: {}, fetchWeather: null }
@@ -2016,7 +2051,11 @@ async function seedNewReport(
   // business, or at another address, seeds nothing.
   const job = args.jobId ? await ctx.db.get(args.jobId) : null
   const usableJob =
-    job && job.businessId === args.businessId && job.propertyId === args.propertyId ? job : null
+    job &&
+    job.businessId === args.businessId &&
+    job.propertyId === args.propertyId
+      ? job
+      : null
 
   const property = await ctx.db.get(args.propertyId)
   const client = property ? await ctx.db.get(property.clientId) : null
@@ -2024,18 +2063,33 @@ async function seedNewReport(
   const template = await templateForNewReport(ctx, args)
   if (!template) return { data: args.given, prefill: {}, fetchWeather: null }
 
-  const dayKey = usableJob ? dayKeyOf(usableJob.scheduledAt, timezone) : undefined
-  const forecast = property && dayKey ? await cachedForecast(ctx, property, dayKey, timezone) : null
+  const dayKey = usableJob
+    ? dayKeyOf(usableJob.scheduledAt, timezone)
+    : undefined
+  const forecast =
+    property && dayKey
+      ? await cachedForecast(ctx, property, dayKey, timezone)
+      : null
 
+  const jobTypes = usableJob
+    ? await loadJobTypes(ctx, args.businessId)
+    : undefined
   const { data, prefill } = seedFromContext(
     template,
     {
       today: todayKeyInZone(timezone),
       jobDate: dayKey,
-      startedTime: usableJob?.startedAt ? timeKeyOf(usableJob.startedAt, timezone) : undefined,
-      scheduledTime: usableJob ? timeKeyOf(usableJob.scheduledAt, timezone) : undefined,
+      startedTime: usableJob?.startedAt
+        ? timeKeyOf(usableJob.startedAt, timezone)
+        : undefined,
+      scheduledTime: usableJob
+        ? timeKeyOf(usableJob.scheduledAt, timezone)
+        : undefined,
       jobType: usableJob?.jobType,
-      jobTypes: usableJob ? await loadJobTypes(ctx, args.businessId) : undefined,
+      jobTypes,
+      usual: usableJob
+        ? usualForJobType(usableJob.jobType, jobTypes ?? [])
+        : undefined,
       clientEmail: client?.email ?? null,
       // Whoever is writing it, when they are on the job — Kevin writing up a
       // visit he was also going on starts on his own name and licence, which
@@ -2063,8 +2117,16 @@ async function seedNewReport(
     // in when it lands. A suggestion arriving a second late is fine — it is a
     // suggestion — and waiting on a third-party API to start a report is not.
     fetchWeather:
-      property && dayKey && !forecast && withinForecastWindow(dayKey, todayKeyInZone(timezone))
-        ? { state: property.state, suburb: property.suburb, postcode: property.postcode, dayKey }
+      property &&
+      dayKey &&
+      !forecast &&
+      withinForecastWindow(dayKey, todayKeyInZone(timezone))
+        ? {
+            state: property.state,
+            suburb: property.suburb,
+            postcode: property.postcode,
+            dayKey,
+          }
         : null,
   }
 }
@@ -2118,7 +2180,9 @@ export async function insertNewDraft(
     legalBasis: args.legalBasis,
     status: 'draft',
     data: seeded.data,
-    ...(Object.keys(seeded.prefill).length > 0 ? { prefill: seeded.prefill } : {}),
+    ...(Object.keys(seeded.prefill).length > 0
+      ? { prefill: seeded.prefill }
+      : {}),
     photoIds: [],
     // Stamped server-side, never accepted as an argument: which revision a
     // report was written against is a fact about the deployment, not a
@@ -2173,7 +2237,11 @@ function forCaller(
 /** The template a report about to be created will be filled against. */
 async function templateForNewReport(
   ctx: MutationCtx,
-  args: { businessId: Id<'businesses'>; template: TemplateId | 'custom'; customTemplateId?: Id<'customReportTemplates'> },
+  args: {
+    businessId: Id<'businesses'>
+    template: TemplateId | 'custom'
+    customTemplateId?: Id<'customReportTemplates'>
+  },
 ) {
   const optionSets = await loadOverrides(ctx, args.businessId)
   if (args.template !== 'custom') {
@@ -2187,7 +2255,9 @@ async function templateForNewReport(
       status: 'draft',
     })
   }
-  const custom = args.customTemplateId ? await ctx.db.get(args.customTemplateId) : null
+  const custom = args.customTemplateId
+    ? await ctx.db.get(args.customTemplateId)
+    : null
   if (!custom) return null
   return resolveReportTemplate({
     template: 'custom',
@@ -2214,7 +2284,9 @@ async function cachedForecast(
   const row = await ctx.db
     .query('weatherCache')
     .withIndex('by_suburb_day', (q) =>
-      q.eq('suburbKey', suburbKeyOf(property.suburb, property.postcode)).eq('dayKey', dayKey),
+      q
+        .eq('suburbKey', suburbKeyOf(property.suburb, property.postcode))
+        .eq('dayKey', dayKey),
     )
     .unique()
   // The rest of a day is not the day's weather: left to be fetched whole.
@@ -2298,7 +2370,8 @@ export const create = mutation({
       jobId: args.jobId,
       authorMembershipId: by.authorMembershipId,
       template: args.template,
-      customTemplateId: args.template === 'custom' ? args.customTemplateId : undefined,
+      customTemplateId:
+        args.template === 'custom' ? args.customTemplateId : undefined,
       legalBasis: args.legalBasis,
       given: (args.data ?? {}) as Record<string, unknown>,
       showsSuggestions: args.suggestions === true,
@@ -2352,7 +2425,10 @@ export const applyWeatherSuggestion = internalMutation({
     const business = await ctx.db.get(report.businessId)
     const { data: seeded, prefill } = seedFromContext(
       template,
-      { today: todayKeyInZone(business?.timezone ?? 'Australia/Perth'), forecast },
+      {
+        today: todayKeyInZone(business?.timezone ?? 'Australia/Perth'),
+        forecast,
+      },
       data,
     )
     if (Object.keys(seeded).length === 0) return
@@ -2450,8 +2526,7 @@ async function lastVisitSource(
   // a van for a fortnight and finalised last week is the more recent visit,
   // however old its first keystroke.
   return candidates.reduce<Doc<'reports'> | null>(
-    (best, row) =>
-      best === null || visitAt(row) > visitAt(best) ? row : best,
+    (best, row) => (best === null || visitAt(row) > visitAt(best) ? row : best),
     null,
   )
 }
@@ -2479,10 +2554,21 @@ async function carryOverFor(
     signedSlots: Object.keys(draft.signatureSlots ?? {}),
   })
 
+  // A service's usual treatment not yet confirmed is a guess about the job
+  // type; last visit's is about this house, so it replaces it (D5).
+  const replaceable = new Set(
+    Object.entries(draft.prefill ?? {})
+      .filter(
+        ([, entry]) =>
+          entry.source === 'usual' && entry.confirmedAt === undefined,
+      )
+      .map(([key]) => key),
+  )
   return carryOverFrom(
     template,
     (previous.data ?? {}) as Record<string, unknown>,
     (draft.data ?? {}) as Record<string, unknown>,
+    replaceable,
   )
 }
 
@@ -2533,7 +2619,11 @@ export const copyFromLastVisit = mutation({
     fromReportId: v.id('reports'),
   },
   handler: async (ctx, { businessId, reportId, fromReportId }) => {
-    const { env, report } = await requireEditableReport(ctx, businessId, reportId)
+    const { env, report } = await requireEditableReport(
+      ctx,
+      businessId,
+      reportId,
+    )
     // Whether the caller may reach the report being copied FROM is a question
     // for the scope — the write actor's, because this is a write, and the read
     // scope carries the legacy view-as lens that must never reach one.
@@ -3208,13 +3298,16 @@ export async function amendReport(
       await ctx.db.insert('reportPhotos', { ...rest, reportId: amendmentId })
     }
 
-
     await recordAudit(ctx, by, {
       businessId,
       action: 'report.amend',
       entityType: 'reports',
       entityId: amendmentId,
-      meta: { supersedes: original._id, reportNumber: original.reportNumber, reason: explanation },
+      meta: {
+        supersedes: original._id,
+        reportNumber: original.reportNumber,
+        reason: explanation,
+      },
       at: now,
     })
 
@@ -3265,7 +3358,10 @@ export const softDelete = mutation({
     // and deleting part of a number is the state this exists to avoid.
     if (family.length >= MAX_FAMILY) throw new ConvexError('TOO_MANY_VERSIONS')
     for (const member of family) {
-      await ctx.db.patch(member._id, { deletedAt: now, deletedWith: report._id })
+      await ctx.db.patch(member._id, {
+        deletedAt: now,
+        deletedWith: report._id,
+      })
     }
     for (const row of [report, ...family]) {
       await stopQueuedDeliveries(ctx, row)
@@ -3306,9 +3402,19 @@ export const restore = mutation({
 
     const family = await takenWith(ctx, report)
     for (const member of family) {
-      await ctx.db.patch(member._id, { deletedAt: undefined, deletedWith: undefined })
+      await ctx.db.patch(member._id, {
+        deletedAt: undefined,
+        deletedWith: undefined,
+      })
     }
-    await recordSignedRetirement(ctx, env, report, family, 'report.restore', now)
+    await recordSignedRetirement(
+      ctx,
+      env,
+      report,
+      family,
+      'report.restore',
+      now,
+    )
   },
 })
 
@@ -3336,7 +3442,14 @@ export const remove = mutation({
     await purgeReport(ctx, report)
     // Kept after the report is gone: who threw a signed record away, and
     // when, is the one thing about it the business can still be asked.
-    await recordSignedRetirement(ctx, env, report, family, 'report.purge', Date.now())
+    await recordSignedRetirement(
+      ctx,
+      env,
+      report,
+      family,
+      'report.purge',
+      Date.now(),
+    )
   },
 })
 
@@ -3368,12 +3481,17 @@ async function requireDeletable(
 ): Promise<{ env: WriteEnvelope; report: Doc<'reports'> }> {
   const env = await requireWriteActor(ctx, businessId)
   const found = await ctx.db.get(reportId)
-  if (!found || found.businessId !== businessId) throw new ConvexError('NOT_FOUND')
+  if (!found || found.businessId !== businessId)
+    throw new ConvexError('NOT_FOUND')
   const report =
-    found.deletedWith !== undefined ? await ctx.db.get(found.deletedWith) : found
-  if (!report || report.businessId !== businessId) throw new ConvexError('NOT_FOUND')
+    found.deletedWith !== undefined
+      ? await ctx.db.get(found.deletedWith)
+      : found
+  if (!report || report.businessId !== businessId)
+    throw new ConvexError('NOT_FOUND')
   if (report.status === 'finalised') {
-    if (!hasCapability(env, 'business.manage')) throw new ConvexError('NO_ACCESS')
+    if (!hasCapability(env, 'business.manage'))
+      throw new ConvexError('NO_ACCESS')
   } else if (!canEditReport(env.actor, reportFactsFrom(report))) {
     throw new ConvexError('NO_ACCESS')
   }
@@ -3413,10 +3531,10 @@ async function familyOf(
     versions.push(row)
     return row
   }
-  for (let row = await take(report.supersedesReportId); row; ) {
+  for (let row = await take(report.supersedesReportId); row;) {
     row = await take(row.supersedesReportId)
   }
-  for (let row = await take(report.supersededByReportId); row; ) {
+  for (let row = await take(report.supersededByReportId); row;) {
     row = await take(row.supersededByReportId)
   }
 
@@ -3609,7 +3727,8 @@ export async function purgeReport(ctx: MutationCtx, report: Doc<'reports'>) {
   if (report.pdfStorageId) files.add(report.pdfStorageId)
   for (const pdf of pdfs) await ctx.db.delete(pdf._id)
   for (const file of files) {
-    if (await ctx.db.system.get('_storage', file)) await ctx.storage.delete(file)
+    if (await ctx.db.system.get('_storage', file))
+      await ctx.storage.delete(file)
   }
 
   await ctx.db.delete(report._id)
@@ -3624,7 +3743,9 @@ export const purgeExpired = internalMutation({
     const cutoff = Date.now() - TRASH_RETENTION_MS
     const batch = await ctx.db
       .query('reports')
-      .withIndex('by_deletedAt', (q) => q.gt('deletedAt', 0).lt('deletedAt', cutoff))
+      .withIndex('by_deletedAt', (q) =>
+        q.gt('deletedAt', 0).lt('deletedAt', cutoff),
+      )
       // A draft in the Recycle bin with its client, site or job goes when
       // they do, not on its own clock (convex/bin.ts).
       .filter((q) => q.eq(q.field('binEntryId'), undefined))
@@ -3635,7 +3756,10 @@ export const purgeExpired = internalMutation({
       // `deletedAt`, so they come due on the same night. One in the trash
       // with no such record got there some other way, and a record is never
       // purged on a guess — it goes back to the list, as it always did.
-      if (report.status === 'finalised' && !(await deletedOnPurpose(ctx, report))) {
+      if (
+        report.status === 'finalised' &&
+        !(await deletedOnPurpose(ctx, report))
+      ) {
         await ctx.db.patch(report._id, {
           deletedAt: undefined,
           deletedWith: undefined,
@@ -3681,7 +3805,8 @@ export async function restoredDraftPatch(
   if (draft.supersedesReportId === undefined) return null
   const original = await ctx.db.get(draft.supersedesReportId)
   if (original && original.deletedAt === undefined) return null
-  const root = original && (await ctx.db.get(original.deletedWith ?? original._id))
+  const root =
+    original && (await ctx.db.get(original.deletedWith ?? original._id))
   if (!root || root.deletedAt === undefined) {
     // Deleted for good: it waits in Recently Deleted on its own, where it
     // cannot be restored (ORIGINAL_DELETED), until its own time is up.
@@ -3726,7 +3851,11 @@ export const claimPdf = internalMutation({
     { reportId },
   ): Promise<
     | { claimed: true }
-    | { claimed: false; storageId?: Id<'_storage'>; reason: 'ready' | 'busy' | 'gone' }
+    | {
+        claimed: false
+        storageId?: Id<'_storage'>
+        reason: 'ready' | 'busy' | 'gone'
+      }
   > => {
     const report = await ctx.db.get(reportId)
     if (!report || report.status !== 'finalised') {

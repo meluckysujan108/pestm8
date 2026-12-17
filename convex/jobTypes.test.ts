@@ -1387,3 +1387,63 @@ describe('making a built-in your own', () => {
     ).rejects.toThrow()
   })
 })
+
+describe('a service’s usual treatment', () => {
+  const GPC = {
+    treatments: ['General Pest Control'],
+    products: ['Biflex Ultra (100 g/L Bifenthrin)'],
+    quantities: ['100ml/10L'],
+    methods: ['Hand Compression Sprayer'],
+  }
+  const setUsual = (s: Setup, rows: Array<typeof GPC>, who = s.owner) =>
+    who.as.mutation(api.jobTypes.setUsualTreatment, {
+      businessId: s.businessId,
+      name: 'general pest control',
+      rows,
+    })
+
+  test('is the owner’s to set, and every member reads it on the list', async () => {
+    const s = await setup()
+    await expect(setUsual(s, [GPC], s.kevin)).rejects.toThrow()
+    await setUsual(s, [GPC, { ...GPC }])
+    const gpc = (await list(s, s.kevin)).find(
+      (e) => e.name === 'General Pest Control',
+    )
+    expect(gpc?.usual).toEqual([GPC])
+    // The first change makes the built-in nine the business's own.
+    expect((await list(s)).length).toBe(DEFAULT_JOB_TYPES.length)
+  })
+
+  test('no rows clears it', async () => {
+    const s = await setup()
+    await setUsual(s, [GPC])
+    await setUsual(s, [])
+    const gpc = (await list(s)).find((e) => e.name === 'General Pest Control')
+    expect(gpc?.usual).toBeUndefined()
+  })
+
+  test('starts a new report for the service, as a suggestion to confirm', async () => {
+    const s = await setup()
+    await setUsual(s, [GPC])
+    const jobId = await book(s, 'General Pest Control', 0)
+    const reportId = await s.owner.as.mutation(api.reports.create, {
+      businessId: s.businessId,
+      propertyId: s.propertyId,
+      jobId,
+      template: 'serviceReport',
+      legalBasis: 'APVMA',
+      data: {},
+      suggestions: true,
+    })
+    const report = await s.t.run((ctx) => ctx.db.get(reportId))
+    const rows = report!.data.treatments as Array<Record<string, unknown>>
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      treatment: GPC.treatments,
+      product: GPC.products,
+      quantity: GPC.quantities,
+      method: GPC.methods,
+    })
+    expect(report!.prefill?.treatments).toEqual({ source: 'usual' })
+  })
+})

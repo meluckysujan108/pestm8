@@ -37,7 +37,25 @@ export const JOB_TYPES_MANAGE = {
     type('Bait Stations', 'custom', 4, 0, true, 'ct_rodent'),
     type('Bed Bugs', 'none', 0, 0, false),
     type('Cockroaches', 'serviceReport', 21, 2),
-    type('General Pest Control', 'serviceReport', 38, 4),
+    {
+      ...type('General Pest Control', 'serviceReport', 38, 4),
+      // Terence's most common mix, in 37 of 112 reports (prod, 17 Dec 2026).
+      usual: [
+        {
+          treatments: ['General Pest Control'],
+          products: [
+            'Biflex Ultra (100 g/L Bifenthrin)',
+            'Seclira WSG (400 g/kg DINOTEFURAN)',
+            'Sumilarv IGR (20 g/L PYRIPROXYFEN)',
+          ],
+          quantities: ['100ml/10L', '20ml/2L'],
+          methods: [
+            'Hand Held Battery Operated Sprayer',
+            'Hand Compression Sprayer',
+          ],
+        },
+      ],
+    },
     type('Possum Exclusion', 'custom', 0, 0, true, 'ct_possum'),
     type('Rodents', 'serviceReport', 0),
     type('Spiders', 'serviceReport', 1),

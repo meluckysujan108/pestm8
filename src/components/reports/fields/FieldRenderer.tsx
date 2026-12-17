@@ -88,7 +88,9 @@ export function FieldRenderer({
         // set the width of the whole form instead, and the page scrolled
         // sideways as soon as a long product was picked.
         <fieldset className="flex min-w-0 flex-col gap-1.5">
-          <legend className={captionHidden ? 'sr-only' : 'section-label mb-1.5'}>
+          <legend
+            className={captionHidden ? 'sr-only' : 'section-label mb-1.5'}
+          >
             {caption}
           </legend>
           {control}
@@ -125,6 +127,7 @@ const SUGGESTION_WORDING: Record<SuggestionSource, string> = {
   scheduled: 'From the booking — check it before you finalise',
   lastVisit: 'From the last visit — check it before you finalise',
   history: 'From previous reports — check it before you finalise',
+  usual: 'Your usual for this service — check it before you finalise',
 }
 
 function SuggestedChip({ source }: { source: SuggestionSource }) {

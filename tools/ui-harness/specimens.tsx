@@ -193,6 +193,12 @@ import type {
   Segment,
 } from '#/components/reports/ReportsLibrary'
 import { getTemplate } from '#/lib/reportTemplates'
+import {
+  treatmentTableOf,
+  usualRowsForTable,
+} from '#/lib/reportTemplates/usualTreatment'
+import { FieldRenderer } from '#/components/reports/fields/FieldRenderer'
+import { JOB_TYPES_MANAGE } from './jobTypeFixtures'
 import { resolveReportTemplate } from '#/lib/reportTemplates/resolve'
 import { SHEET_BODY, Sheet, SheetShell } from '#/components/primitives/Sheet'
 import { Segmented } from '#/components/primitives/Segmented'
@@ -4804,6 +4810,34 @@ function YesNoSpecimen() {
   )
 }
 
+/**
+ * A new General Pest Control report's treatment table, started from the
+ * service's usual treatment: marked as a suggestion until it is passed.
+ */
+function UsualSuggestedSpecimen() {
+  const table = treatmentTableOf(getTemplate('serviceReport'))!
+  const gpc = JOB_TYPES_MANAGE.types.find(
+    (type) => type.name === 'General Pest Control',
+  )
+  const usual = gpc && 'usual' in gpc ? gpc.usual : []
+  const [rows, setRows] = useState<unknown>(() =>
+    usualRowsForTable(table, usual),
+  )
+  return (
+    <Phone>
+      <div className="p-4">
+        <FieldRenderer
+          field={table}
+          value={rows}
+          onChange={setRows}
+          photoContext={{ businessId: 'b' as never, reportId: 'r' as never }}
+          suggestion="usual"
+        />
+      </div>
+    </Phone>
+  )
+}
+
 /** Settings → Job types, with the real client's services and typed-in ones. */
 function JobTypes() {
   return (
@@ -5536,6 +5570,7 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'letterhead-nologo': () => <Letterhead slug="nologo" />,
   'report-preview': ReportPreviewSpecimen,
   'yes-no': YesNoSpecimen,
+  'usual-suggested': UsualSuggestedSpecimen,
   dock: Dock,
   jobcards: JobCards,
   'jobcard-weather': JobCardWeather,
