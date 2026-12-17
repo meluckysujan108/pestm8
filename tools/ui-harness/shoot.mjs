@@ -2460,6 +2460,21 @@ const PLAN = {
   'yes-no': {},
   'usual-suggested': { full: true },
   'leave-board': { full: true, before: async (p) => p.waitForTimeout(500) },
+  'job-card-on-leave': { before: async (p) => p.waitForTimeout(600) },
+  // Kevin chosen as the lead, on a day of his leave.
+  'newjob-on-leave': {
+    before: async (p) => {
+      await p.waitForTimeout(800)
+      const select = p.locator('select:has(option:has-text("Kevin"))').first()
+      const option = await select
+        .locator('option', { hasText: 'Kevin' })
+        .first()
+        .getAttribute('value')
+      await select.selectOption(option ?? '')
+      await select.scrollIntoViewIfNeeded()
+      await p.waitForTimeout(400)
+    },
+  },
   'settings-leave': { before: async (p) => p.waitForTimeout(500) },
   'settings-leave-add': {
     spec: 'settings-leave',

@@ -320,3 +320,124 @@ describe('Settings → Leave', () => {
     expect(all[0].state).toBe('now')
   })
 })
+
+describe('the days for job lines and the staff picker (R6b)', () => {
+  test('everyone reads who is away on which days, never why', async () => {
+    const s = await setup()
+    const leaveId = await add(s, s.kevin, { first: 2, last: 5, kind: 'sick' })
+    await add(s, s.sam, { first: -3, last: -1 })
+    const forSam = await s.sam.as.query(api.leave.days, {
+      businessId: s.businessId,
+      today: today(),
+    })
+    // Sam's own, ended yesterday, is gone; Kevin's is there, bare.
+    expect(forSam).toEqual([
+      {
+        leaveId,
+        membershipId: s.kevinId,
+        name: expect.any(String),
+        firstDay: day(2),
+        lastDay: day(5),
+        mine: false,
+      },
+    ])
+  })
+
+  test('a cancelled leave is no longer a day away', async () => {
+    const s = await setup()
+    const leaveId = await add(s, s.kevin, { first: 2, last: 5 })
+    await s.kevin.as.mutation(api.leave.cancel, {
+      businessId: s.businessId,
+      leaveId,
+    })
+    expect(
+      await s.owner.as.query(api.leave.days, {
+        businessId: s.businessId,
+        today: today(),
+      }),
+    ).toEqual([])
+  })
+})
+
+describe('everyone else is emailed (R6b, D10)', () => {
+  type LeaveEmail = {
+    to: string
+    mine: boolean
+    kind?: string
+    jobs?: number
+    setByName?: string
+  }
+
+  /** Who a leave was emailed to, and with what, from the queued sends. */
+  async function emailed(s: Setup): Promise<Array<LeaveEmail>> {
+    return s.t.run(async (ctx) => {
+      const rows = await ctx.db.query('accountEmails').collect()
+      const sends = await ctx.db.system.query('_scheduled_functions').collect()
+      return rows
+        .filter((row) => row.kind === 'leaveSet')
+        .map((row) => {
+          const send = sends.find(
+            (job) => (job.args[0] as { emailId?: string }).emailId === row._id,
+          )
+          const facts = (send?.args[0] as { leave: Omit<LeaveEmail, 'to'> })
+            .leave
+          return {
+            to: row.email,
+            mine: facts.mine,
+            ...(facts.kind !== undefined && { kind: facts.kind }),
+            ...(facts.jobs !== undefined && { jobs: facts.jobs }),
+            ...(facts.setByName !== undefined && {
+              setByName: facts.setByName,
+            }),
+          }
+        })
+        .sort((a, b) => a.to.localeCompare(b.to))
+    })
+  }
+
+  test('Kevin sets his: the owner gets the kind and his jobs, Sam neither', async () => {
+    vi.stubEnv('RESEND_API_KEY', 're_test')
+    vi.stubEnv('RESEND_ACCOUNT_FROM_EMAIL', 'noreply@pestm8.com.au')
+    try {
+      vi.useFakeTimers()
+      const s = await setup()
+      await bookFor(s, s.kevinId, 3)
+      await add(s, s.kevin, { first: 2, last: 5, kind: 'sick' })
+      expect(await emailed(s)).toEqual([
+        { to: 'sam@pestm8.test', mine: false },
+        { to: 'terence@pestm8.test', mine: false, kind: 'Sick', jobs: 1 },
+      ])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  test('the owner sets Kevin’s: Kevin is told who did, and the owner isn’t emailed', async () => {
+    vi.stubEnv('RESEND_API_KEY', 're_test')
+    vi.stubEnv('RESEND_ACCOUNT_FROM_EMAIL', 'noreply@pestm8.com.au')
+    try {
+      vi.useFakeTimers()
+      const s = await setup()
+      await add(s, s.owner, { first: 0, last: 1, whose: s.kevinId })
+      const sent = await emailed(s)
+      expect(sent.map((email) => email.to)).toEqual([
+        'kevin@pestm8.test',
+        'sam@pestm8.test',
+      ])
+      expect(sent[0]).toMatchObject({
+        mine: true,
+        kind: 'Holiday',
+        jobs: 0,
+        setByName: expect.any(String),
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  test('nothing is queued where account email isn’t set up', async () => {
+    const s = await setup()
+    await add(s, s.kevin, { first: 2, last: 5 })
+    expect(await emailed(s)).toEqual([])
+  })
+})

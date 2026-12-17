@@ -249,6 +249,9 @@ export const Route = createFileRoute('/$businessSlug/schedule')({
     const news = warm(
       queryClient,
       rq.leaveBoard(business._id, today),
+      // And the days, for the "on leave this day" line on a card, so it is
+      // there with the card rather than making it taller after.
+      rq.leaveDays(business._id, today),
       ...(owner
         ? [rq.setupGuide(business._id), rq.teamJoins(business._id, joinSince)]
         : []),

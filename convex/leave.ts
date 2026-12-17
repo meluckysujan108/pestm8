@@ -7,8 +7,19 @@ import { requireActor, requireWriteActor } from './lib/actor'
 import type { ActorEnvelope } from './lib/actor'
 import { forSelf, recordAudit } from './lib/audit'
 import { isBinned } from './lib/bin'
-import { addDaysToKey, endOfDayInZone, startOfDayInZone } from './lib/dates'
-import { LEAVE_AHEAD_DAYS, leaveProblem, overlaps } from './lib/leave'
+import {
+  addDaysToKey,
+  dayKeyOf,
+  endOfDayInZone,
+  startOfDayInZone,
+} from './lib/dates'
+import { queueLeaveSet } from './accountEmails'
+import {
+  LEAVE_AHEAD_DAYS,
+  LEAVE_KIND_LABEL,
+  leaveProblem,
+  overlaps,
+} from './lib/leave'
 
 /**
  * Leave (six changes plan, R6a): who is away, set by themselves or by the
@@ -190,6 +201,42 @@ export const board = query({
 })
 
 /**
+ * Everyone's leave from `today` on, as days only — no kind, no note, no job
+ * count — for the "on leave this day" line on a job and the warning in the
+ * staff picker (R6b). Everyone sees who is away (the strip says it too), so
+ * this is the same for every reader.
+ */
+export const days = query({
+  args: { businessId: v.id('businesses'), today: v.string() },
+  handler: async (ctx, { businessId, today }) => {
+    const env = await requireActor(ctx, businessId)
+    const me = env.actor.real._id
+    const open = (
+      await ctx.db
+        .query('leave')
+        .withIndex('by_business_lastDay', (q) =>
+          q.eq('businessId', businessId).gte('lastDay', today),
+        )
+        .take(MAX_OPEN)
+    ).filter((leave) => leave.cancelledAt === undefined)
+    const rows = []
+    for (const leave of open) {
+      const member = await ctx.db.get(leave.membershipId)
+      if (!member || member.status !== 'active') continue
+      rows.push({
+        leaveId: leave._id,
+        membershipId: leave.membershipId,
+        name: await personName(ctx, member),
+        firstDay: leave.firstDay,
+        lastDay: leave.lastDay,
+        mine: leave.membershipId === me,
+      })
+    }
+    return rows.sort((a, b) => a.firstDay.localeCompare(b.firstDay))
+  },
+})
+
+/**
  * Settings → Leave: the reader's own, current and to come, and everyone's
  * for the owner, who may set anyone's (D8). The last few that have ended
  * too, so a mistake is still in sight to put right.
@@ -340,6 +387,25 @@ export const add = mutation({
       meta: { membershipId: whose, firstDay, lastDay },
       at: now,
     })
+
+    // Everyone else is emailed as well as told in the app (R6b, D10).
+    const business = await ctx.db.get(businessId)
+    const leave = await ctx.db.get(leaveId)
+    const setter = await ctx.db.get(env.actor.real._id)
+    if (business && leave && setter) {
+      await queueLeaveSet(ctx, {
+        business,
+        leave,
+        personName: await personName(ctx, member),
+        setBy: setter._id,
+        setByName: await personName(ctx, setter),
+        kindLabel: LEAVE_KIND_LABEL[kind],
+        jobs: (
+          await jobsDuring(ctx, businessId, whose, leave, business.timezone)
+        ).length,
+        today: dayKeyOf(now, business.timezone),
+      })
+    }
     return leaveId
   },
 })

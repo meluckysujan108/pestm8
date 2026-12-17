@@ -20,7 +20,9 @@ import {
   SheetShell,
   useSheetLock,
 } from '#/components/primitives/Sheet'
-import { Camera, Pencil, Repeat, Trash2 } from 'lucide-react'
+import { CalendarOff, Camera, Pencil, Repeat, Trash2 } from 'lucide-react'
+import { awayWords, useAwayOn } from '#/lib/leaveDays'
+import { AwayNote, onLeaveLabel } from './AwayNote'
 import { api } from '../../../convex/_generated/api'
 import { Combobox } from '#/components/primitives/Combobox'
 import { StatusPill } from '#/components/primitives/StatusPill'
@@ -411,6 +413,14 @@ function JobDetailBody({
         | null
         | undefined
     )?.alsoGoing ?? []
+  // Anyone on it on leave that day (R6b), on work still to do: said under
+  // who is going, in red, as on its card. The job stays where it is.
+  const awayHere = useAwayOn(
+    job && ['pending', 'booked', 'recurring'].includes(job.status)
+      ? [job.assignedMembershipId, ...alsoGoingHere.map((p) => p._id)]
+      : [],
+    job ? dayKeyOf(job.scheduledAt, timezone) : '',
+  )
   // Who is doing it, by name: the job carries the person's id and colour, and
   // the roster (read by every member, and open already on the Schedule) their
   // name.
@@ -1065,6 +1075,18 @@ function JobDetailBody({
               </span>
             )}
           </div>
+
+          {awayHere.length > 0 && (
+            <p className="mt-2 flex items-start gap-1.5 text-caption font-semibold text-red-ink">
+              <CalendarOff
+                size={14}
+                strokeWidth={2}
+                aria-hidden
+                className="mt-[2px] shrink-0"
+              />
+              {awayWords(awayHere)} this day
+            </p>
+          )}
 
           {/* Why it can't be changed, beside what can't be: the Edit above
               is gone for both. These used to sit under everything else. */}
@@ -1799,6 +1821,16 @@ function JobEditForm({
   const [workOrder, setWorkOrder] = useState(openedWorkOrder)
   const { options: assignees } = useAssigneeOptions(members)
   const access = useAccess()
+  // Who is on leave on the day it is booked for (R6b): said beside their
+  // name, and under the field. Never a stop.
+  const awayRows = useAwayOn(
+    (members ?? []).map((m) => m._id),
+    date,
+  )
+  const awayThatDay = useMemo(
+    () => new Set<string>(awayRows.map((row) => row.membershipId)),
+    [awayRows],
+  )
   // Who may go beside the lead: whoever this person may book, but not the
   // lead — and whoever is on it already, bookable by them or not, so they
   // can be taken off (the server asks only about someone added).
@@ -1822,11 +1854,18 @@ function JobEditForm({
       ...bookable.map((m) => ({
         value: m._id,
         label: personLabel(m),
-        detail: roleLabel(m.role),
+        detail: awayThatDay.has(m._id) ? 'On leave' : roleLabel(m.role),
       })),
       ...already,
     ]
-  }, [assignees, assignee, openedAlsoGoing, members, job.assignedMembershipId])
+  }, [
+    assignees,
+    assignee,
+    openedAlsoGoing,
+    members,
+    job.assignedMembershipId,
+    awayThatDay,
+  ])
   // Everyone also going as it will be saved: never the lead. Derived rather
   // than pruned when the lead changes, so changing it there and back loses
   // nobody.
@@ -2058,7 +2097,7 @@ function JobEditForm({
           >
                 {leadOptions.map((m) => (
               <option key={m._id} value={m._id}>
-                {personLabel(m)}
+                {onLeaveLabel(personLabel(m), awayThatDay.has(m._id))}
               </option>
             ))}
           </select>
@@ -2082,6 +2121,11 @@ function JobEditForm({
                 alsoGoing={alsoGoingNow}
               />
         )}
+        <AwayNote
+          people={[assignee, ...alsoGoingNow]}
+          dayKey={date}
+          timezone={timezone}
+        />
       </EditField>
 
           {/* Everyone going beside the lead: a job two people work together.
