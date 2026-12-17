@@ -1,3 +1,4 @@
+import { MAX_ALSO, assistsOnly } from '#/lib/reportTemplates/technicians'
 import { useId, useState } from 'react'
 import { Lock } from 'lucide-react'
 import {
@@ -104,11 +105,30 @@ function sourceWord(source: string): string {
 
 export function MemberControl({ field, value, onChange, ctx }: Of<'member'>) {
   const roster = ctx.roster ?? []
+  const also = ctx.also
+  const othersId = useId()
   if (roster.length === 0) {
     return (
       <span className="text-body text-muted">
         No team members to choose from yet.
       </span>
+    )
+  }
+  const ticked = also?.value.filter((id) => id !== value) ?? []
+  // Everyone else this writer may name, and anyone already named whatever
+  // the rule says now: a tick is never hidden from the person who can untick
+  // it.
+  const others = roster.filter(
+    (member) =>
+      member.id !== value &&
+      (member.addable !== false || ticked.includes(member.id)),
+  )
+  const toggle = (id: string) => {
+    if (!also) return
+    also.set(
+      ticked.includes(id)
+        ? ticked.filter((other) => other !== id)
+        : [...ticked, id].slice(0, MAX_ALSO),
     )
   }
   return (
@@ -123,12 +143,52 @@ export function MemberControl({ field, value, onChange, ctx }: Of<'member'>) {
             name={field.key}
             value={member.id}
             checked={value === member.id}
-            onChange={() => onChange(member.id)}
+            onChange={() => {
+              onChange(member.id)
+              // Named now, so no longer beside themselves.
+              if (also && ticked.includes(member.id)) {
+                also.set(ticked.filter((id) => id !== member.id))
+              }
+            }}
             className="size-4 accent-red"
           />
           <span className="text-body text-ink">{member.name}</span>
         </label>
       ))}
+
+      {also && typeof value === 'string' && others.length > 0 && (
+        <span
+          role="group"
+          aria-labelledby={othersId}
+          className="mt-3 flex flex-col gap-1.5"
+        >
+          <span id={othersId} className="section-label">
+            {assistsOnly(field) ? 'Assisted by' : 'Other technicians'}
+          </span>
+          {others.map((member) => (
+            <label
+              key={member.id}
+              className="flex items-center gap-2.5 rounded-xl border border-hairline bg-surface px-3 py-2.5"
+            >
+              <input
+                type="checkbox"
+                checked={ticked.includes(member.id)}
+                disabled={
+                  !ticked.includes(member.id) && ticked.length >= MAX_ALSO
+                }
+                onChange={() => toggle(member.id)}
+                className="size-4 accent-red"
+              />
+              <span className="text-body text-ink">{member.name}</span>
+            </label>
+          ))}
+          <span className="text-caption text-muted">
+            {assistsOnly(field)
+              ? 'Printed under their name. Only they sign.'
+              : 'Each prints with their licence. Only the technician above signs.'}
+          </span>
+        </span>
+      )}
     </span>
   )
 }

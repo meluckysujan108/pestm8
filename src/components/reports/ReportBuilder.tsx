@@ -1,3 +1,8 @@
+import {
+  alsoKey,
+  alsoNamed,
+  firstMemberKey,
+} from '#/lib/reportTemplates/technicians'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { convexQuery, useConvexMutation } from '@convex-dev/react-query'
@@ -116,7 +121,7 @@ export function ReportBuilder({
   /** The business's own cover wording and signing rule for this form. */
   settings?: TemplateSettings | null
   /** The team a `member` field can name. */
-  roster?: Array<{ id: string; name: string }>
+  roster?: Array<{ id: string; name: string; addable?: boolean }>
   /** The records the form prints from. */
   context?: PresentContext | null
   /** Set when this draft was written against wording the business no longer issues. */
@@ -196,6 +201,8 @@ export function ReportBuilder({
   const [data, setData] = useState<Record<string, unknown>>(() =>
     seedData(fieldsOf(template), initialData),
   )
+  // The member field that may name people beside its technician (R5).
+  const alsoFor = useMemo(() => firstMemberKey(fieldsOf(template)), [template])
 
   const [errors, setErrors] = useState<Record<string, string>>({})
 
@@ -932,6 +939,19 @@ export function ReportBuilder({
                         reportId,
                         templateVersion: template.version,
                         roster,
+                        // The people beside the technician, on the form's
+                        // first member field only (R5).
+                        also:
+                          field.key === alsoFor
+                            ? {
+                                value: alsoNamed(data, field.key),
+                                set: (ids) =>
+                                  setData((prev) => ({
+                                    ...prev,
+                                    [alsoKey(field.key)]: ids,
+                                  })),
+                              }
+                            : undefined,
                         usual,
                         remember,
                         phrases,

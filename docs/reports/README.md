@@ -186,6 +186,27 @@ comments, photos and signatures are never carried, because a stale one under a
 signature is worse than a blank: a blank reads as unanswered, "Sunny, 9:15 am"
 reads as observed.
 
+**Several technicians** (six changes plan R5, 17 Dec 2026;
+`src/lib/reportTemplates/technicians.ts`, `convex/lib/reportPeople.ts`). A
+form's first `member` field names the technician, who signs, alone, as before
+(D3); the people who worked beside them are kept in the answers under
+`<key>__also`, a list of membership ids, so autosave, merging, the kept copy
+and amending carry them like any answer, and a phone on an older build leaves
+the list alone. A new report on a job starts with everyone on it (D2): the
+technician as before, everyone else beside them. A Service Report prints each
+with their licence under "Technician's Name"; a certificate or an inspection,
+legally its one licensed person's, prints them as "Assisted by" (D4,
+`assistsOnly`). Only the named technician is checked as a regulated
+document's holder. A writer may add anyone on the report's job or anyone they
+could book (`canDispatchTo`, the rule for "Also going"); anyone else is left
+off on save (`tidyAlso`), and the picker never offers them. Everyone a report
+names other than its author has a `reportPeople` row, kept in step on create,
+save, finalise, amend and form upgrade: they may open it, and their Reports
+list (or the owner's Technician filter for them) adds it, from
+`reports.listNamed`, merged into the pages in order (`src/lib/mergeNamed.ts`).
+Not yet: the list's counts and its search still count the author's reports
+only.
+
 **A service's usual treatment** (Settings → Job types → a service, or a
 finished report's "⋯ → Make this the usual for …"; `jobTypes.usualTreatment`,
 `lib/usualTreatment.ts`). Rows of the four lists a treatment table's columns

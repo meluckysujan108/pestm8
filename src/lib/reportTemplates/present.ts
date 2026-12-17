@@ -1,4 +1,3 @@
-
 import { withLocked } from './choices'
 import type {
   AreaResult,
@@ -40,7 +39,10 @@ export type Presented =
   /** A stored image — a signature, printed rather than described. */
   | { kind: 'image'; url: string; caption?: string }
   /** A labelled sub-list, e.g. each inspected area and its outcome. */
-  | { kind: 'pairs'; pairs: Array<{ label: string; value: string; tone: Tone }> }
+  | {
+      kind: 'pairs'
+      pairs: Array<{ label: string; value: string; tone: Tone }>
+    }
   /** Repeating rows under column headings. */
   | { kind: 'grid'; columns: Array<string>; rows: Array<Array<string>> }
 
@@ -160,7 +162,10 @@ function memberFact(
   memberKey: string,
   ctx: PresentContext | undefined,
 ): string | undefined {
-  const [group, key] = [source.slice(0, source.indexOf('.')), source.slice(source.indexOf('.') + 1)]
+  const [group, key] = [
+    source.slice(0, source.indexOf('.')),
+    source.slice(source.indexOf('.') + 1),
+  ]
   if (group !== 'technician') return derivedValue(source, ctx)
   const chosen = ctx?.answers?.[memberKey]
   if (typeof chosen !== 'string') return undefined
@@ -322,7 +327,9 @@ export function present(
           const inspected = result.status === 'inspected'
           return {
             label: row,
-            value: inspected ? 'Inspected' : `No access — ${result.reason ?? ''}`,
+            value: inspected
+              ? 'Inspected'
+              : `No access — ${result.reason ?? ''}`,
             tone: inspected ? 'default' : 'warn',
           }
         }),
@@ -408,8 +415,8 @@ export function present(
       // prints as nothing — not a blank line in a signed treatment table —
       // whether it reached storage through an old draft or straight from an API
       // caller.
-      const filled = (value as Array<RepeaterRow>).filter((row) =>
-        !isEmptyRow(field.columns, row),
+      const filled = (value as Array<RepeaterRow>).filter(
+        (row) => !isEmptyRow(field.columns, row),
       )
       if (filled.length === 0) return { kind: 'blank' }
       const rows = filled.map((row) =>
@@ -429,9 +436,18 @@ export function present(
 
     case 'member': {
       // Never the raw membership id: an id nobody can resolve prints as an
-      // unanswered row, not as a Convex id on a signed document.
-      const printed = ctx?.roster?.[String(value)]
-      return printed ? { kind: 'text', text: printed } : { kind: 'blank' }
+      // unanswered row, not as a Convex id on a signed document. Several
+      // technicians (`memberAnswer`, R5) print one to a line, each with
+      // their own licence.
+      const ids = Array.isArray(value) ? value.map(String) : [String(value)]
+      const printed = ids.flatMap((id) => {
+        const name = ctx?.roster?.[id]
+        return name ? [name] : []
+      })
+      if (printed.length === 0) return { kind: 'blank' }
+      return printed.length === 1
+        ? { kind: 'text', text: printed[0] }
+        : { kind: 'lines', lines: printed }
     }
 
     case 'emails': {

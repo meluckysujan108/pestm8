@@ -1,3 +1,4 @@
+import { MAX_ALSO, alsoKey } from './technicians'
 import { fieldsOf } from './index'
 import { treatmentsForJobType } from './suggest'
 import type { JobTypeList } from './suggest'
@@ -60,6 +61,11 @@ export type SeedFacts = {
   jobAssigneeMembershipId?: string
   /** Whoever is starting the report, for a `member` field that defaults to them. */
   authorMembershipId?: string
+  /**
+   * Everyone on the job, lead first: the people beside the technician the
+   * form's first `member` field names (`<key>__also`, technicians.ts).
+   */
+  jobPeople?: ReadonlyArray<string>
   /** The forecast for the job's day and suburb, when it is known. */
   forecast?: DayForecast | null
 }
@@ -92,7 +98,31 @@ export function seedFromContext(
     return !(Array.isArray(value) && value.length === 0)
   }
 
+  let firstMember = true
   for (const field of fieldsOf(template)) {
+    if (field.kind === 'member') {
+      const first = firstMember
+      firstMember = false
+      // Everyone else on the job beside whoever it names (D2), once: an
+      // empty list is a choice too, of nobody else.
+      if (
+        first &&
+        field.defaultTo &&
+        existing[alsoKey(field.key)] === undefined
+      ) {
+        const named =
+          existing[field.key] ??
+          (field.defaultTo === 'jobAssignee'
+            ? facts.jobAssigneeMembershipId
+            : facts.authorMembershipId)
+        const others = (facts.jobPeople ?? [])
+          .filter((id) => id !== named)
+          .slice(0, MAX_ALSO)
+        if (typeof named === 'string' && others.length > 0) {
+          data[alsoKey(field.key)] = others
+        }
+      }
+    }
     if (answered(field.key)) continue
 
     switch (field.semantic) {

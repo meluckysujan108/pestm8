@@ -2459,6 +2459,8 @@ const PLAN = {
   // Yes/No by meaning: green, red whichever word, ink with no problem answer.
   'yes-no': {},
   'usual-suggested': { full: true },
+  'report-technicians': { full: true },
+  'report-technicians-inspector': { full: true },
   send: { before: async (p) => p.waitForTimeout(700) },
   // Someone the client's record does not have: marked new, and sent like
   // anyone else.
