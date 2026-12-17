@@ -269,8 +269,9 @@ async function decorate(
         const contactPerson = await contactPersonOfClient(client)
         return {
           ...redactJob(env.caps, job),
-          // The card SHOWS the suburb alone (§2.3: scanning a day wants the
-          // suburb). The street address still rides along for its Map.
+          // The card shows "street, suburb" on one line, the street giving
+          // way first when it is long (Lists and cards in the design guide);
+          // its Map takes both.
           addressLine: property?.addressLine ?? '',
           suburb: property?.suburb ?? '',
           postcode: property?.postcode ?? '',

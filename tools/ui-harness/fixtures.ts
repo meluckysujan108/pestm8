@@ -174,7 +174,8 @@ export const JOBS = [
     scheduledAt: perthToday(15, 30),
     durationMinutes: 60,
     status: 'recurring',
-    addressLine: '31 Railway Pde',
+    // Long, so the card's "…" on the street (never the suburb) is seen.
+    addressLine: 'Unit 12, 1450 Great Eastern Highway',
     suburb: 'Mount Lawley',
     postcode: '6050',
     propertyState: 'WA',
