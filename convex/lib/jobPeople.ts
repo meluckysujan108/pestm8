@@ -339,6 +339,7 @@ export async function reportReadableHere(
   scope: RowScope,
   readerId: Id<'memberships'>,
   report: {
+    _id?: Id<'reports'>
     authorMembershipId: Id<'memberships'>
     jobId?: Id<'jobs'>
     businessId: Id<'businesses'>
@@ -346,6 +347,17 @@ export async function reportReadableHere(
   shared?: ReadonlySet<Id<'jobs'>>,
 ): Promise<boolean> {
   if (reportReadable(scope, readerId, report)) return true
+  // Named on it as having done the work (`reportPeople`): theirs to open,
+  // whoever wrote it — the report lists under their name.
+  if (report._id !== undefined) {
+    const named = await ctx.db
+      .query('reportPeople')
+      .withIndex('by_report_member', (q) =>
+        q.eq('reportId', report._id!).eq('membershipId', readerId),
+      )
+      .first()
+    if (named !== null) return true
+  }
   if (report.jobId === undefined) return false
   if (shared?.has(report.jobId)) return true
   return onReportsJob(ctx, scope, report)

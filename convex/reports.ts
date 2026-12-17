@@ -58,6 +58,7 @@ import {
 import { migrateServiceReportV1 } from '../src/lib/reportTemplates/legacy/serviceReport.migrate'
 import type { DataModel, Doc, Id } from './_generated/dataModel'
 import {
+  canDispatchTo,
   canEditReport,
   canFinaliseReport,
   mergeDraft,
@@ -66,6 +67,12 @@ import {
 } from './lib/capabilities'
 import type { RowScope } from './lib/capabilities'
 import { alsoGoingOf, reportReadableHere } from './lib/jobPeople'
+import {
+  dropReportPeople,
+  everyoneOnJob,
+  syncReportPeople,
+  tidyAlso,
+} from './lib/reportPeople'
 import { reportFactsFrom } from './lib/reportFacts'
 import { factsFromMembership } from './lib/membershipFacts'
 import type { TemplateId } from '../src/lib/reportTemplates'
@@ -618,6 +625,104 @@ export const list = query({
     return { ...page, page: await decorate(ctx, visible) }
   },
 })
+
+/** Most reports naming one person that their list adds: years of a crew's
+ * shared work, newest first. */
+const NAMED_LIMIT = 100
+
+/**
+ * The reports that name a person as having done the work but that someone
+ * else wrote (`reportPeople`, six changes plan R5): what one person's list
+ * adds to its own pages. Bounded and unpaged, so the phone merges them into
+ * the pages in the list's order (`mergeNamed`).
+ *
+ * One person's list: the Technician filter's choice, or the reader's own
+ * where that is all they list. The business's whole list already holds
+ * every report, so it adds nothing. Not in the Recently deleted list, which
+ * is the reader's own deletions.
+ */
+export const listNamed = query({
+  args: {
+    businessId: v.id('businesses'),
+    filter: v.union(
+      v.literal('all'),
+      v.literal('draft'),
+      v.literal('finalised'),
+      v.literal('sent'),
+      v.literal('trash'),
+    ),
+    ...libraryFilterArgs,
+  },
+  handler: async (
+    ctx,
+    { businessId, filter, form, staffId, since, sort, mine },
+  ) => {
+    if (filter === 'trash') return []
+    const env = await requireActor(ctx, businessId)
+    const { actor, listScope, scope } = env
+    const narrowed = narrowLibrary(ctx, { form, staffId, since })
+    if (narrowed === null) return []
+    const own = soleAuthor(env)
+    if (mine === true && own === undefined) return []
+    if (
+      own !== undefined &&
+      narrowed.authorMembershipId !== undefined &&
+      narrowed.authorMembershipId !== own
+    ) {
+      return []
+    }
+    const person =
+      narrowed.authorMembershipId ??
+      (listScope.kind === 'business' ? undefined : actor.real._id)
+    if (person === undefined) return []
+
+    const rows = await ctx.db
+      .query('reportPeople')
+      .withIndex('by_business_member', (q) =>
+        q.eq('businessId', businessId).eq('membershipId', person),
+      )
+      .order('desc')
+      .take(NAMED_LIMIT)
+    const reports = (
+      await Promise.all(rows.map((row) => ctx.db.get(row.reportId)))
+    ).filter(
+      (r): r is Doc<'reports'> =>
+        r !== null &&
+        r.businessId === businessId &&
+        r.deletedAt === undefined &&
+        // Theirs already: their own pages list it.
+        r.authorMembershipId !== person &&
+        inSegment(r, filter) &&
+        (narrowed.template === undefined || r.template === narrowed.template) &&
+        (narrowed.customTemplateId === undefined ||
+          r.customTemplateId === narrowed.customTemplateId) &&
+        (narrowed.since === undefined || r.createdAt >= narrowed.since),
+    )
+    const readable = await Promise.all(
+      reports.map((r) => readableHere(ctx, scope, actor.real._id, r)),
+    )
+    return decorate(
+      ctx,
+      inLibraryOrder(
+        reports.filter((_, i) => readable[i]),
+        sort ?? 'updated',
+      ),
+    )
+  },
+})
+
+/** `segmentPredicate`, of a row in hand. */
+function inSegment(
+  r: Doc<'reports'>,
+  filter: 'all' | 'draft' | 'finalised' | 'sent' | 'trash',
+): boolean {
+  if (filter === 'draft') return r.status === 'draft'
+  if (filter === 'finalised') {
+    return r.status === 'finalised' && r.emailedAt === undefined
+  }
+  if (filter === 'sent') return r.emailedAt !== undefined
+  return true
+}
 
 /**
  * Finding a report by the only things anyone remembers about it: the client,
@@ -1215,6 +1320,14 @@ async function projectReport(
         (report.data ?? {}) as Record<string, unknown>,
       )
   const contextSnapshot = frozen ?? live!.snapshot
+  // Everyone on the report's job: always addable beside its technician.
+  const reportJob =
+    !finalised && report.jobId ? await ctx.db.get(report.jobId) : null
+  const onJob = new Set<string>(
+    reportJob && reportJob.businessId === report.businessId
+      ? await everyoneOnJob(ctx, reportJob)
+      : [],
+  )
   const roster = viewer
     ? rosterFor(viewer, contextSnapshot, live?.roster ?? [])
     : (live?.roster ?? [])
@@ -1278,7 +1391,16 @@ async function projectReport(
       ? []
       : roster
           .filter((m) => m.status === 'active')
-          .map((m) => ({ id: m._id, name: m.printed })),
+          .map((m) => ({
+            id: m._id,
+            name: m.printed,
+            // Whether this reader may add them beside the technician: the
+            // rule `tidyAlso` keeps on save, so the picker offers no one
+            // the save would leave off.
+            addable:
+              onJob.has(m._id) ||
+              (viewer !== undefined && canDispatchTo(viewer.actor, m.access)),
+          })),
     /**
      * The business's own option lists, for a report still being filled in.
      * `null` once signed: its lists were frozen with its wording.
@@ -2103,6 +2225,9 @@ async function seedNewReport(
           : usableJob.assignedMembershipId
         : undefined,
       authorMembershipId: args.authorMembershipId,
+      // Everyone on the job, lead first: the people a report on it names
+      // beside its technician (D2).
+      jobPeople: usableJob ? await everyoneOnJob(ctx, usableJob) : undefined,
       forecast,
     },
     args.given,
@@ -2197,6 +2322,16 @@ export async function insertNewDraft(
   // report is findable by client, address and form from the moment it
   // exists, not from the moment it is first saved.
   await refreshSearchText(ctx, reportId)
+  // And by everyone it starts naming, in their own Reports.
+  const made = await ctx.db.get(reportId)
+  if (made) {
+    await syncReportPeople(
+      ctx,
+      made,
+      seeded.data,
+      await memberFieldKeys(ctx, made),
+    )
+  }
 
   if (seeded.fetchWeather) {
     await ctx.scheduler.runAfter(0, internal.weather.fillForReport, {
@@ -2688,8 +2823,17 @@ export const saveDraft = mutation({
   ) => {
     // The whole point of finalising is that the document stops changing. A
     // signed compliance record that can be edited afterwards is worthless.
-    const { report } = await requireEditableReport(ctx, businessId, reportId)
+    const { env, report } = await requireEditableReport(
+      ctx,
+      businessId,
+      reportId,
+    )
     requireSameVersion(report, templateVersion)
+    const memberKeys = await memberFieldKeys(ctx, report)
+    const stored = (report.data ?? {}) as Record<string, unknown>
+    // The people beside the named technician, as this writer may name them.
+    const tidy = (answers: Record<string, unknown>) =>
+      tidyAlso(ctx, env.actor, report, answers, stored, memberKeys[0])
 
     /**
      * Two people on one draft stops being a freak event the day someone can
@@ -2707,18 +2851,30 @@ export const saveDraft = mutation({
      * first.
      */
     if (base === undefined) {
-      await ctx.db.patch(reportId, { data, updatedAt: Date.now() })
+      const next =
+        data !== null && typeof data === 'object'
+          ? await tidy(data as Record<string, unknown>)
+          : data
+      await ctx.db.patch(reportId, { data: next, updatedAt: Date.now() })
+      await syncReportPeople(
+        ctx,
+        report,
+        (next ?? {}) as Record<string, unknown>,
+        memberKeys,
+      )
       return
     }
 
     const merge = mergeDraft(
       base as Record<string, unknown>,
-      (report.data ?? {}) as Record<string, unknown>,
+      stored,
       data as Record<string, unknown>,
     )
     if (!merge.ok) throw new ConvexError('DRAFT_CONFLICT')
 
-    await ctx.db.patch(reportId, { data: merge.data, updatedAt: Date.now() })
+    const next = await tidy(merge.data)
+    await ctx.db.patch(reportId, { data: next, updatedAt: Date.now() })
+    await syncReportPeople(ctx, report, next, memberKeys)
   },
 })
 
@@ -2815,6 +2971,19 @@ export async function finaliseReport(
 ): Promise<Id<'reports'>> {
   const businessId = report.businessId
   const reportId = report._id
+  // The people beside the named technician as this writer may name them
+  // (`tidyAlso`), before anything reads the answers being signed.
+  const memberKeys = await memberFieldKeys(ctx, report)
+  if (data !== null && typeof data === 'object') {
+    data = await tidyAlso(
+      ctx,
+      env.actor,
+      report,
+      data as Record<string, unknown>,
+      (report.data ?? {}) as Record<string, unknown>,
+      memberKeys[0],
+    )
+  }
   {
     /**
      * Whether this document may be signed, as opposed to merely edited.
@@ -2840,7 +3009,7 @@ export async function finaliseReport(
       ctx,
       report,
       (data ?? {}) as Record<string, unknown>,
-      await memberFieldKeys(ctx, report),
+      memberKeys,
     )
 
     // The WRITE actor from the gate. The read actor falls back to the real
@@ -2959,6 +3128,12 @@ export async function finaliseReport(
       ...(templateSnapshotId ? { templateSnapshotId } : {}),
       ...(contextSnapshot ? { contextSnapshot } : {}),
     })
+    await syncReportPeople(
+      ctx,
+      report,
+      (data ?? {}) as Record<string, unknown>,
+      memberKeys,
+    )
 
     // A correction supersedes the document it corrects when it is ISSUED —
     // not when somebody starts a draft of it, which may be abandoned. Checked
@@ -3296,6 +3471,17 @@ export async function amendReport(
       .take(200)) {
       const { _id, _creationTime, reportId: _was, ...rest } = photo
       await ctx.db.insert('reportPhotos', { ...rest, reportId: amendmentId })
+    }
+
+    // The correction names whoever the document it corrects names.
+    const amendment = await ctx.db.get(amendmentId)
+    if (amendment) {
+      await syncReportPeople(
+        ctx,
+        amendment,
+        (amendment.data ?? {}) as Record<string, unknown>,
+        await memberFieldKeys(ctx, amendment),
+      )
     }
 
     await recordAudit(ctx, by, {
@@ -3731,6 +3917,7 @@ export async function purgeReport(ctx: MutationCtx, report: Doc<'reports'>) {
       await ctx.storage.delete(file)
   }
 
+  await dropReportPeople(ctx, report._id)
   await ctx.db.delete(report._id)
 }
 
@@ -4028,6 +4215,16 @@ export const switchTemplateVersion = mutation({
       // signed is withdrawn.
       signatureSlots: undefined,
     })
+    // The new revision may ask who did the work under another key.
+    const upgraded = await ctx.db.get(reportId)
+    if (upgraded) {
+      await syncReportPeople(
+        ctx,
+        upgraded,
+        data,
+        await memberFieldKeys(ctx, upgraded),
+      )
+    }
     await recordAudit(ctx, writeAttribution(env.actor), {
       businessId,
       action: 'report.switchVersion',

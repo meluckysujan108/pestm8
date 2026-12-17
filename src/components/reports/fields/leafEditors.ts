@@ -36,7 +36,23 @@ export type EditorCtx = {
    * builder gains it when the roster is threaded through; a control with no
    * roster says so rather than rendering an empty chooser.
    */
-  roster?: Array<{ id: string; name: string }>
+  roster?: Array<{
+    id: string
+    name: string
+    /** Whether this writer may add them beside the technician: on the job,
+     * or someone they could book (`reports.get`). Absent from an older
+     * backend, which means yes. */
+    addable?: boolean
+  }>
+  /**
+   * The people beside the technician this `member` field names
+   * (`<key>__also`, technicians.ts). Set only for the form's first member
+   * field; the control then lists them under its own choice.
+   */
+  also?: {
+    value: Array<string>
+    set: (ids: Array<string>) => void
+  }
   /**
    * The records the form prints from, so a `derived` row shows the client's
    * actual name rather than a description of where it will come from.
@@ -141,12 +157,7 @@ export type FieldEditor<TField extends FieldDef = FieldDef> = {
  * static note or a cover photo belongs inside a treatment row.
  */
 export type LeafFieldKind =
-  | CellDef['kind']
-  | 'areas'
-  | 'photos'
-  | 'gps'
-  | 'signature'
-  | 'gallery'
+  CellDef['kind'] | 'areas' | 'photos' | 'gps' | 'signature' | 'gallery'
 
 export const LEAF_EDITORS: {
   [K in LeafFieldKind]: FieldEditor<Extract<FieldDef, { kind: K }>>

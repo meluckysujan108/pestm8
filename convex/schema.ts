@@ -1361,6 +1361,24 @@ export default defineSchema({
     .index('by_business_date', ['businessId', 'scheduledAt']),
 
   /**
+   * Everyone a report names as having done the work, other than its author:
+   * the technician its form names, and the people beside them
+   * (`<key>__also`, src/lib/reportTemplates/technicians.ts). One row per
+   * person, kept in step with the answers on every write that changes them
+   * (lib/reportPeople.ts), so a person's Reports list and what they may open
+   * find a report that names them by an index on them — a list in the
+   * answers cannot be indexed. The author's own index already lists theirs.
+   */
+  reportPeople: defineTable({
+    businessId: v.id('businesses'),
+    reportId: v.id('reports'),
+    membershipId: v.id('memberships'),
+  })
+    .index('by_report', ['reportId'])
+    .index('by_report_member', ['reportId', 'membershipId'])
+    .index('by_business_member', ['businessId', 'membershipId']),
+
+  /**
    * A job's history: every change made to it, by whom, from what to what —
    * the Activity at the foot of its sheet (`jobActivity.list`).
    *

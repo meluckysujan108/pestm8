@@ -192,7 +192,7 @@ import type {
   ReportFilters,
   Segment,
 } from '#/components/reports/ReportsLibrary'
-import { getTemplate } from '#/lib/reportTemplates'
+import { fieldsOf, getTemplate } from '#/lib/reportTemplates'
 import {
   treatmentTableOf,
   usualRowsForTable,
@@ -4838,6 +4838,47 @@ function UsualSuggestedSpecimen() {
   )
 }
 
+/** A report's technician, and the people beside them (R5): Terence names
+ * himself and Kevin, who went too; Sam is on the team but not the job. */
+function technicianSpecimen(form: 'serviceReport' | 'timberPestInspection') {
+  return function TechniciansSpecimen() {
+    const field = fieldsOf(getTemplate(form)).find(
+      (candidate) => candidate.kind === 'member',
+    )!
+    const [named, setNamed] = useState<unknown>('m_ter')
+    const [also, setAlso] = useState<Array<string>>(['m_kev'])
+    return (
+      <Phone>
+        <div className="p-4">
+          <FieldRenderer
+            field={field}
+            value={named}
+            onChange={setNamed}
+            photoContext={{
+              businessId: 'b' as never,
+              reportId: 'r' as never,
+              roster: [
+                {
+                  id: 'm_ter',
+                  name: 'Terence Van Der Walt (Licence 00000)',
+                  addable: true,
+                },
+                {
+                  id: 'm_kev',
+                  name: 'Kevin Edgar (Licence 00000)',
+                  addable: true,
+                },
+                { id: 'm_sam', name: 'Sam Nguyen', addable: true },
+              ],
+              also: { value: also, set: setAlso },
+            }}
+          />
+        </div>
+      </Phone>
+    )
+  }
+}
+
 /** Settings → Job types, with the real client's services and typed-in ones. */
 function JobTypes() {
   return (
@@ -5571,6 +5612,8 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'report-preview': ReportPreviewSpecimen,
   'yes-no': YesNoSpecimen,
   'usual-suggested': UsualSuggestedSpecimen,
+  'report-technicians': technicianSpecimen('serviceReport'),
+  'report-technicians-inspector': technicianSpecimen('timberPestInspection'),
   dock: Dock,
   jobcards: JobCards,
   'jobcard-weather': JobCardWeather,
