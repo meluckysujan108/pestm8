@@ -81,7 +81,7 @@ async function bookSpiderTreatment(s: Awaited<ReturnType<typeof seed>>) {
   return at
 }
 
-test('on the Schedule a card shows the suburb, Call, Text, Email and Map, and not the technician', async ({
+test('on the Schedule a card shows the address, Call, Text, Email and Map, and not the technician', async ({
   page,
 }) => {
   const s = await seed('card-schedule')
@@ -95,8 +95,7 @@ test('on the Schedule a card shows the suburb, Call, Text, Email and Map, and no
 
   const card = page.getByRole('button', { name: /Spider Treatment/ })
   await expect(card).toBeVisible()
-  await expect(card).toContainText('Morley')
-  await expect(card).not.toContainText('7 Banksia Road')
+  await expect(card).toContainText('7 Banksia Road, Morley')
   // No Technician row: its label and the name as they show on screen...
   await expect(card.getByText('Technician', { exact: true })).toHaveCount(0)
   await expect(card.getByText('Kevin', { exact: true })).toHaveCount(0)
@@ -155,8 +154,7 @@ test('the Job tab keeps the technician, with Call, Text, Email and Map', async (
   await expect(card.getByText('Technician', { exact: true })).toBeVisible()
   await expect(card.getByText('Technician: Kevin')).toHaveCount(0)
   await expect(card).toContainText('Kevin')
-  await expect(card).toContainText('Morley')
-  await expect(card).not.toContainText('7 Banksia Road')
+  await expect(card).toContainText('7 Banksia Road, Morley')
   for (const name of [CALL, TEXT, EMAIL, MAP]) {
     await expect(page.getByRole('button', { name })).toBeVisible()
   }
