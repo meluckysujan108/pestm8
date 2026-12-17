@@ -2828,6 +2828,9 @@ export default defineSchema({
       v.literal('memberXeroConnected'),
       /** To whoever's account added a phone to phone contacts (Dec 2026). */
       v.literal('phoneContactsAdded'),
+      /** To everyone else in the business, when someone's leave is set
+       * (convex/leave.ts `add`, Dec 2026). */
+      v.literal('leaveSet'),
     ),
     /** The Better Auth user it is sent to. */
     userId: v.string(),

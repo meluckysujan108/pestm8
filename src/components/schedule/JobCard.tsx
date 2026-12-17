@@ -1,5 +1,5 @@
 import { Fragment } from 'react'
-import { CalendarClock, Repeat } from 'lucide-react'
+import { CalendarClock, CalendarOff, Repeat } from 'lucide-react'
 import { formatJobDate, formatJobMoney, formatTimeRange } from '#/lib/format'
 import { StatusPill } from '#/components/primitives/StatusPill'
 import {
@@ -25,6 +25,7 @@ import type { WeatherCell } from '#/lib/weather'
 import type { Interval } from '../../../convex/lib/recurrence'
 import { everyoneOnJob, firstName, goingAlong, namesOf } from '#/lib/jobPeople'
 import type { ListOf } from '#/lib/jobPeople'
+import { awayWords, useAwayOn } from '#/lib/leaveDays'
 import { paymentCardLine } from '#/lib/payments'
 import type { CardPayment } from '#/lib/payments'
 
@@ -106,6 +107,13 @@ function Row({
     </span>
   )
 }
+
+/** What a leave can clash with: work not yet begun. */
+const STILL_TO_DO: ReadonlySet<JobStatus> = new Set<JobStatus>([
+  'pending',
+  'booked',
+  'recurring',
+])
 
 export function JobCard({
   job,
@@ -219,6 +227,18 @@ export function JobCard({
   // phone always agree on whether the row shows.
   const jobDay = dayKeyOf(job.scheduledAt, timezone)
   const showDate = dayShown === undefined || jobDay !== dayShown
+
+  // Anyone on it who is on leave that day (R6b), on work still to do: the
+  // job stays where it is, and the card says so in red.
+  const away = useAwayOn(
+    STILL_TO_DO.has(job.status)
+      ? [
+          job.assignedMembershipId,
+          ...(job.alsoGoing ?? []).map((person) => person._id),
+        ]
+      : [],
+    jobDay,
+  )
 
   // What sits beside the open button (cardActionsFor, cardButtonsFor): on
   // committed work, Call, Text and Email along the bottom and the Map in the
@@ -385,6 +405,17 @@ export function JobCard({
             {/* Under the suburb, inside the block the Map is level with, so
                 the Map stays where it is. */}
             {flagShown && <BookedOnLine clientName={job.clientName} />}
+            {away.length > 0 && (
+              <span className="mt-1 flex items-start gap-1.5 text-caption font-semibold text-red-ink">
+                <CalendarOff
+                  size={14}
+                  strokeWidth={2}
+                  aria-hidden
+                  className="mt-[2px] shrink-0"
+                />
+                <span>{awayWords(away)} this day</span>
+              </span>
+            )}
           </span>
 
           <span className="block border-t border-hairline-2 pt-1.5">

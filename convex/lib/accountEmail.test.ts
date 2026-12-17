@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import {
+  emailDay,
+  emailDays,
   emailWhen,
+  leaveSetEmail,
   memberXeroConnectedEmail,
   xeroConnectedEmail,
 } from './accountEmail'
@@ -94,5 +97,72 @@ describe('Xero connected emails', () => {
         /reply|write to|email us|get in touch|contact us/i,
       )
     }
+  })
+})
+
+describe('a leave set (R6b)', () => {
+  const base = {
+    businessName: 'Pest M8 Pest Control',
+    personName: 'Kevin Edgar',
+    begun: false,
+    days: 'Tue 22 Dec – Sat 2 Jan 2027',
+  }
+
+  test('days read as the app says them, the year only where it differs', () => {
+    expect(emailDay('2026-12-22', '2026')).toBe('Tue 22 Dec')
+    expect(emailDays('2026-12-22', '2027-01-02', '2026')).toBe(
+      'Tue 22 Dec – Sat 2 Jan 2027',
+    )
+    expect(emailDays('2026-12-22', '2026-12-22', '2026')).toBe('Tue 22 Dec')
+  })
+
+  test('the owner reads the kind and how many jobs it hits', () => {
+    const email = leaveSetEmail({
+      name: 'Terence Walsh',
+      facts: { ...base, mine: false, kind: 'Holiday', jobs: 3 },
+      scheduleUrl: 'https://pestm8.vercel.app/pest-m8/schedule',
+    })
+    expect(email.subject).toBe(
+      'Kevin Edgar will be on leave: Tue 22 Dec – Sat 2 Jan 2027',
+    )
+    expect(email.text).toContain('Hi Terence,')
+    expect(email.text).toContain(
+      'Kevin Edgar will be on leave Tue 22 Dec – Sat 2 Jan 2027 (Holiday).',
+    )
+    expect(email.text).toContain(
+      '3 of Kevin Edgar’s jobs are booked in those days.',
+    )
+  })
+
+  test('anyone else reads only that he is away', () => {
+    const email = leaveSetEmail({
+      name: 'Sam',
+      facts: { ...base, mine: false, begun: true },
+      scheduleUrl: 'https://pestm8.vercel.app/pest-m8/schedule',
+    })
+    expect(email.subject).toMatch(/^Kevin Edgar is on leave/)
+    expect(email.text).not.toMatch(/Holiday|Sick|jobs/)
+  })
+
+  test('Kevin, put on leave by the owner, is told who did it', () => {
+    const email = leaveSetEmail({
+      name: 'Kevin Edgar',
+      facts: {
+        ...base,
+        mine: true,
+        setByName: 'Terence Walsh',
+        kind: 'Sick',
+        jobs: 1,
+      },
+      scheduleUrl: 'https://pestm8.vercel.app/pest-m8/schedule',
+    })
+    expect(email.subject).toMatch(/^You’ll be on leave/)
+    expect(email.text).toContain(
+      'Terence Walsh has put you on leave for Tue 22 Dec – Sat 2 Jan 2027 (Sick).',
+    )
+    expect(email.text).toContain('1 of your jobs is booked in those days.')
+    expect(email.text).not.toMatch(
+      /reply|write to|email us|get in touch|contact us/i,
+    )
   })
 })

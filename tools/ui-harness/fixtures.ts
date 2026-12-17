@@ -1495,6 +1495,17 @@ const FIXTURES: Partial<Record<string, (args: any) => unknown>> = {
     news: [LEAVE_KEVIN],
     ahead: [LEAVE_KEVIN, LEAVE_SAM],
   }),
+  // The days, for job lines and the staff picker (R6b): Kevin's holiday.
+  'leave:days': () => [
+    {
+      leaveId: LEAVE_KEVIN.leaveId,
+      membershipId: LEAVE_KEVIN.membershipId,
+      name: LEAVE_KEVIN.name,
+      firstDay: LEAVE_KEVIN.firstDay,
+      lastDay: LEAVE_KEVIN.lastDay,
+      mine: false,
+    },
+  ],
   'leave:list': () => [
     { ...LEAVE_SAM, state: 'now' },
     { ...LEAVE_KEVIN, state: 'ahead' },

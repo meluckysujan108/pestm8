@@ -346,3 +346,111 @@ export function phoneContactsAddedEmail({
     ].join('\n'),
   }
 }
+
+/**
+ * "Tue 22 Dec" for a `YYYY-MM-DD` day, with its year where that differs from
+ * `thisYear`: src/lib/format.ts `formatJobDate`'s way, which an email can't
+ * import. A day key names a calendar day, so it is read as UTC: no zone can
+ * move it.
+ */
+export function emailDay(dayKey: string, thisYear: string): string {
+  const [y, m, d] = dayKey.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d))
+  const parts = dateTimeFormat('en-AU', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  }).formatToParts(date)
+  const get = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? ''
+  const year = dayKey.slice(0, 4)
+  return `${get('weekday')} ${get('day')} ${get('month')}${year === thisYear ? '' : ` ${year}`}`
+}
+
+/** "Tue 22 Dec – Sat 2 Jan 2027", or one day alone. */
+export function emailDays(
+  firstDay: string,
+  lastDay: string,
+  thisYear: string,
+): string {
+  return firstDay === lastDay
+    ? emailDay(firstDay, thisYear)
+    : `${emailDay(firstDay, thisYear)} – ${emailDay(lastDay, thisYear)}`
+}
+
+/** What a "leave set" email says (convex/leave.ts `add`, R6b). */
+export type LeaveSetFacts = {
+  businessName: string
+  /** Who is on leave, as the Team screen names them. */
+  personName: string
+  /** Who set it, when that is not the person themselves. */
+  setByName?: string
+  /** This email goes to the person on leave: someone else set it. */
+  mine: boolean
+  /** Whether it has begun: "is on leave" rather than "will be". */
+  begun: boolean
+  /** `emailDays` of it. */
+  days: string
+  /** Holiday, Sick or Other: only to the person and the owner (D11). */
+  kind?: string
+  /** Their jobs still to do in those days, only to whoever can see them. */
+  jobs?: number
+}
+
+/** Someone's leave was just set: to everyone else in the business. Like
+ * every account email it asks for nothing back. */
+export function leaveSetEmail({
+  name,
+  facts,
+  scheduleUrl,
+  markUrl,
+}: {
+  name?: string
+  facts: LeaveSetFacts
+  scheduleUrl: string
+  markUrl?: string
+}): AccountEmail {
+  const hi = greeting(name)
+  const kind = facts.kind ? ` (${facts.kind})` : ''
+  const whose = facts.mine ? 'your' : `${facts.personName}’s`
+  const heading = facts.mine
+    ? facts.begun
+      ? 'You’re on leave'
+      : 'You’ll be on leave'
+    : facts.begun
+      ? `${facts.personName} is on leave`
+      : `${facts.personName} will be on leave`
+  const lines = [
+    facts.mine
+      ? `${facts.setByName ?? 'Someone'} has put you on leave for ${facts.days}${kind}.`
+      : `${facts.personName} ${facts.begun ? 'is' : 'will be'} on leave ${facts.days}${kind}.`,
+    ...(facts.jobs === undefined
+      ? []
+      : facts.jobs === 0
+        ? [`None of ${whose} jobs are booked in those days.`]
+        : [
+            `${facts.jobs} of ${whose} jobs ${facts.jobs === 1 ? 'is' : 'are'} booked in those days. Nothing moves on its own: they stay booked until someone changes them.`,
+          ]),
+    facts.mine
+      ? `Everyone at ${facts.businessName} sees you’re away on the Schedule.`
+      : `It’s on the Schedule in PestM8 for everyone at ${facts.businessName}.`,
+  ]
+  return {
+    subject: `${heading}: ${facts.days}`,
+    html: layout({
+      heading,
+      paragraphs: [escapeHtml(hi), ...lines.map(escapeHtml)],
+      button: { label: 'Open the Schedule', url: scheduleUrl },
+      markUrl,
+    }),
+    text: [
+      hi,
+      '',
+      ...lines.flatMap((line) => [line, '']),
+      scheduleUrl,
+      '',
+      FOOTER,
+    ].join('\n'),
+  }
+}

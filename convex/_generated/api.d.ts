@@ -237,7 +237,7 @@ declare const fullApi: ApiFromModules<{
   jobActivity: typeof jobActivity;
   jobTypes: typeof jobTypes;
   jobs: typeof jobs;
-  "leave": typeof leave;
+  leave: typeof leave;
   "lib/abn": typeof lib_abn;
   "lib/access": typeof lib_access;
   "lib/accountEmail": typeof lib_accountEmail;

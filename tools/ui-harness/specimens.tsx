@@ -1,4 +1,5 @@
 import { LeaveBoard } from '#/components/schedule/LeaveBoard'
+import { LeaveDaysProvider } from '#/lib/leaveDays'
 import { LeaveSettings } from '#/components/settings/LeaveSettings'
 import { Profiler, useEffect, useId, useRef, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
@@ -849,6 +850,57 @@ function JobDetailLoading() {
           canDelete
           onClose={() => {}}
         />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+/** A card booked for Kevin on a day of his leave (R6b): the red line. */
+function JobCardOnLeave() {
+  const scheduledAt = Date.now() + 6 * 86_400_000
+  return (
+    <Phone>
+      <LeaveDaysProvider businessId={bizId} timezone={TZ}>
+        <Header kicker="Next week" title="Schedule" />
+        <div className="flex flex-col gap-3 p-4">
+          {JOBS.slice(0, 2).map((job, i) => (
+            <JobCard
+              key={job._id}
+              job={
+                {
+                  ...job,
+                  status: 'booked',
+                  scheduledAt: scheduledAt + i * 3_600_000,
+                  assignedMembershipId: i === 0 ? 'm_kev' : 'm_owner',
+                } as never
+              }
+              timezone={TZ}
+              onOpen={() => {}}
+              hideTechnician
+            />
+          ))}
+        </div>
+      </LeaveDaysProvider>
+    </Phone>
+  )
+}
+
+/** New Job on a day Kevin is on leave (R6b): the picker says so. */
+function NewJobOnLeave() {
+  const day = new Date(Date.now() + 6 * 86_400_000).toISOString().slice(0, 10)
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <LeaveDaysProvider businessId={bizId} timezone={TZ}>
+          <Header title="Schedule" />
+          <NewJobSheet
+            businessId={bizId}
+            dayKey={day}
+            timezone={TZ}
+            open
+            onClose={() => {}}
+          />
+        </LeaveDaysProvider>
       </AccessProvider>
     </Phone>
   )
@@ -5655,6 +5707,8 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'yes-no': YesNoSpecimen,
   'usual-suggested': UsualSuggestedSpecimen,
   'leave-board': LeaveBoardSpecimen,
+  'job-card-on-leave': JobCardOnLeave,
+  'newjob-on-leave': NewJobOnLeave,
   'settings-leave': LeaveSettingsSpecimen,
   'report-technicians': technicianSpecimen('serviceReport'),
   'report-technicians-inspector': technicianSpecimen('timberPestInspection'),

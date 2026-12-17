@@ -9,14 +9,16 @@ import {
 import { accountEmailFrom } from './lib/emailConfig'
 import {
   APP_MARK_PATH,
+  emailDays,
   emailWhen,
+  leaveSetEmail,
   memberXeroConnectedEmail,
   passwordChangedEmail,
   passwordResetEmail,
   phoneContactsAddedEmail,
   xeroConnectedEmail,
 } from './lib/accountEmail'
-import type { Doc } from './_generated/dataModel'
+import type { Doc, Id } from './_generated/dataModel'
 import type { MutationCtx } from './_generated/server'
 
 /**
@@ -114,6 +116,7 @@ async function queue(
     url,
     xero,
     phone,
+    leave,
   }: {
     kind: Doc<'accountEmails'>['kind']
     userId: string
@@ -122,6 +125,7 @@ async function queue(
     url: string
     xero?: Infer<typeof xeroFacts>
     phone?: Infer<typeof phoneFacts>
+    leave?: Infer<typeof leaveFacts>
   },
 ) {
   const emailId = await ctx.db.insert('accountEmails', {
@@ -137,6 +141,7 @@ async function queue(
     url,
     ...(xero ? { xero } : {}),
     ...(phone ? { phone } : {}),
+    ...(leave ? { leave } : {}),
   })
 }
 
@@ -159,6 +164,84 @@ const phoneFacts = v.object({
   device: v.string(),
   when: v.string(),
 })
+
+/** What a "leave set" email says (lib/accountEmail.ts `LeaveSetFacts`). */
+const leaveFacts = v.object({
+  businessName: v.string(),
+  personName: v.string(),
+  setByName: v.optional(v.string()),
+  mine: v.boolean(),
+  begun: v.boolean(),
+  days: v.string(),
+  kind: v.optional(v.string()),
+  jobs: v.optional(v.number()),
+})
+
+/**
+ * Someone's leave was just set (convex/leave.ts `add`; six changes plan R6b,
+ * D10): an email to everyone else in the business, the in-app notice's other
+ * half, since that shows only once someone opens PestM8. Not to whoever set
+ * it, who knows. The kind goes only to the person and the owner (D11), and
+ * how many jobs it hits only to them too: the owner sees every job, and they
+ * are the person's own. Queued in the save's own transaction; nothing on a
+ * deployment that can't send account email.
+ */
+export async function queueLeaveSet(
+  ctx: MutationCtx,
+  {
+    business,
+    leave,
+    personName,
+    setBy,
+    setByName,
+    kindLabel,
+    jobs,
+    today,
+  }: {
+    business: Doc<'businesses'>
+    leave: Doc<'leave'>
+    personName: string
+    /** Whoever set it: the human, never an account being worked in. */
+    setBy: Id<'memberships'>
+    setByName: string
+    kindLabel: string
+    jobs: number
+    /** The business's day. */
+    today: string
+  },
+): Promise<void> {
+  if (!accountEmailFrom()) return
+  const everyone = await ctx.db
+    .query('memberships')
+    .withIndex('by_business', (q) => q.eq('businessId', business._id))
+    .collect()
+  const facts = {
+    businessName: business.name,
+    personName,
+    begun: leave.firstDay <= today,
+    days: emailDays(leave.firstDay, leave.lastDay, today.slice(0, 4)),
+  }
+  for (const member of everyone) {
+    if (member.status !== 'active' || member._id === setBy) continue
+    const account = await accountOf(ctx, member.userId)
+    if (!account) continue
+    const mine = member._id === leave.membershipId
+    const private_ = mine || member.role === 'owner'
+    await queue(ctx, {
+      kind: 'leaveSet',
+      userId: member.userId,
+      email: account.email.trim().toLowerCase(),
+      name: account.name,
+      url: `${siteUrl()}/${business.slug}/schedule`,
+      leave: {
+        ...facts,
+        mine,
+        ...(mine && { setByName }),
+        ...(private_ && { kind: kindLabel, jobs }),
+      },
+    })
+  }
+}
 
 /**
  * A device was just added to phone contacts (convex/phoneContacts.ts
@@ -322,8 +405,9 @@ export const send = internalAction({
     url: v.string(),
     xero: v.optional(xeroFacts),
     phone: v.optional(phoneFacts),
+    leave: v.optional(leaveFacts),
   },
-  handler: async (ctx, { emailId, name, url, xero, phone }) => {
+  handler: async (ctx, { emailId, name, url, xero, phone, leave }) => {
     const row = await ctx.runQuery(internal.accountEmails.forSending, {
       emailId,
     })
@@ -341,7 +425,14 @@ export const send = internalAction({
     // The app's own address, which serves its icon; none on a deployment
     // without one, and the email goes without the mark.
     const markUrl = siteUrl() ? `${siteUrl()}${APP_MARK_PATH}` : undefined
-    const content = contentOf(row.kind, { name, url, markUrl, xero, phone })
+    const content = contentOf(row.kind, {
+      name,
+      url,
+      markUrl,
+      xero,
+      phone,
+      leave,
+    })
     if (!content) {
       await ctx.runMutation(internal.accountEmails.settle, {
         emailId,
@@ -401,15 +492,21 @@ function contentOf(
     markUrl,
     xero,
     phone,
+    leave,
   }: {
     name?: string
     url: string
     markUrl?: string
     xero?: Infer<typeof xeroFacts>
     phone?: Infer<typeof phoneFacts>
+    leave?: Infer<typeof leaveFacts>
   },
 ) {
   switch (kind) {
+    case 'leaveSet':
+      return leave
+        ? leaveSetEmail({ name, facts: leave, scheduleUrl: url, markUrl })
+        : null
     case 'phoneContactsAdded':
       return phone
         ? phoneContactsAddedEmail({

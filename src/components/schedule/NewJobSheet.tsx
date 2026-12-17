@@ -193,6 +193,8 @@ import { logConnection, logConnectionChange } from '#/lib/connectionLog'
 import { todayKey } from '#/lib/format'
 import { rq } from '#/lib/routeQueries'
 import { personLabel, roleLabel, useAssigneeOptions } from '#/lib/assignees'
+import { useAwayOn } from '#/lib/leaveDays'
+import { AwayNote, onLeaveLabel } from './AwayNote'
 import { OffViewNote } from './OffViewNote'
 import { JobTimeFields, useJobTimes } from './JobTimeFields'
 import { SheetPending } from '#/components/shell/Pending'
@@ -881,13 +883,21 @@ function NewJobForm({
   // (`jobScope`: an owner in their own account, or "can see everyone's
   // schedule", intersected across a switch).
   const seesEveryJob = seesWholeSchedule(access)
+  // Who is on leave on the day being booked (R6b): said beside their name,
+  // and under the field once chosen. Never a stop.
+  const awayThatDay = new Set(
+    useAwayOn(
+      assignees.map((m) => m._id),
+      day,
+    ).map((row) => row.membershipId),
+  )
   // Who may go beside the lead: whoever this person may book, but the lead.
   const alsoGoingOptions = assignees
     .filter((m) => m._id !== assignee)
     .map((m) => ({
       value: m._id,
       label: personLabel(m),
-      detail: roleLabel(m.role),
+      detail: awayThatDay.has(m._id) ? 'On leave' : roleLabel(m.role),
     }))
   // Everyone also going as it will be booked: never the lead, and only
   // people still offered (someone removed from the team since drops out,
@@ -2711,7 +2721,7 @@ function NewJobForm({
             >
               {assignees.map((m) => (
                 <option key={m._id} value={m._id}>
-                  {personLabel(m)}
+                  {onLeaveLabel(personLabel(m), awayThatDay.has(m._id))}
                 </option>
               ))}
             </select>
@@ -2728,6 +2738,11 @@ function NewJobForm({
             // A repeating service takes nobody else yet, so it goes on the
             // lead's schedule alone.
             alsoGoing={repeats ? [] : alsoGoingNow}
+          />
+          <AwayNote
+            people={[assignee, ...(repeats ? [] : alsoGoingNow)]}
+            dayKey={day}
+            timezone={timezone}
           />
         </Field>
 

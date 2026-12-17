@@ -11,6 +11,7 @@ import { api } from '../../../convex/_generated/api'
 import { AppShell } from '#/components/shell/AppShell'
 import { SwitchBanner } from '#/components/shell/SwitchBanner'
 import { AccessProvider } from '#/lib/access'
+import { LeaveDaysProvider } from '#/lib/leaveDays'
 import { keeper } from '#/lib/offline/keeper'
 import { notAMemberOf } from '#/lib/offline/keptStore'
 import { signedInToken, signedOutAfterAll } from '#/lib/rootState'
@@ -150,13 +151,15 @@ function BusinessLayout() {
 
   return (
     <AccessProvider businessId={business._id}>
-      <AppShell
-        business={business}
-        membership={membership}
-        banner={<SwitchBanner businessId={business._id} />}
-      >
-        <Outlet />
-      </AppShell>
+      <LeaveDaysProvider businessId={business._id} timezone={timezone}>
+        <AppShell
+          business={business}
+          membership={membership}
+          banner={<SwitchBanner businessId={business._id} />}
+        >
+          <Outlet />
+        </AppShell>
+      </LeaveDaysProvider>
     </AccessProvider>
   )
 }
