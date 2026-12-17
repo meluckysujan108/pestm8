@@ -2459,6 +2459,16 @@ const PLAN = {
   // Yes/No by meaning: green, red whichever word, ink with no problem answer.
   'yes-no': {},
   'usual-suggested': { full: true },
+  'leave-board': { full: true, before: async (p) => p.waitForTimeout(500) },
+  'settings-leave': { before: async (p) => p.waitForTimeout(500) },
+  'settings-leave-add': {
+    spec: 'settings-leave',
+    before: async (p) => {
+      await p.waitForTimeout(500)
+      await p.getByRole('button', { name: 'Add leave' }).click()
+      await p.waitForTimeout(800)
+    },
+  },
   'report-technicians': { full: true },
   'report-technicians-inspector': { full: true },
   send: { before: async (p) => p.waitForTimeout(700) },

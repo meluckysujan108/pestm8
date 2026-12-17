@@ -1,3 +1,5 @@
+import { LeaveBoard } from '#/components/schedule/LeaveBoard'
+import { LeaveSettings } from '#/components/settings/LeaveSettings'
 import { Profiler, useEffect, useId, useRef, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import { ErrorComponent, useRouteContext } from '@tanstack/react-router'
@@ -4879,6 +4881,46 @@ function technicianSpecimen(form: 'serviceReport' | 'timberPestInspection') {
   }
 }
 
+/** The Schedule's leave notice and strip (R6). */
+function LeaveBoardSpecimen() {
+  return (
+    <Phone>
+      <AccessProvider businessId={bizId}>
+        <LeaveBoard
+          businessId={bizId}
+          today={new Date().toISOString().slice(0, 10)}
+          onSeeJobs={() => {}}
+        />
+      </AccessProvider>
+    </Phone>
+  )
+}
+
+/** Settings → Leave, as the owner sees it (R6). */
+function LeaveSettingsSpecimen() {
+  return (
+    <Phone>
+      <header className="chrome-blur sticky top-0 z-30 border-b border-hairline px-4 pb-3 pt-3">
+        <BackLink
+          to="/$businessSlug/settings"
+          params={{ businessSlug: 'demo' }}
+        >
+          Settings
+        </BackLink>
+        <h1 className="truncate text-page-title text-ink">Leave</h1>
+      </header>
+      <AccessProvider businessId={bizId}>
+        <SettingsBody>
+          <LeaveSettings
+            businessId={bizId}
+            today={new Date().toISOString().slice(0, 10)}
+          />
+        </SettingsBody>
+      </AccessProvider>
+    </Phone>
+  )
+}
+
 /** Settings → Job types, with the real client's services and typed-in ones. */
 function JobTypes() {
   return (
@@ -5612,6 +5654,8 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'report-preview': ReportPreviewSpecimen,
   'yes-no': YesNoSpecimen,
   'usual-suggested': UsualSuggestedSpecimen,
+  'leave-board': LeaveBoardSpecimen,
+  'settings-leave': LeaveSettingsSpecimen,
   'report-technicians': technicianSpecimen('serviceReport'),
   'report-technicians-inspector': technicianSpecimen('timberPestInspection'),
   dock: Dock,
