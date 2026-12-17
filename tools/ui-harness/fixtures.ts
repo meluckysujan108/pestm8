@@ -973,7 +973,9 @@ export function finishedReport(
     _creationTime: at - 3_600_000,
     businessId: BIZ,
     template: 'serviceReport',
-    templateVersion: undefined,
+    // The form every Service Report since the verbatim rewrite is on, which
+    // says which answer of each safety check is the problem one.
+    templateVersion: 2,
     customTemplate: null,
     templateSnapshot: null,
     legalBasis: 'APVMA · AEPMA',
@@ -1018,7 +1020,8 @@ export function finishedReport(
       sendCopy: true,
       spillKit: true,
       msds: true,
-      ppe: true,
+      // One No, so the finished report shows a problem answer in red.
+      ppe: false,
       chemicalsSecured: true,
       firstAid: true,
       signage: true,

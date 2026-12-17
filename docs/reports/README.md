@@ -360,7 +360,12 @@ two-thirds blank.
 `#FFF2F2`, dotted separators, each row `wrap={false}` so a label is never
 orphaned from its answer. A toggle or choice whose template declares a flagged
 answer gets a 5pt bar: green when it is not the flagged one, amber when it is,
-red for `semantic: 'safetyGate'`. A repeater is lifted out of the row flow into
+red for `semantic: 'safetyGate'`. A Yes/No (`toggle`) goes further: its answer
+itself is bold green (`greenInk`, 5.1:1) or red after a drawn ✓ or ✕
+(`answerVerdict`, by meaning, never by the word), and its flagged bar is red
+to match. The marks are `Svg` paths, as Helvetica's WinAnsi has no ✓ or ✕.
+Since 17 Dec 2026; `RENDER_VERSION` was not bumped, so files already drawn
+(and sent) keep the old look. A repeater is lifted out of the row flow into
 its own table with a red header row that repeats across a page break.
 
 **Evidence** — photos at their own aspect inside a 240pt height cap, three to a

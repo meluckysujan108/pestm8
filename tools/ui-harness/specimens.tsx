@@ -67,6 +67,7 @@ import { ReportPreview } from '#/components/onboarding/ReportPreview'
 import { ConfirmDialog } from '#/components/settings/ConfirmDialog'
 import { EmailInput } from '#/components/forms/EmailInput'
 import { JobCard } from '#/components/schedule/JobCard'
+import { ToggleControl } from '#/components/reports/fields/controls'
 import type { WeatherCell } from '#/lib/weather'
 import { RecurringServices } from '#/components/schedule/RecurringServices'
 import {
@@ -4761,6 +4762,48 @@ function ReportPreviewSpecimen() {
   )
 }
 
+/**
+ * Yes/No on the form, in every state: unanswered, the fine answer (green),
+ * the problem answer (red) whichever word it is, and a question that names
+ * no problem answer (ink).
+ */
+function YesNoSpecimen() {
+  const rows: Array<[string, boolean | undefined, boolean | undefined]> = [
+    ['Spill Kit Available', true, false],
+    ['MSDS on site', true, false],
+    ['PPE (for Technicians)', false, false],
+    ['First Aid Kit on site', undefined, false],
+    ['Termite activity found', true, true],
+    ['Termite activity found', false, true],
+    ['Client home during the visit', true, undefined],
+  ]
+  return (
+    <Phone>
+      <div className="flex flex-col gap-1 p-4">
+        {rows.map(([label, value, flaggedValue], i) => (
+          <div
+            key={i}
+            className="flex items-center justify-between gap-3 border-b border-hairline-2 py-2"
+          >
+            <span className="text-body text-ink">{label}</span>
+            <ToggleControl
+              field={{
+                kind: 'toggle',
+                key: `t${i}`,
+                label,
+                ...(flaggedValue === undefined ? {} : { flaggedValue }),
+              }}
+              value={value}
+              onChange={() => {}}
+              ctx={{} as never}
+            />
+          </div>
+        ))}
+      </div>
+    </Phone>
+  )
+}
+
 /** Settings → Job types, with the real client's services and typed-in ones. */
 function JobTypes() {
   return (
@@ -5492,6 +5535,7 @@ export const SPECIMENS: Partial<Record<string, ComponentType>> = {
   'letterhead-nodark': () => <Letterhead slug="nodark" />,
   'letterhead-nologo': () => <Letterhead slug="nologo" />,
   'report-preview': ReportPreviewSpecimen,
+  'yes-no': YesNoSpecimen,
   dock: Dock,
   jobcards: JobCards,
   'jobcard-weather': JobCardWeather,

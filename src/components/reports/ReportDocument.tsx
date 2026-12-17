@@ -4,7 +4,7 @@ import { useHydrated } from '#/lib/useHydrated'
 import { FIELD } from '#/components/forms/FormField'
 import { REPORT_PILL } from '#/lib/statusColours'
 import { convexQuery } from '@convex-dev/react-query'
-import { Lock } from 'lucide-react'
+import { Check, Lock, X } from 'lucide-react'
 import { api } from '../../../convex/_generated/api'
 import { DurableNoticePreview } from './DurableNoticePreview'
 import { RichTextView } from './RichText'
@@ -18,6 +18,7 @@ import type {
   DocSection,
   ReportModel,
 } from '#/lib/reportTemplates/documentModel'
+import type { AnswerVerdict } from '#/lib/reportTemplates/choices'
 import type { PresentContext, Presented } from '#/lib/reportTemplates/present'
 import type { TemplateId } from '#/lib/reportTemplates'
 import type { CustomTemplateShape } from '#/lib/reportTemplates/resolve'
@@ -519,10 +520,30 @@ function Row({ row }: { row: DocRow }) {
           {row.label}
         </dt>
         <dd className={`${answers ? 'mt-0.5' : 'mt-1'} text-body text-ink`}>
-          <FieldValue shown={row.shown} />
+          {row.verdict && row.shown.kind === 'text' ? (
+            <Verdict verdict={row.verdict} text={row.shown.text} />
+          ) : (
+            <FieldValue shown={row.shown} />
+          )}
         </dd>
       </div>
     </div>
+  )
+}
+
+/**
+ * A Yes/No answer in its meaning's colour, with a mark that says the same
+ * without colour: ✓ for the fine answer, ✕ for the problem one.
+ */
+function Verdict({ verdict, text }: { verdict: AnswerVerdict; text: string }) {
+  const Mark = verdict === 'good' ? Check : X
+  return (
+    <span
+      className={`inline-flex items-center gap-1 font-semibold ${verdict === 'good' ? 'text-green-ink' : 'text-red-ink'}`}
+    >
+      <Mark size={15} strokeWidth={2.2} aria-hidden className="shrink-0" />
+      {text}
+    </span>
   )
 }
 

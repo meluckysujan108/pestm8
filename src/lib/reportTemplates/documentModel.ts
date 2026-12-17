@@ -1,4 +1,5 @@
-import { isFlagged } from './choices'
+import { answerVerdict, isFlagged } from './choices'
+import type { AnswerVerdict } from './choices'
 import {
   coverFieldKeys,
   coverPhotoOf,
@@ -64,6 +65,9 @@ export type DocRow = {
   label: string
   shown: Presented
   bar?: DocBar
+  /** A Yes/No answer's meaning, which colours and marks the answer itself
+   * (`answerVerdict`). Absent for anything else. */
+  verdict?: AnswerVerdict
 }
 
 export type DocBlock =
@@ -476,6 +480,7 @@ function blocksForFields(
       label: field.label,
       shown,
       bar: barFor(field, data[field.key]),
+      verdict: answerVerdict(field, data[field.key]),
     }
     const last = blocks.at(-1)
     if (last?.type === 'rows') last.rows.push(row)
@@ -533,7 +538,11 @@ function barFor(field: FieldDef, value: unknown): DocBar | undefined {
   if (!isFlagged(field, value)) return 'good'
   // The one question the form makes a gate reads differently from the rest: a
   // missing spill kit is a note, "not safe to commence work" is the headline.
-  return field.semantic === 'safetyGate' ? 'danger' : 'warn'
+  // A Yes/No's problem answer is printed in red (`answerVerdict`), so its bar
+  // is red too: an amber bar beside a red "No" would say two things.
+  return field.semantic === 'safetyGate' || field.kind === 'toggle'
+    ? 'danger'
+    : 'warn'
 }
 
 function photosOf(
