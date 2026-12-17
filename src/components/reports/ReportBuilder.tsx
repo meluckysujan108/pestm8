@@ -793,7 +793,11 @@ export function ReportBuilder({
     // Collapse the sidebar there and the list comes back.
     <div className="@container">
       <div className="px-4 pb-[calc(120px+env(safe-area-inset-bottom))] pt-2 @4xl:grid @4xl:grid-cols-[minmax(200px,240px)_minmax(0,1fr)] @4xl:items-start @4xl:gap-8 lg:px-6">
-        <div className="sticky top-4 hidden @4xl:block">
+        {/* Held clear of the page header above it, which is sticky too: at
+            `top-4` the list slid under it as the form scrolled, hiding
+            Overview and the first section. The header is 87px (a back link
+            and a title) plus the notch area, then the same 16px gap. */}
+        <div className="sticky top-[calc(103px+env(safe-area-inset-top))] hidden @4xl:block">
           <SectionNav
             progress={progress}
             currentId={current?.id ?? null}
@@ -803,8 +807,9 @@ export function ReportBuilder({
         </div>
 
         <div className="lg:max-w-[720px]">
+          {/* The form's name is the page header's title, above; here is what
+              it is under and where. */}
           <p className="section-label">{template.legalBasis}</p>
-          <h1 className="mt-1 text-page-title text-ink">{template.name}</h1>
           {property && (
             <p className="mt-1 text-body text-muted">
               {property.addressLine}, {property.suburb}
