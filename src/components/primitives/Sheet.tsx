@@ -498,10 +498,11 @@ function DiscardDialog({
 
 /**
  * A sheet's scrolling body when it is the last thing in the sheet: clear of
- * the home indicator by the same 24px every sheet uses.
+ * the home indicator by the same 24px every sheet uses, and of iOS's floating
+ * keyboard bar while the keyboard is up (`--sheet-bar`, lib/sheetKeyboard.ts).
  */
 export const SHEET_BODY =
-  'min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(24px+env(safe-area-inset-bottom))]'
+  'min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(24px+env(safe-area-inset-bottom)+var(--sheet-bar,0px))]'
 
 /** A sheet's scrolling body when a `SHEET_FOOTER` is pinned below it. */
 export const SHEET_BODY_ABOVE_FOOTER =
@@ -509,11 +510,12 @@ export const SHEET_BODY_ABOVE_FOOTER =
 
 /**
  * A footer pinned under a sheet's scrolling body — a Done, or an edit form's
- * Cancel and Save — clear of the home indicator. A submit button here sits
- * outside its form, so it names the form with `form=`.
+ * Cancel and Save — clear of the home indicator, and of iOS's floating
+ * keyboard bar while the keyboard is up (`--sheet-bar`). A submit button here
+ * sits outside its form, so it names the form with `form=`.
  */
 export const SHEET_FOOTER =
-  'border-t border-hairline px-4 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3'
+  'border-t border-hairline px-4 pb-[calc(12px+env(safe-area-inset-bottom)+var(--sheet-bar,0px))] pt-3'
 
 /**
  * A bottom sheet with a title, a scrolling body and an optional footer.
