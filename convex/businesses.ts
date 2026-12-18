@@ -64,6 +64,8 @@ const RESERVED_SLUGS = new Set([
   'login',
   'onboarding',
   'privacy',
+  // A review text's short link (src/routes/r.$code.ts).
+  'r',
   'start',
   'terms',
   'two-step',

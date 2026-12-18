@@ -108,6 +108,7 @@ import type { ClientStatus } from '../../../convex/lib/clientRecord'
 import { LoadFailed } from '#/components/primitives/EmptyState'
 import { KIND_LABELS } from '#/lib/clientFilters'
 import { ClientXeroLines } from '#/components/xero/ClientXeroLines'
+import { ClientReviewTexts } from './ClientReviewTexts'
 import {
   KeptClientView,
   NotKeptClient,
@@ -856,6 +857,14 @@ function ClientBody({
                 />
               </DetailRows>
             </Section>
+
+            <ClientReviewTexts
+              businessId={businessId}
+              clientId={clientId}
+              timezone={timezone}
+              offAt={client.reviewTextsOffAt}
+              askedAt={client.reviewAskedAt}
+            />
 
             {/* A business needs named people because "ACME Pest Control"
                 can't answer a phone; a person client already is their own

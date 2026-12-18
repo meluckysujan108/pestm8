@@ -120,6 +120,11 @@ function actionLine(entry: ActivityEntry): string | null {
       return 'Restored it from the Recycle bin'
     case 'job.unmatch':
       return unmatchedLine(entry.unmatched)
+    case 'review.ask':
+      // Opened, not sent: whether it was sent, only the phone knows.
+      return entry.reviewTo
+        ? `Opened a Google review text to ${entry.reviewTo}`
+        : 'Opened a Google review text'
   }
 }
 

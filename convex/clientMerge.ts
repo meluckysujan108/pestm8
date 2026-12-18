@@ -497,7 +497,8 @@ const MAILING = ['addressLine', 'suburb', 'state', 'postcode'] as const
 
 /**
  * What A takes from B: only what A has none of. A's own details always win —
- * it is the record the holder chose to keep.
+ * it is the record the holder chose to keep. The one exception is a STOP to
+ * review texts, which is the customer's whichever record it was made on.
  */
 function blanksFilled(
   into: Doc<'clients'>,
@@ -529,6 +530,23 @@ function blanksFilled(
   // Booked work moves with B's sites, so A is no longer only a lead.
   if (into.status === 'lead' && (from.status ?? 'active') === 'active') {
     patch.status = 'active'
+  }
+  // A STOP to review texts on either is the customer's, and goes with them,
+  // from the day they first said it (convex/reviews.ts); and the later of
+  // the two asks says when they were last asked.
+  if (
+    from.reviewTextsOffAt !== undefined &&
+    (into.reviewTextsOffAt === undefined ||
+      from.reviewTextsOffAt < into.reviewTextsOffAt)
+  ) {
+    patch.reviewTextsOffAt = from.reviewTextsOffAt
+  }
+  if (
+    from.reviewAskedAt !== undefined &&
+    (into.reviewAskedAt === undefined ||
+      from.reviewAskedAt > into.reviewAskedAt)
+  ) {
+    patch.reviewAskedAt = from.reviewAskedAt
   }
   return patch
 }

@@ -480,6 +480,14 @@ const clearJobs: Step = (run) =>
             .take(n),
         )
         if (!payments || run.left <= 0) return false
+        // Its review text's short link.
+        const links = await sweep(run, 'reviewLinks', (n) =>
+          run.ctx.db
+            .query('reviewLinks')
+            .withIndex('by_jobId', (q) => q.eq('jobId', job._id))
+            .take(n),
+        )
+        if (!links || run.left <= 0) return false
         return dropRow(run, 'jobs', job._id)
       },
     },
@@ -1128,6 +1136,7 @@ export const status = internalQuery({
       'customReportTemplateVersions',
       'jobPhotos',
       'payments',
+      'reviewLinks',
       'clientContacts',
       'noteMentions',
       'noteAttachments',
