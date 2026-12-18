@@ -1,4 +1,6 @@
 import { useCallback, useRef } from 'react'
+import { isAppleTouch } from './device'
+import { measureFixedBox } from './fixedBox'
 
 /**
  * A sheet with the phone's keyboard up: sat on the keyboard, no taller than
@@ -18,10 +20,20 @@ import { useCallback, useRef } from 'react'
  * leave the wrong way round.
  *
  * Here nothing is guessed. The sheet's foot goes where the visible part of
- * the screen ends (`lift`: what the keyboard covers of the layout viewport,
- * 0 where fixed elements already sit on it), and the sheet is at most 92% of
- * what is visible (`room`) — the 92vh it is without a keyboard, of what is
- * left with one.
+ * the screen ends (`lift`: what the keyboard covers of the box fixed elements
+ * are placed in, 0 where they already sit on it), and the sheet is at most
+ * 92% of what is visible (`room`) — the 92vh it is without a keyboard, of what
+ * is left with one.
+ *
+ * That box is measured (`measureFixedBox`), not taken to be `innerHeight`:
+ * iOS 27 can shrink `innerHeight` with the keyboard while still placing fixed
+ * elements in the whole screen, and a sheet lifted by the smaller number sat
+ * 89px behind the keyboard — its top dropped, its foot and the field being
+ * typed in hidden (Terence, New job → New client → Phone, 12 Dec 2026).
+ *
+ * iOS 26 and later float the keyboard's ˄ ˅ ✓ bar over the page, and the
+ * visible part can end under it rather than above it, so on an iPhone or iPad
+ * with the keyboard up the field is kept clear of it too (`bar`).
  */
 
 /** The share of the visible screen a sheet may take: its 92vh. */
@@ -33,8 +45,18 @@ const FIELD_MARGIN = 16
 /** How far above a field its label may start: a section label and its gap. */
 const LABEL_REACH = 48
 
+/**
+ * What iOS's floating ˄ ˅ ✓ bar takes of the bottom of what is visible: the
+ * bar and the gap under it (iOS 27.2: 47pt and 11pt).
+ */
+export const KEYBOARD_BAR = 58
+
+/** Less covered than this is a browser's own bars coming and going, not a keyboard. */
+const KEYBOARD_LEAST = 120
+
 export type VisibleArea = {
-  innerHeight: number
+  /** The height of the box fixed elements are placed in (`measureFixedBox`). */
+  fixedHeight: number
   height: number
   offsetTop: number
   scale: number
@@ -42,36 +64,45 @@ export type VisibleArea = {
 
 /**
  * Where the sheet goes for what is visible: `lift` above the bottom of the
- * layout viewport, and at most `room` tall. Pinch-zoomed in, the visible part
- * is a window onto the page, not what the keyboard left, and the sheet stays
- * as it is laid out (`room` null).
+ * box fixed elements are placed in, and at most `room` tall. Pinch-zoomed in,
+ * the visible part is a window onto the page, not what the keyboard left, and
+ * the sheet stays as it is laid out (`room` null). `bar` is what to keep the
+ * field being typed in clear of at the foot: iOS's floating keyboard bar, on
+ * an iPhone or iPad (`floatingBar`) with the keyboard up.
  */
-export function sheetPlace(area: VisibleArea): {
+export function sheetPlace(
+  area: VisibleArea,
+  floatingBar = false,
+): {
   lift: number
   room: number | null
+  bar: number
 } {
-  if (area.scale > 1.01) return { lift: 0, room: null }
+  if (area.scale > 1.01) return { lift: 0, room: null, bar: 0 }
+  const keyboardUp = area.fixedHeight - area.height >= KEYBOARD_LEAST
   return {
     lift: Math.max(
       0,
-      Math.round(area.innerHeight - area.height - area.offsetTop),
+      Math.round(area.fixedHeight - area.height - area.offsetTop),
     ),
     room: Math.floor(area.height * ROOM),
+    bar: floatingBar && keyboardUp ? KEYBOARD_BAR : 0,
   }
 }
 
 /**
  * How far to scroll a sheet's body (`view`) so a field (`field`, its label
  * at `labelTop` where it has one above it) is in it: its label clear of the
- * top, the field clear of the bottom. 0 when it already is.
+ * top, the field clear of the bottom and of `bar` there. 0 when it already is.
  */
 export function revealBy(
   view: { top: number; bottom: number },
   field: { top: number; bottom: number },
   labelTop: number = field.top,
+  bar = 0,
 ): number {
   const top = Math.min(labelTop, field.top)
-  const below = field.bottom - (view.bottom - FIELD_MARGIN)
+  const below = field.bottom - (view.bottom - bar - FIELD_MARGIN)
   if (below > 0) {
     // A field taller than the body keeps its top in sight, not its foot.
     return Math.min(below, top - (view.top + FIELD_MARGIN))
@@ -121,7 +152,7 @@ function scrollingBox(element: HTMLElement, sheet: HTMLElement) {
 }
 
 /** Scrolls the sheet's body so the field being typed in is in sight. */
-function revealFocused(sheet: HTMLElement) {
+function revealFocused(sheet: HTMLElement, bar: number) {
   const field = document.activeElement
   if (!takesKeyboard(field) || !sheet.contains(field)) return
   const box = scrollingBox(field, sheet)
@@ -134,61 +165,73 @@ function revealFocused(sheet: HTMLElement) {
     box.getBoundingClientRect(),
     rect,
     label && rect.top - label.top <= LABEL_REACH ? label.top : undefined,
+    bar,
   )
   if (by !== 0) box.scrollTop += by
 }
 
 /**
- * Follows the visible part of the screen for one sheet: its `--sheet-lift`
- * and `--sheet-room` as the keyboard comes, goes or changes, and the field
- * being typed in scrolled into view once the sheet has its new size, and as
- * focus moves to another field (the keyboard's ˄ ˅, or a tap on one half
- * hidden). Returns what stops it.
+ * Follows the visible part of the screen for one sheet: its `--sheet-lift`,
+ * `--sheet-room` and `--sheet-bar` as the keyboard comes, goes or changes,
+ * and the field being typed in scrolled into view once the sheet has its new
+ * size, and as focus moves to another field (the keyboard's ˄ ˅, or a tap on
+ * one half hidden). Returns what stops it.
  */
 function followKeyboard(sheet: HTMLElement): () => void {
   const viewport = window.visualViewport
   if (!viewport) return () => {}
+  const box = measureFixedBox(sheet.parentElement ?? document.body)
+  const floatingBar = isAppleTouch(navigator)
   let frame = 0
+  let bar = 0
 
   const place = () => {
-    const { lift, room } = sheetPlace({
-      innerHeight: window.innerHeight,
-      height: viewport.height,
-      offsetTop: viewport.offsetTop,
-      scale: viewport.scale,
-    })
-    sheet.style.setProperty('--sheet-lift', `${lift}px`)
-    if (room === null) sheet.style.removeProperty('--sheet-room')
-    else sheet.style.setProperty('--sheet-room', `${room}px`)
+    const placed = sheetPlace(
+      {
+        fixedHeight: box.height(),
+        height: viewport.height,
+        offsetTop: viewport.offsetTop,
+        scale: viewport.scale,
+      },
+      floatingBar,
+    )
+    bar = placed.bar
+    sheet.style.setProperty('--sheet-lift', `${placed.lift}px`)
+    if (placed.room === null) sheet.style.removeProperty('--sheet-room')
+    else sheet.style.setProperty('--sheet-room', `${placed.room}px`)
+    if (bar === 0) sheet.style.removeProperty('--sheet-bar')
+    else sheet.style.setProperty('--sheet-bar', `${bar}px`)
   }
   // A frame later, so the sheet has been laid out at its new size.
   const reveal = () => {
     cancelAnimationFrame(frame)
-    frame = requestAnimationFrame(() => revealFocused(sheet))
+    frame = requestAnimationFrame(() => revealFocused(sheet, bar))
   }
-  const resized = () => {
+  const moved = () => {
     place()
     reveal()
   }
 
   place()
-  viewport.addEventListener('resize', resized)
-  // iOS before 27 moves the visual viewport rather than resizing it as the
-  // page under the keyboard is scrolled.
-  viewport.addEventListener('scroll', place)
+  viewport.addEventListener('resize', moved)
+  // iOS moves the visual viewport as well as, or rather than, resizing it as
+  // the keyboard comes and the page under it is scrolled.
+  viewport.addEventListener('scroll', moved)
   sheet.addEventListener('focusin', reveal)
   return () => {
     cancelAnimationFrame(frame)
-    viewport.removeEventListener('resize', resized)
-    viewport.removeEventListener('scroll', place)
+    viewport.removeEventListener('resize', moved)
+    viewport.removeEventListener('scroll', moved)
     sheet.removeEventListener('focusin', reveal)
+    box.stop()
   }
 }
 
 /**
  * A ref for a sheet's panel that keeps it above the keyboard
  * (`followKeyboard`) for as long as the panel is on the page. The panel's
- * classes read `--sheet-lift` and `--sheet-room`.
+ * classes read `--sheet-lift` and `--sheet-room`, and its body's and
+ * footer's foot `--sheet-bar`.
  */
 export function useFollowKeyboard(): (sheet: HTMLElement | null) => void {
   const stop = useRef<(() => void) | null>(null)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { revealBy, sheetPlace } from './sheetKeyboard'
+import { KEYBOARD_BAR, revealBy, sheetPlace } from './sheetKeyboard'
 
 /**
  * Where a sheet goes with the phone's keyboard up. The numbers are the ones
@@ -11,37 +11,69 @@ describe('a sheet with the keyboard up', () => {
     // Safari, Price tapped: the number pad is 323 tall, and iOS 27 says so
     // in offsetTop while innerHeight shrinks to what is left.
     expect(
-      sheetPlace({ innerHeight: 473, height: 473, offsetTop: 323, scale: 1 }),
-    ).toEqual({ lift: 0, room: 435 })
+      sheetPlace({ fixedHeight: 473, height: 473, offsetTop: 323, scale: 1 }),
+    ).toEqual({ lift: 0, room: 435, bar: 0 })
     // The Home Screen app, the same field.
     expect(
-      sheetPlace({ innerHeight: 573, height: 573, offsetTop: 321, scale: 1 }),
-    ).toEqual({ lift: 0, room: 527 })
+      sheetPlace({ fixedHeight: 573, height: 573, offsetTop: 321, scale: 1 }),
+    ).toEqual({ lift: 0, room: 527, bar: 0 })
   })
 
   it('is lifted over the keyboard where the window keeps its height', () => {
     expect(
-      sheetPlace({ innerHeight: 796, height: 473, offsetTop: 0, scale: 1 }),
-    ).toEqual({ lift: 323, room: 435 })
+      sheetPlace({ fixedHeight: 796, height: 473, offsetTop: 0, scale: 1 }),
+    ).toEqual({ lift: 323, room: 435, bar: 0 })
   })
 
   it('follows the visible part when iOS has moved it up the page', () => {
     expect(
-      sheetPlace({ innerHeight: 796, height: 473, offsetTop: 100, scale: 1 }),
+      sheetPlace({ fixedHeight: 796, height: 473, offsetTop: 100, scale: 1 }),
     ).toMatchObject({ lift: 223 })
+  })
+
+  it('is lifted by what the keyboard covers of the fixed box, not of innerHeight', () => {
+    // iPhone 17e, iOS 27.2 simulator, New client → Client name (18 Dec
+    // 2026): innerHeight said 610, but the sheet was still placed in the
+    // whole 699. Lifted by innerHeight (12px) its foot was 89px behind the
+    // keyboard; by the box, it ends where the visible part does.
+    expect(
+      sheetPlace({ fixedHeight: 699, height: 469, offsetTop: 129, scale: 1 }),
+    ).toEqual({ lift: 101, room: 431, bar: 0 })
+  })
+
+  it('keeps clear of the floating keyboard bar on an iPhone with the keyboard up', () => {
+    expect(
+      sheetPlace(
+        { fixedHeight: 699, height: 469, offsetTop: 129, scale: 1 },
+        true,
+      ),
+    ).toMatchObject({ bar: KEYBOARD_BAR })
+    // No keyboard, or only Safari's own bars coming and going: nothing.
+    expect(
+      sheetPlace(
+        { fixedHeight: 699, height: 699, offsetTop: 0, scale: 1 },
+        true,
+      ),
+    ).toMatchObject({ bar: 0 })
+    expect(
+      sheetPlace(
+        { fixedHeight: 699, height: 610, offsetTop: 0, scale: 1 },
+        true,
+      ),
+    ).toMatchObject({ bar: 0 })
   })
 
   it('is as tall as it always was with no keyboard', () => {
     // 92% of the window: the panel's own 92vh.
     expect(
-      sheetPlace({ innerHeight: 796, height: 796, offsetTop: 0, scale: 1 }),
-    ).toEqual({ lift: 0, room: 732 })
+      sheetPlace({ fixedHeight: 796, height: 796, offsetTop: 0, scale: 1 }),
+    ).toEqual({ lift: 0, room: 732, bar: 0 })
   })
 
   it('is left as laid out while the page is pinch-zoomed', () => {
     expect(
-      sheetPlace({ innerHeight: 796, height: 398, offsetTop: 120, scale: 2 }),
-    ).toEqual({ lift: 0, room: null })
+      sheetPlace({ fixedHeight: 796, height: 398, offsetTop: 120, scale: 2 }),
+    ).toEqual({ lift: 0, room: null, bar: 0 })
   })
 })
 
@@ -59,6 +91,14 @@ describe('the field being typed in, in the sheet’s body', () => {
 
   it('stays where it is when it is in view', () => {
     expect(revealBy(body, { top: 200, bottom: 248 }, 180)).toBe(0)
+  })
+
+  it('is kept clear of the floating keyboard bar as well as the foot', () => {
+    // Phone, just above the body's foot: in view, but under iOS's ˄ ˅ ✓ bar.
+    expect(revealBy(body, { top: 400, bottom: 448 })).toBe(0)
+    expect(revealBy(body, { top: 400, bottom: 448 }, 400, KEYBOARD_BAR)).toBe(
+      448 - (473 - KEYBOARD_BAR - 16),
+    )
   })
 
   it('keeps the top of a field taller than the body in sight', () => {
