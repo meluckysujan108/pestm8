@@ -12,17 +12,17 @@ describe('a sheet with the keyboard up', () => {
     // in offsetTop while innerHeight shrinks to what is left.
     expect(
       sheetPlace({ fixedHeight: 473, height: 473, offsetTop: 323, scale: 1 }),
-    ).toEqual({ lift: 0, room: 435, bar: 0 })
+    ).toEqual({ lift: 0, room: 435, bar: 0, keyboard: false })
     // The Home Screen app, the same field.
     expect(
       sheetPlace({ fixedHeight: 573, height: 573, offsetTop: 321, scale: 1 }),
-    ).toEqual({ lift: 0, room: 527, bar: 0 })
+    ).toEqual({ lift: 0, room: 527, bar: 0, keyboard: false })
   })
 
   it('is lifted over the keyboard where the window keeps its height', () => {
     expect(
       sheetPlace({ fixedHeight: 796, height: 473, offsetTop: 0, scale: 1 }),
-    ).toEqual({ lift: 323, room: 435, bar: 0 })
+    ).toEqual({ lift: 323, room: 435, bar: 0, keyboard: true })
   })
 
   it('follows the visible part when iOS has moved it up the page', () => {
@@ -38,7 +38,7 @@ describe('a sheet with the keyboard up', () => {
     // keyboard; by the box, it ends where the visible part does.
     expect(
       sheetPlace({ fixedHeight: 699, height: 469, offsetTop: 129, scale: 1 }),
-    ).toEqual({ lift: 101, room: 431, bar: 0 })
+    ).toEqual({ lift: 101, room: 431, bar: 0, keyboard: true })
   })
 
   it('keeps clear of the floating keyboard bar on an iPhone with the keyboard up', () => {
@@ -63,17 +63,34 @@ describe('a sheet with the keyboard up', () => {
     ).toMatchObject({ bar: 0 })
   })
 
+  it('says the keyboard is up, so its foot need not clear the home indicator', () => {
+    // iPhone 17e, iOS 27.2 simulator, Safari, New Job → Property → the
+    // search tapped (21 Dec 2026). The sheet was 364 tall, and Done kept 58
+    // for the bar and, in the Home Screen app, 34 for the home indicator
+    // under the keyboard: the list above it was no taller than the search.
+    expect(
+      sheetPlace(
+        { fixedHeight: 699, height: 396, offsetTop: 0, scale: 1 },
+        true,
+      ),
+    ).toEqual({ lift: 303, room: 364, bar: KEYBOARD_BAR, keyboard: true })
+    // Safari's own bars coming and going are not a keyboard.
+    expect(
+      sheetPlace({ fixedHeight: 699, height: 610, offsetTop: 0, scale: 1 }),
+    ).toMatchObject({ keyboard: false })
+  })
+
   it('is as tall as it always was with no keyboard', () => {
     // 92% of the window: the panel's own 92vh.
     expect(
       sheetPlace({ fixedHeight: 796, height: 796, offsetTop: 0, scale: 1 }),
-    ).toEqual({ lift: 0, room: 732, bar: 0 })
+    ).toEqual({ lift: 0, room: 732, bar: 0, keyboard: false })
   })
 
   it('is left as laid out while the page is pinch-zoomed', () => {
     expect(
       sheetPlace({ fixedHeight: 796, height: 398, offsetTop: 120, scale: 2 }),
-    ).toEqual({ lift: 0, room: null, bar: 0 })
+    ).toEqual({ lift: 0, room: null, bar: 0, keyboard: false })
   })
 })
 

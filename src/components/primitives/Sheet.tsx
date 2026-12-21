@@ -271,7 +271,7 @@ export function SheetShell({
         />
         <Drawer.Content
           ref={followKeyboard}
-          className={`fixed inset-x-0 bottom-[var(--sheet-lift,0px)] z-50 mx-auto flex max-h-[min(92vh,var(--sheet-room,92vh))] w-full max-w-[460px] flex-col rounded-t-sheet bg-canvas outline-none ${className}`}
+          className={`group/sheet fixed inset-x-0 bottom-[var(--sheet-lift,0px)] z-50 mx-auto flex max-h-[min(92vh,var(--sheet-room,92vh))] w-full max-w-[460px] flex-col rounded-t-sheet bg-canvas outline-none ${className}`}
           // Vaul holds on to the pointer at every press — for a drag that may
           // follow — so a tap still lands on its button when what is under it
           // moves mid-tap (a field's warning line appearing as it loses
@@ -500,9 +500,11 @@ function DiscardDialog({
  * A sheet's scrolling body when it is the last thing in the sheet: clear of
  * the home indicator by the same 24px every sheet uses, and of iOS's floating
  * keyboard bar while the keyboard is up (`--sheet-bar`, lib/sheetKeyboard.ts).
+ * With the keyboard up the sheet sits on it, so the home indicator's inset
+ * is 0 then (`--sheet-inset`).
  */
 export const SHEET_BODY =
-  'min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(24px+env(safe-area-inset-bottom)+var(--sheet-bar,0px))]'
+  'min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(24px+var(--sheet-inset,env(safe-area-inset-bottom))+var(--sheet-bar,0px))]'
 
 /** A sheet's scrolling body when a `SHEET_FOOTER` is pinned below it. */
 export const SHEET_BODY_ABOVE_FOOTER =
@@ -511,11 +513,12 @@ export const SHEET_BODY_ABOVE_FOOTER =
 /**
  * A footer pinned under a sheet's scrolling body — a Done, or an edit form's
  * Cancel and Save — clear of the home indicator, and of iOS's floating
- * keyboard bar while the keyboard is up (`--sheet-bar`). A submit button here
- * sits outside its form, so it names the form with `form=`.
+ * keyboard bar while the keyboard is up (`--sheet-bar`; the home indicator's
+ * inset is 0 then, `--sheet-inset`). A submit button here sits outside its
+ * form, so it names the form with `form=`.
  */
 export const SHEET_FOOTER =
-  'border-t border-hairline px-4 pb-[calc(12px+env(safe-area-inset-bottom)+var(--sheet-bar,0px))] pt-3'
+  'border-t border-hairline px-4 pb-[calc(12px+var(--sheet-inset,env(safe-area-inset-bottom))+var(--sheet-bar,0px))] pt-3'
 
 /**
  * A bottom sheet with a title, a scrolling body and an optional footer.
@@ -531,6 +534,7 @@ export function Sheet({
   description,
   children,
   footer,
+  footerWhileTyping = true,
   returnFocusRef,
   initialFocusRef,
 }: {
@@ -542,6 +546,14 @@ export function Sheet({
   children: ReactNode
   /** Pinned below the scrolling content — a Done button, usually. */
   footer?: ReactNode
+  /**
+   * False: the footer steps aside while the keyboard is up, for a footer
+   * that only does what the ✕ does (a picker's Done). With the keyboard up a
+   * phone has room for little more than the title, the search and the
+   * footer, and the list being searched is what is wanted then; the
+   * keyboard's ✓ puts it away, and Done is back.
+   */
+  footerWhileTyping?: boolean
   /**
    * Where focus goes when the sheet shuts — the button that opened it.
    * These sheets are opened from state, not a Drawer.Trigger, so without
@@ -591,12 +603,28 @@ export function Sheet({
       {/* Without a footer the content is the last thing in the sheet, so
           it is what has to clear the home indicator. */}
       {mounted && (
-        <div className={footer ? SHEET_BODY_ABOVE_FOOTER : SHEET_BODY}>
+        <div
+          className={
+            !footer
+              ? SHEET_BODY
+              : footerWhileTyping
+                ? SHEET_BODY_ABOVE_FOOTER
+                : // The last thing in the sheet while the footer steps aside:
+                  // its last rows scroll clear of the keyboard's bar.
+                  `${SHEET_BODY_ABOVE_FOOTER} group-data-[keyboard]/sheet:pb-[calc(8px+var(--sheet-bar,0px))]`
+          }
+        >
           {children}
         </div>
       )}
 
-      {footer && <div className={SHEET_FOOTER}>{footer}</div>}
+      {footer && (
+        <div
+          className={`${SHEET_FOOTER} ${footerWhileTyping ? '' : 'group-data-[keyboard]/sheet:hidden'}`}
+        >
+          {footer}
+        </div>
+      )}
     </SheetShell>
   )
 }
