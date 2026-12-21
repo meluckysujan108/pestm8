@@ -4,11 +4,20 @@ import { internal } from './_generated/api'
 import { authComponent, createAuth } from './auth'
 import { verifySvix } from './lib/svix'
 import { phoneContactsHttp } from './phoneContactsHttp'
+import { feedbackRoute, openLinkRoute } from './reviews'
 import { xeroCallback } from './xeroCallback'
 
 const http = httpRouter()
 
 authComponent.registerRoutes(http, createAuth)
+
+/**
+ * A review text's short link (reviews.ts `openLinkRoute`): counted, then
+ * straight on to the business's Google link. Texted as the app's own
+ * `/r/<code>`, which passes the tap on to here.
+ */
+http.route({ pathPrefix: '/r/', method: 'GET', handler: openLinkRoute })
+http.route({ pathPrefix: '/r/', method: 'POST', handler: feedbackRoute })
 
 /**
  * What Resend tells us after the fact.

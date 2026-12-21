@@ -985,6 +985,13 @@ export const wipeStep = internalMutation({
         for (const payment of await paymentsOfJob(ctx, job._id)) {
           await ctx.db.delete('payments', payment._id)
         }
+        // Its review text's short link, and the taps on it.
+        for (const link of await ctx.db
+          .query('reviewLinks')
+          .withIndex('by_jobId', (q) => q.eq('jobId', job._id))
+          .take(ROW_BATCH)) {
+          await ctx.db.delete('reviewLinks', link._id)
+        }
         await keepWipedRequest(ctx, job, { kind: 'job', id: job._id })
         await ctx.db.delete('jobs', job._id)
       }

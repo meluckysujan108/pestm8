@@ -49,6 +49,7 @@ export const ACTIVITY_TOPIC_OPTIONS: Array<{
   { value: 'details', label: 'Details and photos' },
   { value: 'bin', label: 'Deleted and restored' },
   { value: 'recurring', label: 'Recurring' },
+  { value: 'review', label: 'Review texts' },
 ]
 
 /** What the page's address asks for (`?sort=`, `?when=`, `?what=`,
@@ -108,6 +109,7 @@ const TOPIC_SUBJECT: Record<ActivityTopic, string> = {
   details: 'Changes to details and photos',
   bin: 'Deletes and restores',
   recurring: 'Recurring Job changes',
+  review: 'Review texts',
 }
 
 /** What changed, after "No" when nothing did. */
@@ -120,6 +122,7 @@ const TOPIC_NOUN: Record<ActivityTopic, string> = {
   details: 'changes to details or photos',
   bin: 'deletes or restores',
   recurring: 'Recurring Job changes',
+  review: 'review texts',
 }
 
 const WHEN_WORDS: Record<ActivityWhen, string> = {

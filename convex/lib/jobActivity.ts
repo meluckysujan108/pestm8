@@ -34,6 +34,8 @@ export type JobActivityExtra = {
   binRoot?: 'job' | 'recurrence' | 'property' | 'client' | 'contact'
   /** job.unmatch: whom it was put back from, and the client made for it. */
   unmatched?: { fromClientId: Id<'clients'>; toClientId: Id<'clients'> }
+  /** review.ask: who the text was to, by name (reviews.ts `recordAsk`). */
+  reviewTo?: string
   /** Only when the row must share a timestamp with the write it describes. */
   at?: number
 }
@@ -138,6 +140,7 @@ export async function recordJobActivity(
     ...(extra.interval !== undefined && { interval: extra.interval }),
     ...(extra.binRoot !== undefined && { binRoot: extra.binRoot }),
     ...(extra.unmatched !== undefined && { unmatched: extra.unmatched }),
+    ...(extra.reviewTo !== undefined && { reviewTo: extra.reviewTo }),
     at,
   })
   // What it is about, for Settings → Activity's "What changed" filter: a
