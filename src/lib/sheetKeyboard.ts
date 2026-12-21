@@ -34,6 +34,15 @@ import { measureFixedBox } from './fixedBox'
  * iOS 26 and later float the keyboard's ˄ ˅ ✓ bar over the page, and the
  * visible part can end under it rather than above it, so on an iPhone or iPad
  * with the keyboard up the field is kept clear of it too (`bar`).
+ *
+ * With the keyboard up the sheet's foot is on the keyboard, not at the bottom
+ * of the screen, so it need not clear the home indicator (`keyboard`: the
+ * panel's `--sheet-inset` is 0), and it is marked `data-keyboard` for a
+ * footer that steps aside while typing (`Sheet`'s `footerWhileTyping`). That
+ * inset, the bar's room and a picker's Done all came off a sheet already
+ * short of room: the list under the search was left no taller than the
+ * search itself, and typing a client's name in New Job's Property seemed to
+ * find nothing (Terence, Home Screen app, 21 Dec 2026).
  */
 
 /** The share of the visible screen a sheet may take: its 92vh. */
@@ -68,7 +77,8 @@ export type VisibleArea = {
  * the visible part is a window onto the page, not what the keyboard left, and
  * the sheet stays as it is laid out (`room` null). `bar` is what to keep the
  * field being typed in clear of at the foot: iOS's floating keyboard bar, on
- * an iPhone or iPad (`floatingBar`) with the keyboard up.
+ * an iPhone or iPad (`floatingBar`) with the keyboard up. `keyboard` is
+ * whether it is up: then the foot is on it, clear of the home indicator.
  */
 export function sheetPlace(
   area: VisibleArea,
@@ -77,8 +87,9 @@ export function sheetPlace(
   lift: number
   room: number | null
   bar: number
+  keyboard: boolean
 } {
-  if (area.scale > 1.01) return { lift: 0, room: null, bar: 0 }
+  if (area.scale > 1.01) return { lift: 0, room: null, bar: 0, keyboard: false }
   const keyboardUp = area.fixedHeight - area.height >= KEYBOARD_LEAST
   return {
     lift: Math.max(
@@ -87,6 +98,7 @@ export function sheetPlace(
     ),
     room: Math.floor(area.height * ROOM),
     bar: floatingBar && keyboardUp ? KEYBOARD_BAR : 0,
+    keyboard: keyboardUp,
   }
 }
 
@@ -172,7 +184,8 @@ function revealFocused(sheet: HTMLElement, bar: number) {
 
 /**
  * Follows the visible part of the screen for one sheet: its `--sheet-lift`,
- * `--sheet-room` and `--sheet-bar` as the keyboard comes, goes or changes,
+ * `--sheet-room`, `--sheet-bar`, `--sheet-inset` and `data-keyboard` as the
+ * keyboard comes, goes or changes,
  * and the field being typed in scrolled into view once the sheet has its new
  * size, and as focus moves to another field (the keyboard's ˄ ˅, or a tap on
  * one half hidden). Returns what stops it.
@@ -201,6 +214,9 @@ function followKeyboard(sheet: HTMLElement): () => void {
     else sheet.style.setProperty('--sheet-room', `${placed.room}px`)
     if (bar === 0) sheet.style.removeProperty('--sheet-bar')
     else sheet.style.setProperty('--sheet-bar', `${bar}px`)
+    if (placed.keyboard) sheet.style.setProperty('--sheet-inset', '0px')
+    else sheet.style.removeProperty('--sheet-inset')
+    sheet.toggleAttribute('data-keyboard', placed.keyboard)
   }
   // A frame later, so the sheet has been laid out at its new size.
   const reveal = () => {
@@ -231,7 +247,7 @@ function followKeyboard(sheet: HTMLElement): () => void {
  * A ref for a sheet's panel that keeps it above the keyboard
  * (`followKeyboard`) for as long as the panel is on the page. The panel's
  * classes read `--sheet-lift` and `--sheet-room`, and its body's and
- * footer's foot `--sheet-bar`.
+ * footer's foot `--sheet-inset` and `--sheet-bar`.
  */
 export function useFollowKeyboard(): (sheet: HTMLElement | null) => void {
   const stop = useRef<(() => void) | null>(null)

@@ -426,6 +426,10 @@ export function Combobox({
         description={description}
         returnFocusRef={returnTo}
         initialFocusRef={searchRef}
+        // Done does what the ✕ does. While the search is being typed in, the
+        // room it takes is the list's: with it, Property showed Terence no
+        // client at all under "Franc" (21 Dec 2026).
+        footerWhileTyping={false}
         footer={
           <button
             type="button"
